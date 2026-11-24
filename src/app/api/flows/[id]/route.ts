@@ -1,0 +1,141 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/db";
+import { projectFiles, qaFlows } from "@/db/schema";
+import { evaluateFlowDeterministically } from "@/lib/mapper-engine";
+import { eq } from "drizzle-orm";
+
+export const dynamic = "force-dynamic";
+
+const stepSchema = z.object({
+  id: z.string().min(1),
+  order: z.number().int().min(1),
+  action: z.enum(["goto", "fill", "click", "select", "assert_text", "assert_network", "assert_visual"]),
+  selector: z.string().min(1),
+  selectorStrategy: z.enum(["data-testid", "id", "name", "aria-label", "role", "url", "css"]).default("data-testid"),
+  label: z.string().min(1),
+  value: z.string().default(""),
+  fieldType: z.string().optional(),
+  heuristicRule: z.string().optional(),
+  expected: z.string().optional(),
+  status: z.enum(["OK", "ADVERTENCIA", "FALLIDO"]).default("OK"),
+  durationMs: z.number().int().min(1).default(120),
+  errorMsg: z.string().optional(),
+});
+
+const patchFlowSchema = z.object({
+  name: z.string().trim().min(2).max(140).optional(),
+  route: z.string().trim().min(1).max(140).optional(),
+  category: z.enum(["happy_path", "validation", "navigation", "visual", "custom"]).optional(),
+  businessRule: z.string().max(1000).optional(),
+  steps: z.array(stepSchema).min(1).optional(),
+  involvedFiles: z.array(z.string()).optional(),
+  rerun: z.boolean().optional(),
+});
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const flowId = Number(id);
+    if (!Number.isInteger(flowId) || flowId <= 0) {
+      return NextResponse.json({ error: "ID de flujo inválido." }, { status: 400 });
+    }
+
+    const [existing] = await db.select().from(qaFlows).where(eq(qaFlows.id, flowId));
+    if (!existing) {
+      return NextResponse.json({ error: "Flujo no encontrado." }, { status: 404 });
+    }
+
+    const raw = await request.json();
+    const parsed = patchFlowSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Payload inválido al actualizar flujo.", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const normalizedSteps = data.steps
+      ? data.steps.map((s, idx) => ({ ...s, order: idx + 1 }))
+      : existing.steps;
+
+    const merged = {
+      ...existing,
+      name: data.name ?? existing.name,
+      route: data.route ?? existing.route,
+      category: data.category ?? existing.category,
+      businessRule: data.businessRule ?? existing.businessRule,
+      steps: normalizedSteps,
+      involvedFiles: data.involvedFiles ?? existing.involvedFiles,
+      humanEdited: true,
+    };
+
+    let nextStatus = existing.status;
+    let nextDiagnostics = existing.diagnostics;
+    let nextSteps = normalizedSteps;
+    let nextDuration = existing.durationMs;
+    let nextEstimate = existing.estimatedRepairTokens;
+
+    if (data.rerun) {
+      const files = await db
+        .select()
+        .from(projectFiles)
+        .where(eq(projectFiles.projectId, existing.projectId));
+      const res = evaluateFlowDeterministically(merged, files);
+      nextStatus = res.status;
+      nextDiagnostics = res.diagnostics;
+      nextSteps = res.steps;
+      nextDuration = res.durationMs;
+      nextEstimate = res.estimatedRepairTokens;
+    }
+
+    const [updated] = await db
+      .update(qaFlows)
+      .set({
+        name: merged.name,
+        route: merged.route,
+        category: merged.category,
+        businessRule: merged.businessRule,
+        steps: nextSteps,
+        involvedFiles: merged.involvedFiles,
+        status: nextStatus,
+        diagnostics: nextDiagnostics,
+        durationMs: nextDuration,
+        estimatedRepairTokens: nextEstimate,
+        humanEdited: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(qaFlows.id, flowId))
+      .returning();
+
+    return NextResponse.json({ flow: updated, tokensUsed: 0 });
+  } catch (error) {
+    console.error("PATCH /api/flows/[id] error:", error);
+    return NextResponse.json({ error: "No se pudo guardar el flujo." }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const flowId = Number(id);
+    if (!Number.isInteger(flowId) || flowId <= 0) {
+      return NextResponse.json({ error: "ID de flujo inválido." }, { status: 400 });
+    }
+    const [deleted] = await db.delete(qaFlows).where(eq(qaFlows.id, flowId)).returning();
+    if (!deleted) {
+      return NextResponse.json({ error: "Flujo no encontrado." }, { status: 404 });
+    }
+    return NextResponse.json({ deletedId: deleted.id });
+  } catch (error) {
+    console.error("DELETE /api/flows/[id] error:", error);
+    return NextResponse.json({ error: "Error al eliminar el flujo." }, { status: 500 });
+  }
+}

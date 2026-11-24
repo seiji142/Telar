@@ -1,0 +1,305 @@
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  boolean,
+  real,
+  timestamp,
+  jsonb,
+} from "drizzle-orm/pg-core";
+
+export interface ExtractedSelector {
+  selector: string;
+  strategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "css";
+  element: string;
+  label: string;
+  route: string;
+  stability: number;
+  fieldType?: string;
+  heuristicValue?: string;
+  line: number;
+}
+
+export interface FlowStep {
+  id: string;
+  order: number;
+  action: "goto" | "fill" | "click" | "select" | "assert_text" | "assert_network" | "assert_visual";
+  selector: string;
+  selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
+  label: string;
+  value: string;
+  fieldType?: string;
+  heuristicRule?: string;
+  expected?: string;
+  status: "OK" | "ADVERTENCIA" | "FALLIDO";
+  durationMs: number;
+  errorMsg?: string;
+}
+
+export interface NetworkEvent {
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+  payloadPreview?: string;
+  error?: string;
+}
+
+export interface DomMutation {
+  type: "childList" | "attributes" | "characterData";
+  target: string;
+  summary: string;
+  timestampMs: number;
+}
+
+export interface ConsoleEvent {
+  level: "error" | "warning" | "info";
+  message: string;
+  source: string;
+  line: number;
+}
+
+export interface VisualIssue {
+  viewport: string;
+  kind: "overflow" | "contrast" | "overlap" | "clipping" | "target-size";
+  selector: string;
+  metric: string;
+  expected: string;
+  measured: string;
+  details: string;
+}
+
+export interface AxeViolation {
+  ruleId: string;
+  impact: "critical" | "serious" | "moderate" | "minor";
+  wcagTags: string[];
+  selector: string;
+  viewport: "desktop" | "mobile" | "both";
+  description: string;
+  failureSummary: string;
+  helpUrl: string;
+}
+
+export interface MobileCheckItem {
+  id: string;
+  label: string;
+  pass: boolean;
+  measured: string;
+  expected: string;
+  library: "@axe-core/playwright" | "playwright-geometry" | "web-vitals";
+}
+
+export interface MobileAuditResult {
+  viewport: string;
+  devicePreset: string;
+  status: "OK" | "ADVERTENCIA" | "FALLIDO";
+  overflowPx: number;
+  tapTargetViolations: number;
+  minInputFontPx: number;
+  metaViewportOk: boolean;
+  clsScore: number;
+  checks: MobileCheckItem[];
+}
+
+export interface VisualEvidence {
+  sceneKey: string;
+  viewport: "mobile" | "desktop";
+  dimensions: string;
+  beforePath: string;
+  afterPath: string | null;
+  hasBeforeCapture: boolean;
+  hasAfterCapture: boolean;
+  beforeCapturedAt: string;
+  afterCapturedAt: string | null;
+  pixelDiffPercent: number | null;
+  changedPixels: number | null;
+  captionBefore: string;
+  captionAfter: string;
+}
+
+export interface FlowDiagnostics {
+  summary: string;
+  errorType:
+    | "none"
+    | "runtime_js"
+    | "network_validation"
+    | "visual_layout"
+    | "visual_contrast"
+    | "logic_calculation";
+  rootFile?: string;
+  errorLine?: number;
+  errorSnippet?: string;
+  desktopStatus?: "OK" | "ADVERTENCIA" | "FALLIDO";
+  consoleErrors: ConsoleEvent[];
+  networkEvents: NetworkEvent[];
+  domMutations: DomMutation[];
+  visualIssue?: VisualIssue | null;
+  axeViolations?: AxeViolation[];
+  mobileAudit?: MobileAuditResult;
+  visualEvidence?: VisualEvidence;
+  heuristicNotes?: string;
+}
+
+export interface RepairToolCall {
+  step: number;
+  tool:
+    | "read_file"
+    | "search_code"
+    | "apply_surgical_patch"
+    | "run_deterministic_mapper"
+    | "capture_after_png";
+  args: Record<string, string | number | boolean>;
+  resultSummary: string;
+  durationMs: number;
+  tokens: number;
+}
+
+export interface RepairPatch {
+  filePath: string;
+  searchBlock: string;
+  replaceBlock: string;
+  beforeContent: string;
+  afterContent: string;
+  linesAdded: number;
+  linesRemoved: number;
+  explanation: string;
+}
+
+export const projects = pgTable("projects", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  rootPath: text("root_path").notNull(),
+  baseUrl: text("base_url").notNull(),
+  framework: text("framework").notNull(),
+  browserEngine: text("browser_engine")
+    .notNull()
+    .default("chrome-headless-shell 134 · Playwright + @axe-core"),
+  totalFiles: integer("total_files").notNull().default(0),
+  totalRepoTokens: integer("total_repo_tokens").notNull().default(0),
+  lastMappedAt: timestamp("last_mapped_at").notNull().defaultNow(),
+  mapDurationMs: integer("map_duration_ms").notNull().default(0),
+  mapperTokensUsed: integer("mapper_tokens_used").notNull().default(0),
+  status: text("status").notNull().default("needs_repair"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const projectFiles = pgTable("project_files", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  filePath: text("file_path").notNull(),
+  language: text("language").notNull().default("tsx"),
+  route: text("route").notNull().default("/"),
+  content: text("content").notNull(),
+  originalContent: text("original_content").notNull(),
+  lineCount: integer("line_count").notNull().default(0),
+  estimatedTokens: integer("estimated_tokens").notNull().default(0),
+  extractedSelectors: jsonb("extracted_selectors")
+    .$type<ExtractedSelector[]>()
+    .notNull()
+    .default([]),
+  isPatched: boolean("is_patched").notNull().default(false),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const qaFlows = pgTable("qa_flows", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  category: text("category").notNull().default("happy_path"),
+  route: text("route").notNull().default("/"),
+  status: text("status").notNull().default("OK"),
+  humanEdited: boolean("human_edited").notNull().default(false),
+  businessRule: text("business_rule").notNull().default(""),
+  durationMs: integer("duration_ms").notNull().default(420),
+  steps: jsonb("steps").$type<FlowStep[]>().notNull().default([]),
+  diagnostics: jsonb("diagnostics").$type<FlowDiagnostics>().notNull(),
+  involvedFiles: jsonb("involved_files").$type<string[]>().notNull().default([]),
+  estimatedRepairTokens: integer("estimated_repair_tokens").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const repairRuns = pgTable("repair_runs", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  flowId: integer("flow_id")
+    .notNull()
+    .references(() => qaFlows.id, { onDelete: "cascade" }),
+  flowCode: text("flow_code").notNull(),
+  flowName: text("flow_name").notNull(),
+  provider: text("provider").notNull().default("groq-simulador-local"),
+  model: text("model").notNull().default("llama-3.3-70b-versatile"),
+  status: text("status").notNull().default("verified"),
+  promptTokens: integer("prompt_tokens").notNull().default(0),
+  completionTokens: integer("completion_tokens").notNull().default(0),
+  totalTokens: integer("total_tokens").notNull().default(0),
+  baselineRepoTokens: integer("baseline_repo_tokens").notNull().default(0),
+  tokensSaved: integer("tokens_saved").notNull().default(0),
+  savingsPercent: real("savings_percent").notNull().default(0),
+  durationMs: integer("duration_ms").notNull().default(0),
+  summary: text("summary").notNull(),
+  toolCalls: jsonb("tool_calls").$type<RepairToolCall[]>().notNull().default([]),
+  patches: jsonb("patches").$type<RepairPatch[]>().notNull().default([]),
+  verifiedBefore: text("verified_before").notNull().default("FALLIDO"),
+  verifiedAfter: text("verified_after").notNull().default("OK"),
+  beforeSnapshotUrl: text("before_snapshot_url"),
+  afterSnapshotUrl: text("after_snapshot_url"),
+  pixelDiffPercent: real("pixel_diff_percent"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const improvementSuggestions = pgTable("improvement_suggestions", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  code: text("code").notNull(),
+  category: text("category").notNull().default("ui_ux"), // "code" | "ui_ux"
+  title: text("title").notNull(),
+  rationale: text("rationale").notNull(),
+  impact: text("impact").notNull().default("alto"), // "alto" | "medio" | "bajo"
+  effort: text("effort").notNull().default("rápido"), // "rápido" | "moderado"
+  viewport: text("viewport").notNull().default("both"), // "desktop" | "mobile" | "both"
+  filePath: text("file_path").notNull(),
+  route: text("route").notNull().default("/"),
+  sourceSignal: text("source_signal").notNull().default("@axe-core/playwright"),
+  beforeSnippet: text("before_snippet").notNull().default(""),
+  afterSnippet: text("after_snippet").notNull().default(""),
+  status: text("status").notNull().default("pending"), // "pending" | "applied" | "dismissed"
+  provider: text("provider").notNull().default("groq-advisor-local"),
+  model: text("model").notNull().default("llama-3.3-70b-versatile"),
+  tokensUsed: integer("tokens_used").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const auditTasks = pgTable("audit_tasks", {
+  id: serial("id").primaryKey(),
+  phase: integer("phase").notNull(),
+  phaseTitle: text("phase_title").notNull(),
+  layer: text("layer").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull(),
+  modulePath: text("module_path").notNull(),
+  priority: text("priority").notNull().default("alta"),
+  effort: text("effort").notNull().default("2 días"),
+  completed: boolean("completed").notNull().default(false),
+  notes: text("notes").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export type ProjectRecord = typeof projects.$inferSelect;
+export type ProjectFileRecord = typeof projectFiles.$inferSelect;
+export type QaFlowRecord = typeof qaFlows.$inferSelect;
+export type RepairRunRecord = typeof repairRuns.$inferSelect;
+export type ImprovementSuggestionRecord = typeof improvementSuggestions.$inferSelect;
+export type AuditTaskRecord = typeof auditTasks.$inferSelect;
