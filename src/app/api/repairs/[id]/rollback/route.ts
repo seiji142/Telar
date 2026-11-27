@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
-import {
-  estimateTokens,
-  evaluateFlowDeterministically,
-  extractStableSelectors,
-} from "@/lib/mapper-engine";
+import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
+import { verifyFlow } from "@/lib/flow-verifier";
+import { writeProjectFile } from "@/lib/project-writer";
 import { and, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +27,10 @@ export async function POST(
       return NextResponse.json({ error: "Este parche ya fue revertido." }, { status: 400 });
     }
 
-    // Restore exact beforeContent for every patched file
+    const [project] = await db.select().from(projects).where(eq(projects.id, run.projectId));
+
+    // Restore exact beforeContent for every patched file: database and disk.
+    // A patch that only leaves the database would keep running in the app.
     for (const patch of run.patches) {
       const [file] = await db
         .select()
@@ -43,6 +44,13 @@ export async function POST(
       if (!file) continue;
 
       const restored = patch.beforeContent;
+      if (project) {
+        try {
+          await writeProjectFile(project.rootPath, patch.filePath, restored);
+        } catch (error) {
+          console.error(`No se pudo restaurar ${patch.filePath} en disco:`, error);
+        }
+      }
       await db
         .update(projectFiles)
         .set({
@@ -56,14 +64,20 @@ export async function POST(
         .where(eq(projectFiles.id, file.id));
     }
 
-    // Re-evaluate the flow deterministically (0 tokens)
+    // Re-evaluate the flow with whatever engine is available (0 tokens)
     const [flow] = await db.select().from(qaFlows).where(eq(qaFlows.id, run.flowId));
     if (flow) {
       const files = await db
         .select()
         .from(projectFiles)
         .where(eq(projectFiles.projectId, run.projectId));
-      const evaluated = evaluateFlowDeterministically(flow, files);
+      const evaluated = await verifyFlow({
+        flow,
+        files,
+        projectId: run.projectId,
+        baseUrl: project?.baseUrl ?? "",
+        useFixtureRules: project ? isFixtureProject(project.slug) : false,
+      });
       await db
         .update(qaFlows)
         .set({
