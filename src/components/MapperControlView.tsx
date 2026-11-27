@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -63,6 +63,20 @@ interface MapperControlViewProps {
   isMapping: boolean;
 }
 
+/**
+ * In-progress edit of the selected flow. It is stored as a delta tagged with
+ * the flow version it was started from, so switching flows (or re-mapping the
+ * current one) discards it without an effect.
+ */
+interface FlowDraft {
+  flowKey: string;
+  name: string;
+  route: string;
+  rule: string;
+  steps: FlowStep[];
+  editing: boolean;
+}
+
 const ACTION_LABELS: Record<FlowStep["action"], string> = {
   goto: "goto",
   fill: "fill",
@@ -98,18 +112,45 @@ export function MapperControlView({
 }: MapperControlViewProps) {
   const [statusFilter, setStatusFilter] = useState<"ALL" | "FALLIDO" | "ADVERTENCIA" | "OK">("ALL");
   const [detailTab, setDetailTab] = useState<"steps" | "ui_mobile" | "diagnostics">("steps");
-  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [runningSingle, setRunningSingle] = useState(false);
   const [showNewFlow, setShowNewFlow] = useState(false);
 
   const selectedFlow = flows.find((f) => f.id === selectedFlowId) ?? flows[0] ?? null;
 
-  // Draft editing state
-  const [draftName, setDraftName] = useState("");
-  const [draftRoute, setDraftRoute] = useState("");
-  const [draftRule, setDraftRule] = useState("");
-  const [draftSteps, setDraftSteps] = useState<FlowStep[]>([]);
+  // Draft editing state. Everything below falls back to the selected record
+  // whenever the draft is absent or was started from a different version.
+  const flowKey = selectedFlow ? `${selectedFlow.id}:${selectedFlow.updatedAt}` : "";
+  const [draft, setDraft] = useState<FlowDraft | null>(null);
+  const activeDraft = draft && draft.flowKey === flowKey ? draft : null;
+
+  const draftName = activeDraft?.name ?? selectedFlow?.name ?? "";
+  const draftRoute = activeDraft?.route ?? selectedFlow?.route ?? "";
+  const draftRule = activeDraft?.rule ?? selectedFlow?.businessRule ?? "";
+  const draftSteps = activeDraft?.steps ?? selectedFlow?.steps ?? [];
+  const editing = activeDraft?.editing ?? false;
+
+  const patchDraft = (patch: Partial<Omit<FlowDraft, "flowKey">>) => {
+    setDraft({
+      flowKey,
+      name: draftName,
+      route: draftRoute,
+      rule: draftRule,
+      steps: draftSteps,
+      editing,
+      ...patch,
+    });
+  };
+
+  const updateDraftSteps = (update: (prev: FlowStep[]) => FlowStep[]) => {
+    setDraft((current) => {
+      const base =
+        current && current.flowKey === flowKey
+          ? current
+          : { flowKey, name: draftName, route: draftRoute, rule: draftRule, steps: draftSteps, editing };
+      return { ...base, steps: update(base.steps) };
+    });
+  };
 
   // New flow modal draft
   const [newName, setNewName] = useState("");
@@ -121,21 +162,7 @@ export function MapperControlView({
   const [newFile, setNewFile] = useState("");
   const [creatingFlow, setCreatingFlow] = useState(false);
 
-  useEffect(() => {
-    if (selectedFlow) {
-      setDraftName(selectedFlow.name);
-      setDraftRoute(selectedFlow.route);
-      setDraftRule(selectedFlow.businessRule || "");
-      setDraftSteps(selectedFlow.steps.map((s) => ({ ...s })));
-      setEditing(false);
-    }
-  }, [selectedFlow?.id, selectedFlow?.updatedAt]);
-
-  useEffect(() => {
-    if (files.length > 0 && !newFile) {
-      setNewFile(files[0].filePath);
-    }
-  }, [files, newFile]);
+  const effectiveNewFile = newFile || files[0]?.filePath || "";
 
   const filteredFlows = flows.filter((f) =>
     statusFilter === "ALL" ? true : f.status === statusFilter
@@ -146,13 +173,13 @@ export function MapperControlView({
   const okCount = flows.filter((f) => f.status === "OK").length;
 
   const updateStep = (idx: number, patch: Partial<FlowStep>) => {
-    setDraftSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+    updateDraftSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
   };
 
   const moveStep = (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
     if (next < 0 || next >= draftSteps.length) return;
-    setDraftSteps((prev) => {
+    updateDraftSteps((prev) => {
       const copy = [...prev];
       [copy[idx], copy[next]] = [copy[next], copy[idx]];
       return copy.map((s, i) => ({ ...s, order: i + 1 }));
@@ -160,7 +187,7 @@ export function MapperControlView({
   };
 
   const addStep = () => {
-    setDraftSteps((prev) => [
+    updateDraftSteps((prev) => [
       ...prev,
       {
         id: `s-${Date.now()}`,
@@ -180,7 +207,7 @@ export function MapperControlView({
 
   const removeStep = (idx: number) => {
     if (draftSteps.length <= 1) return;
-    setDraftSteps((prev) =>
+    updateDraftSteps((prev) =>
       prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, order: i + 1 }))
     );
   };
@@ -196,7 +223,7 @@ export function MapperControlView({
         steps: draftSteps,
         rerun,
       });
-      setEditing(false);
+      patchDraft({ editing: false });
     } finally {
       setSaving(false);
     }
@@ -249,7 +276,7 @@ export function MapperControlView({
         category: newCategory,
         route,
         businessRule: newRule.trim(),
-        involvedFiles: newFile ? [newFile] : [],
+        involvedFiles: effectiveNewFile ? [effectiveNewFile] : [],
         steps,
       });
       setShowNewFlow(false);
@@ -550,7 +577,7 @@ export function MapperControlView({
                   {detailTab === "steps" && !editing && (
                     <div className="flex items-center gap-1.5">
                       <button
-                        onClick={() => setEditing(true)}
+                        onClick={() => patchDraft({ editing: true })}
                         className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/5 hover:text-white"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -619,7 +646,7 @@ export function MapperControlView({
                           </label>
                           <input
                             value={draftName}
-                            onChange={(e) => setDraftName(e.target.value)}
+                            onChange={(e) => patchDraft({ name: e.target.value })}
                             className="w-full rounded-md border border-[#263044] bg-[#121722] px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500/60"
                           />
                         </div>
@@ -629,7 +656,7 @@ export function MapperControlView({
                           </label>
                           <input
                             value={draftRoute}
-                            onChange={(e) => setDraftRoute(e.target.value)}
+                            onChange={(e) => patchDraft({ route: e.target.value })}
                             className="w-full rounded-md border border-[#263044] bg-[#121722] px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-emerald-500/60"
                           />
                         </div>
@@ -640,7 +667,7 @@ export function MapperControlView({
                           <textarea
                             rows={2}
                             value={draftRule}
-                            onChange={(e) => setDraftRule(e.target.value)}
+                            onChange={(e) => patchDraft({ rule: e.target.value })}
                             placeholder="Ej: Para cupones porcentuales usar siempre `percentOff` redondeado a 2 decimales."
                             className="w-full rounded-md border border-[#263044] bg-[#121722] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none focus:border-emerald-500/60"
                           />
@@ -804,13 +831,7 @@ export function MapperControlView({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditing(false);
-                              setDraftName(selectedFlow.name);
-                              setDraftRoute(selectedFlow.route);
-                              setDraftRule(selectedFlow.businessRule || "");
-                              setDraftSteps(selectedFlow.steps.map((s) => ({ ...s })));
-                            }}
+                            onClick={() => setDraft(null)}
                             className="rounded-lg px-3 py-1.5 text-xs text-slate-400 transition hover:text-slate-200"
                           >
                             Cancelar
@@ -1185,7 +1206,7 @@ export function MapperControlView({
               <div>
                 <label className="mb-1 block text-slate-400">Archivo fuente vinculado</label>
                 <select
-                  value={newFile}
+                  value={effectiveNewFile}
                   onChange={(e) => setNewFile(e.target.value)}
                   className="w-full rounded-lg border border-[#263044] bg-[#0B0E15] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
                 >

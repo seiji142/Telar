@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Check,
   Copy,
@@ -35,24 +35,18 @@ export function ContractExplorerView({
 }: ContractExplorerViewProps) {
   const [subTab, setSubTab] = useState<"json" | "files" | "selectors" | "snapshots" | "telemetry">("json");
   const [copied, setCopied] = useState(false);
-  const [selectedFileId, setSelectedFileId] = useState<number>(files[0]?.id ?? 0);
-  const [codeDraft, setCodeDraft] = useState("");
+  const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
+  const [fileDraft, setFileDraft] = useState<{ fileKey: string; content: string } | null>(null);
   const [savingFile, setSavingFile] = useState(false);
   const [selectorSearch, setSelectorSearch] = useState("");
 
   const activeFile = files.find((f) => f.id === selectedFileId) ?? files[0] ?? null;
 
-  useEffect(() => {
-    if (files.length > 0 && !files.some((f) => f.id === selectedFileId)) {
-      setSelectedFileId(files[0].id);
-    }
-  }, [files, selectedFileId]);
-
-  useEffect(() => {
-    if (activeFile) {
-      setCodeDraft(activeFile.content);
-    }
-  }, [activeFile?.id, activeFile?.content]);
+  // The editor draft is tagged with the file version it was typed against, so
+  // switching files (or saving one) drops it without an effect.
+  const fileKey = activeFile ? `${activeFile.id}:${activeFile.content}` : "";
+  const codeDraft =
+    fileDraft && fileDraft.fileKey === fileKey ? fileDraft.content : activeFile?.content ?? "";
 
   const jsonString = React.useMemo(() => JSON.stringify(contract, null, 2), [contract]);
 
@@ -237,7 +231,7 @@ export function ContractExplorerView({
                 </div>
                 <textarea
                   value={codeDraft}
-                  onChange={(e) => setCodeDraft(e.target.value)}
+                  onChange={(e) => setFileDraft({ fileKey, content: e.target.value })}
                   spellCheck={false}
                   rows={19}
                   className="w-full flex-1 rounded-lg border border-[#1E2534] bg-[#080A0E] p-4 font-mono text-[12px] leading-[1.6] text-slate-200 outline-none focus:border-emerald-500/50"
