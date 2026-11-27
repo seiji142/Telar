@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { copyFile } from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 import { db } from "@/db";
 import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
-import {
-  estimateTokens,
-  evaluateFlowDeterministically,
-  extractStableSelectors,
-} from "@/lib/mapper-engine";
+import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
+import { verifyFlow } from "@/lib/flow-verifier";
+import { writeProjectFile } from "@/lib/project-writer";
+import { screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { eq } from "drizzle-orm";
 
@@ -62,12 +63,47 @@ export async function POST(request: Request) {
       .from(projectFiles)
       .where(eq(projectFiles.projectId, project.id));
 
+    // Verification rewrites the "antes" capture with the patched page. Keep a
+    // copy of the pre-repair frame so the evidence pair keeps its meaning.
+    const screens = screensDirectory(project.id);
+    const beforeFile = path.join(screens, screenFileName(flow.code, "antes", "mobile"));
+    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-antes-reparacion.png`);
+    let preserved = false;
+    try {
+      await copyFile(beforeFile, preservedBefore);
+      preserved = true;
+    } catch {
+      preserved = false;
+    }
+
     const result = await runSurgicalRepair({
       project,
       flow,
       files,
       model,
       groqApiKey,
+      hooks: {
+        // The repair is real: the patch lands in the project folder so the
+        // running app serves it, and rollback restores it from the same record.
+        applyPatchToDisk: async ({ filePath, content }) => {
+          await writeProjectFile(project.rootPath, filePath, content);
+        },
+        verify: async (workingFiles) => {
+          const verification = await verifyFlow({
+            flow,
+            files: workingFiles,
+            projectId: project.id,
+            baseUrl: project.baseUrl,
+            useFixtureRules: isFixtureProject(project.slug),
+          });
+          return {
+            status: verification.status,
+            engine: verification.engine,
+            summary: verification.diagnostics.summary,
+            durationMs: verification.durationMs,
+          };
+        },
+      },
     });
 
     // Persist any surgical patches directly into project_files
@@ -88,16 +124,31 @@ export async function POST(request: Request) {
         .where(eq(projectFiles.id, upd.fileId));
     }
 
-    // Re-evaluate deterministically (Desktop + Mobile + @axe-core + PNG capture) with 0 AI tokens
-    const freshFiles = await db
-      .select()
-      .from(projectFiles)
-      .where(eq(projectFiles.projectId, project.id));
+    // Re-evaluate the flow with whatever engine is available (0 AI tokens)
     const diffArg =
       typeof result.pixelDiffPercent === "number" && typeof result.changedPixels === "number"
         ? { pixelDiffPercent: result.pixelDiffPercent, changedPixels: result.changedPixels }
         : undefined;
-    const verified = evaluateFlowDeterministically(flow, freshFiles, diffArg);
+    const freshFiles = await db
+      .select()
+      .from(projectFiles)
+      .where(eq(projectFiles.projectId, project.id));
+    const verified = await verifyFlow({
+      flow,
+      files: freshFiles,
+      projectId: project.id,
+      baseUrl: project.baseUrl,
+      useFixtureRules: isFixtureProject(project.slug),
+      diffInfo: diffArg,
+    });
+
+    if (preserved) {
+      try {
+        await copyFile(preservedBefore, beforeFile);
+      } catch (error) {
+        console.error("No se pudo restaurar la captura previa a la reparación:", error);
+      }
+    }
 
     const [updatedFlow] = await db
       .update(qaFlows)
@@ -156,6 +207,9 @@ export async function POST(request: Request) {
       repair: savedRun,
       flow: updatedFlow,
       fallbackNote: result.fallbackNote ?? null,
+      verifiedBy: verified.engine,
+      verifiedAfter: verified.status,
+      fallbackVerificationReason: verified.fallbackReason ?? null,
     });
   } catch (error) {
     console.error("POST /api/repairs/run error:", error);

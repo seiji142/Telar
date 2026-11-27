@@ -393,7 +393,7 @@ function findLayoutRoot(
     if (file.language !== "css" && file.language !== "scss") continue;
     const lines = file.content.split("\n");
     for (const [index, line] of lines.entries()) {
-      const sizes = /width:\s*(\d{3,4})px/.test(line);
+      const sizes = /(?<![-\w])width:\s*(\d{3,4})px/.test(line);
       if (!sizes) continue;
       if (!needle || line.includes(needle) || lines.slice(Math.max(0, index - 6), index).some((l) => l.includes(needle))) {
         return { filePath: file.filePath, line: index + 1, snippet: line.trim() };

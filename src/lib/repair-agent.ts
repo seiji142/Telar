@@ -29,11 +29,54 @@ export interface SurgicalRepairResult {
   updatedFiles: { fileId: number; filePath: string; newContent: string }[];
   verifiedBefore: "OK" | "ADVERTENCIA" | "FALLIDO";
   verifiedAfter: "OK" | "ADVERTENCIA" | "FALLIDO";
+  /** Which engine produced verifiedAfter: a real browser run or the static table. */
+  verifiedBy: VerificationEngine;
   beforeSnapshotUrl?: string;
   afterSnapshotUrl?: string | null;
   pixelDiffPercent?: number | null;
   changedPixels?: number | null;
   fallbackNote?: string;
+}
+
+export type VerificationEngine = "playwright" | "heuristic";
+
+export interface RepairVerification {
+  status: "OK" | "ADVERTENCIA" | "FALLIDO";
+  engine: VerificationEngine;
+  summary: string;
+  durationMs: number;
+}
+
+/**
+ * Side effects the repair agent needs from its caller: writing a patch to the
+ * real project folder, and verifying against the running app. Both are
+ * optional so the agent still works as a pure simulator.
+ */
+export interface RepairHooks {
+  applyPatchToDisk?: (patch: { filePath: string; content: string }) => Promise<void>;
+  verify?: (files: ProjectFileRecord[]) => Promise<RepairVerification>;
+}
+
+/**
+ * The browser can only see what is on disk, so a patch that stays in memory
+ * would "verify" against the old code. When no real verifier is wired, say so
+ * instead of pretending.
+ */
+async function verifyWithHooks(
+  hooks: RepairHooks | undefined,
+  flow: QaFlowRecord,
+  files: ProjectFileRecord[]
+): Promise<RepairVerification> {
+  if (hooks?.verify) {
+    return hooks.verify(files);
+  }
+  const heuristic = evaluateFlowDeterministically(flow, files);
+  return {
+    status: heuristic.status,
+    engine: "heuristic",
+    summary: heuristic.diagnostics.summary,
+    durationMs: heuristic.durationMs,
+  };
 }
 
 const GROQ_TOOLS = [
@@ -249,7 +292,9 @@ function findDeterministicPatch(
   }
 
   // 7. Generic fallback for imported projects containing TODO_BUG or fixed px widths
-  const widthMatch = c.match(/width:\s*(4[5-9]\d|[5-9]\d\d)px;/);
+  // The lookbehind keeps `max-width:`/`min-width:` out: rewriting those into
+  // `width: 100%` duplicates the declaration and breaks the rule.
+  const widthMatch = c.match(/(?<![-\w])width:\s*(4[5-9]\d|[5-9]\d\d)px;/);
   if (widthMatch) {
     return {
       search: widthMatch[0],
@@ -279,15 +324,19 @@ export async function runSurgicalRepair(params: {
   files: ProjectFileRecord[];
   model: string;
   groqApiKey?: string;
+  hooks?: RepairHooks;
 }): Promise<SurgicalRepairResult> {
   const start = Date.now();
-  const { project, flow, files, model } = params;
+  const { project, flow, files, model, hooks } = params;
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
   const verifiedBefore = (flow.status as "OK" | "ADVERTENCIA" | "FALLIDO") || "FALLIDO";
 
-  // Work on mutable copy of files map, scoped strictly to flow.involvedFiles
+  // Work on mutable copy of files map, scoped strictly to flow.involvedFiles.
+  // The verified root cause is allowed too: the file that actually breaks is
+  // not always one the route imports (a global stylesheet, for instance).
   const workingFiles = files.map((f) => ({ ...f }));
   const allowedSet = new Set(flow.involvedFiles);
+  if (flow.diagnostics?.rootFile) allowedSet.add(flow.diagnostics.rootFile);
   const compactDiag = buildCompactDiagnosticPayload(flow);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 12000);
 
@@ -403,34 +452,50 @@ export async function runSurgicalRepair(params: {
                 const before = found.content;
                 const after = before.replace(search, replace);
                 const diff = computeSimpleDiff(before, after);
-                found.content = after;
-                found.lineCount = after.split("\n").length;
-                found.estimatedTokens = estimateTokens(after);
-                found.isPatched = true;
-                updatedMap.set(found.id, { fileId: found.id, filePath: fp, newContent: after });
-                patches.push({
-                  filePath: fp,
-                  searchBlock: search,
-                  replaceBlock: replace,
-                  beforeContent: before,
-                  afterContent: after,
-                  linesAdded: diff.added,
-                  linesRemoved: diff.removed,
-                  explanation,
-                });
-                toolOutput = JSON.stringify({ ok: true, linesAdded: diff.added, linesRemoved: diff.removed });
-                resultSummary = `Parche aplicado en ${fp} (+${diff.added} / -${diff.removed} líneas)`;
+
+                // Write first: the browser verifies the real file, so a patch
+                // that never reaches disk cannot be proven to work.
+                let writeError: string | null = null;
+                try {
+                  await hooks?.applyPatchToDisk?.({ filePath: fp, content: after });
+                } catch (error) {
+                  writeError = error instanceof Error ? error.message : String(error);
+                }
+
+                if (writeError) {
+                  toolOutput = JSON.stringify({ ok: false, error: `No se pudo escribir en disco: ${writeError}` });
+                  resultSummary = `Error de escritura en ${fp}`;
+                } else {
+                  found.content = after;
+                  found.lineCount = after.split("\n").length;
+                  found.estimatedTokens = estimateTokens(after);
+                  found.isPatched = true;
+                  updatedMap.set(found.id, { fileId: found.id, filePath: fp, newContent: after });
+                  patches.push({
+                    filePath: fp,
+                    searchBlock: search,
+                    replaceBlock: replace,
+                    beforeContent: before,
+                    afterContent: after,
+                    linesAdded: diff.added,
+                    linesRemoved: diff.removed,
+                    explanation,
+                  });
+                  toolOutput = JSON.stringify({ ok: true, linesAdded: diff.added, linesRemoved: diff.removed });
+                  resultSummary = `Parche aplicado en ${fp} (+${diff.added} / -${diff.removed} líneas)`;
+                }
               }
             } else if (fnName === "run_deterministic_mapper") {
-              const evalRes = evaluateFlowDeterministically(flow, workingFiles);
-              latestStatus = evalRes.status;
+              const verification = await verifyWithHooks(hooks, flow, workingFiles);
+              latestStatus = verification.status;
               toolOutput = JSON.stringify({
                 flow: flow.code,
-                status: evalRes.status,
-                summary: evalRes.diagnostics.summary,
+                status: verification.status,
+                summary: verification.summary,
+                engine: verification.engine,
                 mapperTokens: 0,
               });
-              resultSummary = `Re-verificación 0 tokens → ${evalRes.status}`;
+              resultSummary = `Re-verificación ${verification.engine === "playwright" ? "en Chromium real" : "heurística"} → ${verification.status}`;
             }
 
             toolCalls.push({
@@ -455,15 +520,15 @@ export async function runSurgicalRepair(params: {
         }
       }
 
-      // Always verify deterministically at the end (0 tokens)
-      const finalCheck = evaluateFlowDeterministically(flow, workingFiles);
+      // Always verify at the end: real browser when wired, static table otherwise.
+      const finalCheck = await verifyWithHooks(hooks, flow, workingFiles);
       latestStatus = finalCheck.status;
       if (!toolCalls.some((t) => t.tool === "run_deterministic_mapper")) {
         toolCalls.push({
           step: stepCounter++,
           tool: "run_deterministic_mapper",
-          args: { flow_code: flow.code, mode: "determinista-0-tokens" },
-          resultSummary: `Playwright determinista (0 tokens): ${flow.code} → ${latestStatus}`,
+          args: { flow_code: flow.code, mode: finalCheck.engine === "playwright" ? "chromium-real" : "determinista-0-tokens" },
+          resultSummary: `Verificación ${finalCheck.engine === "playwright" ? "Chromium real" : "heurística"} (0 tokens): ${flow.code} → ${latestStatus}`,
           durationMs: finalCheck.durationMs,
           tokens: 0,
         });
@@ -480,18 +545,30 @@ export async function runSurgicalRepair(params: {
       let changedPixels: number | null = null;
 
       if (latestStatus === "OK") {
-        const diffStats = await computeSnapshotPixelDiff(sceneMeta);
         afterUrl = `/api/snapshots/${flow.id}/after.png`;
-        pixelDiffPercent = diffStats.pixelDiffPercent;
-        changedPixels = diffStats.changedPixels;
-        toolCalls.push({
-          step: stepCounter++,
-          tool: "capture_after_png",
-          args: { output: `${flow.code.toLowerCase()}-despues.png`, viewport: sceneMeta.dimensions },
-          resultSummary: `Captura PNG después guardada · pixelmatch diff ${pixelDiffPercent}% (${changedPixels.toLocaleString("es-ES")} px)`,
-          durationMs: 92,
-          tokens: 0,
-        });
+        if (finalCheck.engine === "playwright") {
+          // The real run already wrote before/after captures for this flow.
+          toolCalls.push({
+            step: stepCounter++,
+            tool: "capture_after_png",
+            args: { output: `${flow.code.toLowerCase()}-despues.png`, viewport: sceneMeta.dimensions },
+            resultSummary: `Captura real en Chromium guardada (${sceneMeta.dimensions}) · sin diff sintético`,
+            durationMs: 92,
+            tokens: 0,
+          });
+        } else {
+          const diffStats = await computeSnapshotPixelDiff(sceneMeta);
+          pixelDiffPercent = diffStats.pixelDiffPercent;
+          changedPixels = diffStats.changedPixels;
+          toolCalls.push({
+            step: stepCounter++,
+            tool: "capture_after_png",
+            args: { output: `${flow.code.toLowerCase()}-despues.png`, viewport: sceneMeta.dimensions },
+            resultSummary: `Captura PNG después guardada · pixelmatch diff ${pixelDiffPercent}% (${changedPixels.toLocaleString("es-ES")} px)`,
+            durationMs: 92,
+            tokens: 0,
+          });
+        }
       }
 
       return {
@@ -514,6 +591,7 @@ export async function runSurgicalRepair(params: {
         updatedFiles: Array.from(updatedMap.values()),
         verifiedBefore,
         verifiedAfter: latestStatus,
+        verifiedBy: finalCheck.engine,
         beforeSnapshotUrl: beforeUrl,
         afterSnapshotUrl: afterUrl,
         pixelDiffPercent,
@@ -521,7 +599,7 @@ export async function runSurgicalRepair(params: {
       };
     } catch (err) {
       // Fall through cleanly to local surgical simulator with diagnostic note
-      const fallback = await runLocalSurgicalEngine(project, flow, workingFiles, model, verifiedBefore, baselineRepoTokens, compactDiag, start);
+      const fallback = await runLocalSurgicalEngine(project, flow, workingFiles, model, verifiedBefore, baselineRepoTokens, compactDiag, start, hooks);
       fallback.fallbackNote = `Groq API no respondió (${err instanceof Error ? err.message : "error de red"}); se ejecutó el agente quirúrgico local con simulación exacta de tool calling.`;
       return fallback;
     }
@@ -535,7 +613,8 @@ export async function runSurgicalRepair(params: {
     verifiedBefore,
     baselineRepoTokens,
     compactDiag,
-    start
+    start,
+    hooks
   );
 }
 
@@ -547,7 +626,8 @@ async function runLocalSurgicalEngine(
   verifiedBefore: "OK" | "ADVERTENCIA" | "FALLIDO",
   baselineRepoTokens: number,
   compactDiag: string,
-  startMs: number
+  startMs: number,
+  hooks?: RepairHooks
 ): Promise<SurgicalRepairResult> {
   const toolCalls: RepairToolCall[] = [];
   const patches: RepairPatch[] = [];
@@ -559,7 +639,17 @@ async function runLocalSurgicalEngine(
   let completionTokens = 68; // initial tool selection turn
   let step = 1;
 
-  for (const fp of flow.involvedFiles) {
+  // Surgical means surgical: when the diagnosis already identified the file
+  // that breaks, patch only that one. Falling back to every involved file
+  // touches targets that do not affect the verdict (an unused stylesheet, for
+  // instance) and makes the diff lie about the fix.
+  const diagnosedRoot = flow.diagnostics?.rootFile;
+  const hasRoot = diagnosedRoot
+    ? workingFiles.some((f) => f.filePath === diagnosedRoot)
+    : false;
+  const candidates = hasRoot && diagnosedRoot ? [diagnosedRoot] : flow.involvedFiles;
+
+  for (const fp of candidates) {
     const file = workingFiles.find((f) => f.filePath === fp);
     if (!file) continue;
 
@@ -581,6 +671,27 @@ async function runLocalSurgicalEngine(
       const diff = computeSimpleDiff(before, after);
       const patchOutTokens = estimateTokens(candidate.search + candidate.replace + candidate.explanation) + 42;
       completionTokens += patchOutTokens;
+
+      // Same rule as the live agent: a patch the browser cannot see does not
+      // count as a repair.
+      let writeError: string | null = null;
+      try {
+        await hooks?.applyPatchToDisk?.({ filePath: fp, content: after });
+      } catch (error) {
+        writeError = error instanceof Error ? error.message : String(error);
+      }
+
+      if (writeError) {
+        toolCalls.push({
+          step: step++,
+          tool: "apply_surgical_patch",
+          args: { file_path: fp, error: writeError },
+          resultSummary: `Error de escritura en ${fp}: ${writeError}`,
+          durationMs: 24,
+          tokens: 0,
+        });
+        continue;
+      }
 
       file.content = after;
       file.lineCount = after.split("\n").length;
@@ -615,10 +726,12 @@ async function runLocalSurgicalEngine(
     }
   }
 
-  // Re-run deterministic Capa 1 mapper (Desktop + Mobile + @axe-core/playwright) with 0 AI tokens
+  // Re-run the verification with 0 AI tokens. Real browser when the caller
+  // wired one; the static table otherwise.
   const sceneMeta = resolveSceneMeta(flow.involvedFiles, flow.code, flow.route, flow.category);
-  const diffStats = await computeSnapshotPixelDiff(sceneMeta);
-  const check = evaluateFlowDeterministically(flow, workingFiles, diffStats);
+  const check = await verifyWithHooks(hooks, flow, workingFiles);
+  const diffStats =
+    check.engine === "heuristic" ? await computeSnapshotPixelDiff(sceneMeta) : null;
 
   toolCalls.push({
     step: step++,
@@ -627,8 +740,9 @@ async function runLocalSurgicalEngine(
       flow_code: flow.code,
       viewports: "desktop:1280x720,mobile:375x812",
       axe_core: true,
+      engine: check.engine,
     },
-    resultSummary: `Playwright + @axe-core Desktop & Mobile (0 tok): ${verifiedBefore} → ${check.status} en ${check.durationMs}ms`,
+    resultSummary: `${check.engine === "playwright" ? "Chromium real + @axe-core" : "Heurística estática"} Desktop & Mobile (0 tok): ${verifiedBefore} → ${check.status} en ${check.durationMs}ms`,
     durationMs: check.durationMs,
     tokens: 0,
   });
@@ -643,9 +757,12 @@ async function runLocalSurgicalEngine(
       args: {
         file: `${flow.code.toLowerCase()}-despues.png`,
         viewport: sceneMeta.dimensions,
-        pixelmatch: true,
+        pixelmatch: check.engine === "heuristic",
       },
-      resultSummary: `Captura PNG después guardada · diff visual ${diffStats.pixelDiffPercent}% (${diffStats.changedPixels.toLocaleString("es-ES")} px cambiados)`,
+      resultSummary:
+        check.engine === "playwright"
+          ? `Captura real en Chromium guardada (${sceneMeta.dimensions})`
+          : `Captura PNG después guardada · diff visual ${diffStats?.pixelDiffPercent ?? 0}% (${(diffStats?.changedPixels ?? 0).toLocaleString("es-ES")} px cambiados)`,
       durationMs: 84,
       tokens: 0,
     });
@@ -676,9 +793,10 @@ async function runLocalSurgicalEngine(
     updatedFiles,
     verifiedBefore,
     verifiedAfter: check.status,
+    verifiedBy: check.engine,
     beforeSnapshotUrl,
     afterSnapshotUrl,
-    pixelDiffPercent: check.status === "OK" ? diffStats.pixelDiffPercent : null,
-    changedPixels: check.status === "OK" ? diffStats.changedPixels : null,
+    pixelDiffPercent: check.status === "OK" ? diffStats?.pixelDiffPercent ?? null : null,
+    changedPixels: check.status === "OK" ? diffStats?.changedPixels ?? null : null,
   };
 }
