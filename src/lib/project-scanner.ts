@@ -371,8 +371,30 @@ export function collectImportedFiles(
 }
 
 /**
- * Assigns each detected route the files it actually exercises: the page itself
- * plus everything it imports, plus stylesheets matched to it by name.
+ * Layouts that wrap a route, from the app root down to the route's own folder.
+ * In the App Router every screen renders through them, so their imports (a
+ * global stylesheet, for instance) belong to the route too.
+ */
+function ancestorLayouts(entryPath: string, files: ScannedFile[]): string[] {
+  const entryDir = path.posix.dirname(entryPath);
+  return files
+    .filter((file) => /(^|\/)layout\.(tsx|ts|jsx|js)$/.test(file.filePath))
+    .filter((file) => {
+      const layoutDir = path.posix.dirname(file.filePath);
+      return layoutDir === entryDir || entryDir.startsWith(`${layoutDir}/`);
+    })
+    .map((file) => file.filePath)
+    .sort();
+}
+
+/**
+ * Assigns each detected route the files it actually loads: the page, whatever
+ * it imports, the layouts around it and their imports.
+ *
+ * A stylesheet nobody imports is deliberately not attached. Matching by file
+ * name used to pull in dead code (`checkout.css` next to `/checkout`) and the
+ * repair agent would patch it, watch the real browser disagree, and burn a
+ * turn learning that the file was never loaded.
  */
 export function planRouteInvolvement(files: ScannedFile[]): Map<string, string[]> {
   const plan = new Map<string, string[]>();
@@ -382,20 +404,14 @@ export function planRouteInvolvement(files: ScannedFile[]): Map<string, string[]
     .slice()
     .sort((a, b) => a.filePath.localeCompare(b.filePath));
 
-  const claimed = new Set<string>();
-
   for (const entry of routeEntries) {
-    const imported = collectImportedFiles(entry.filePath, files);
-    const stylesheets = files
-      .filter(
-        (file) =>
-          (file.language === "css" || file.language === "scss") &&
-          file.route === entry.route &&
-          file.filePath !== entry.filePath
-      )
-      .map((file) => file.filePath);
-
-    const involved = [entry.filePath, ...imported, ...stylesheets]
+    const layouts = ancestorLayouts(entry.filePath, files);
+    const involved = [
+      entry.filePath,
+      ...collectImportedFiles(entry.filePath, files),
+      ...layouts,
+      ...layouts.flatMap((layout) => collectImportedFiles(layout, files)),
+    ]
       .filter((filePath, index, list) => list.indexOf(filePath) === index)
       .slice(0, MAX_INVOLVED_FILES);
 
@@ -406,22 +422,6 @@ export function planRouteInvolvement(files: ScannedFile[]): Map<string, string[]
         ? [...new Set([...existing, ...involved])].slice(0, MAX_INVOLVED_FILES)
         : involved
     );
-
-    for (const filePath of involved) claimed.add(filePath);
-  }
-
-  // Stylesheets no route imported still belong to the route the name
-  // heuristic gave them. Components and layouts are deliberately left out:
-  // a shared layout is not evidence for one specific screen.
-  for (const file of files) {
-    if (claimed.has(file.filePath)) continue;
-    if (file.language !== "css" && file.language !== "scss") continue;
-    const existing = plan.get(file.route);
-    if (existing) {
-      if (existing.length < MAX_INVOLVED_FILES) existing.push(file.filePath);
-    } else {
-      plan.set(file.route, [file.filePath]);
-    }
   }
 
   return plan;
