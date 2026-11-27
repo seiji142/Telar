@@ -6,13 +6,16 @@ import {
   projects,
   qaFlows,
   repairRuns,
+  type ProjectFileRecord,
 } from "@/db/schema";
 import {
   buildProjectMapContract,
   estimateTokens,
   evaluateFlowDeterministically,
   extractStableSelectors,
+  isFixtureProject,
 } from "@/lib/mapper-engine";
+import { scanProject, planRouteInvolvement, type ScannedFile } from "@/lib/project-scanner";
 import { asc, desc, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -44,31 +47,112 @@ export async function POST(
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
 
-    // Step 1: Deterministically re-index all project source files (0 AI tokens)
-    const files = await db
+    // Step 1: Re-read the project folder from disk (0 AI tokens). If the folder
+    // is not reachable — the seeded demos point at fictional paths — we fall
+    // back to re-indexing the content already stored, so the endpoint still
+    // works for them.
+    const existingFiles = await db
       .select()
       .from(projectFiles)
       .where(eq(projectFiles.projectId, projectId))
       .orderBy(asc(projectFiles.filePath));
 
     let totalSelectors = 0;
-    const refreshedFiles = [];
-    for (const file of files) {
-      const selectors = extractStableSelectors(file.content, file.route);
-      totalSelectors += selectors.length;
-      const lines = file.content.split("\n").length;
-      const tokens = estimateTokens(file.content);
-      const [updated] = await db
-        .update(projectFiles)
-        .set({
-          extractedSelectors: selectors,
-          lineCount: lines,
-          estimatedTokens: tokens,
-          updatedAt: new Date(),
-        })
-        .where(eq(projectFiles.id, file.id))
-        .returning();
-      refreshedFiles.push(updated);
+    const refreshedFiles: ProjectFileRecord[] = [];
+    let scanSource: "disk" | "database" = "database";
+    let scanError: string | null = null;
+    let scannedFiles: ScannedFile[] | null = null;
+
+    try {
+      scannedFiles = (await scanProject(project.rootPath)).files;
+      scanSource = "disk";
+    } catch (error) {
+      scanError = error instanceof Error ? error.message : String(error);
+    }
+
+    if (scannedFiles) {
+      const existingByPath = new Map(existingFiles.map((file) => [file.filePath, file]));
+      let totalRepoTokens = 0;
+
+      for (const file of scannedFiles) {
+        const selectors = extractStableSelectors(file.content, file.route);
+        const tokens = estimateTokens(file.content);
+        totalSelectors += selectors.length;
+        totalRepoTokens += tokens;
+
+        const existing = existingByPath.get(file.filePath);
+        if (existing) {
+          // Never clobber a file the repair agent already patched: its content
+          // is the post-repair state, not what is on disk.
+          const [updated] = await db
+            .update(projectFiles)
+            .set({
+              language: file.language,
+              route: file.route,
+              extractedSelectors: selectors,
+              updatedAt: new Date(),
+              ...(existing.isPatched
+                ? {}
+                : {
+                    content: file.content,
+                    originalContent: file.content,
+                    lineCount: file.content.split("\n").length,
+                    estimatedTokens: tokens,
+                  }),
+            })
+            .where(eq(projectFiles.id, existing.id))
+            .returning();
+          refreshedFiles.push(updated);
+        } else {
+          const [inserted] = await db
+            .insert(projectFiles)
+            .values({
+              projectId,
+              filePath: file.filePath,
+              language: file.language,
+              route: file.route,
+              content: file.content,
+              originalContent: file.content,
+              lineCount: file.content.split("\n").length,
+              estimatedTokens: tokens,
+              extractedSelectors: selectors,
+              isPatched: false,
+            })
+            .returning();
+          refreshedFiles.push(inserted);
+        }
+      }
+
+      // Files that only exist in the database keep being mapped so flows that
+      // reference them still resolve.
+      for (const file of existingFiles) {
+        if (!scannedFiles.some((scanned) => scanned.filePath === file.filePath)) {
+          refreshedFiles.push(file);
+        }
+      }
+
+      await db
+        .update(projects)
+        .set({ totalFiles: scannedFiles.length, totalRepoTokens })
+        .where(eq(projects.id, projectId));
+    } else {
+      for (const file of existingFiles) {
+        const selectors = extractStableSelectors(file.content, file.route);
+        totalSelectors += selectors.length;
+        const lines = file.content.split("\n").length;
+        const tokens = estimateTokens(file.content);
+        const [updated] = await db
+          .update(projectFiles)
+          .set({
+            extractedSelectors: selectors,
+            lineCount: lines,
+            estimatedTokens: tokens,
+            updatedAt: new Date(),
+          })
+          .where(eq(projectFiles.id, file.id))
+          .returning();
+        refreshedFiles.push(updated);
+      }
     }
 
     // Step 2: Run deterministic Playwright / chrome-headless-shell verification for flows (0 AI tokens)
@@ -81,16 +165,37 @@ export async function POST(
     const targetFlows = flowIdFilter ? allFlows.filter((f) => f.id === flowIdFilter) : allFlows;
     const runLogs: string[] = [
       `[Playwright · chrome-headless-shell] ${project.baseUrl} · Desktop 1280×720 + Mobile 375×812 (hasTouch: true) · 0 tok IA`,
-      `[AST Indexer] ${refreshedFiles.length} archivos re-indexados · ${totalSelectors} selectores estables extraídos`,
+      `[AST Indexer] ${refreshedFiles.length} archivos leídos desde ${
+        scanSource === "disk" ? project.rootPath : "la base de datos (ruta no accesible)"
+      } · ${totalSelectors} selectores estables extraídos`,
       `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`,
     ];
+    if (scanError) {
+      runLogs.push(`[Aviso] No se pudo releer la carpeta del proyecto: ${scanError}`);
+    }
+
+    // Re-derive which files each route actually exercises from the fresh scan,
+    // so a component imported since the last map is picked up.
+    const involvement = scannedFiles ? planRouteInvolvement(scannedFiles) : null;
+    const refreshedPaths = new Set(refreshedFiles.map((file) => file.filePath));
 
     let totalAxe = 0;
     let totalPngs = 0;
     const finalFlows = [];
     for (const fl of allFlows) {
       if (targetFlows.some((t) => t.id === fl.id)) {
-        const result = evaluateFlowDeterministically(fl, refreshedFiles);
+        const recomputed = involvement
+          ? (involvement.get(fl.route) ?? []).filter((path) => refreshedPaths.has(path))
+          : [];
+        const involvedFiles = recomputed.length > 0 ? recomputed : fl.involvedFiles;
+        const result = evaluateFlowDeterministically(
+          { ...fl, involvedFiles },
+          refreshedFiles,
+          undefined,
+          {
+            useFixtureRules: isFixtureProject(project.slug),
+          }
+        );
         const axeCount = result.diagnostics.axeViolations?.length ?? 0;
         const mobStatus = result.diagnostics.mobileAudit?.status ?? "OK";
         const hasAfter = Boolean(result.diagnostics.visualEvidence?.hasAfterCapture);
@@ -103,6 +208,7 @@ export async function POST(
             durationMs: result.durationMs,
             steps: result.steps,
             diagnostics: result.diagnostics,
+            involvedFiles,
             estimatedRepairTokens: result.estimatedRepairTokens,
             updatedAt: new Date(),
           })
