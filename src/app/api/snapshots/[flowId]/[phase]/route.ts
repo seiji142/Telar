@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { db } from "@/db";
 import { qaFlows } from "@/db/schema";
 import {
@@ -6,6 +8,7 @@ import {
   resolveSceneMeta,
   type SnapshotPhase,
 } from "@/lib/snapshot-renderer";
+import { screenFileName, screensDirectory } from "@/lib/screens";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -38,18 +41,34 @@ export async function GET(
       return NextResponse.json({ error: "Flujo no encontrado" }, { status: 404 });
     }
 
-    const meta = resolveSceneMeta(flow.involvedFiles, flow.code, flow.route, flow.category);
-    const pngBuffer = await renderSnapshotPng(meta, phase, flow.code);
-
     const url = new URL(request.url);
     const isDownload = url.searchParams.get("download") === "1";
+    const viewport = url.searchParams.get("viewport") === "desktop" ? "desktop" : "mobile";
     const fileLabel = phase === "before" ? "antes" : "despues";
     const fileName = `${flow.code.toLowerCase()}-${fileLabel}.png`;
+
+    // A real Playwright run leaves a capture on disk; the synthesized PNG is
+    // only the fallback for flows that were never executed for real.
+    let pngBuffer: Buffer | Uint8Array | null = null;
+    try {
+      const realPath = path.join(
+        screensDirectory(flow.projectId),
+        screenFileName(flow.code, fileLabel, viewport)
+      );
+      pngBuffer = await readFile(realPath);
+    } catch {
+      pngBuffer = null;
+    }
+
+    if (!pngBuffer) {
+      const meta = resolveSceneMeta(flow.involvedFiles, flow.code, flow.route, flow.category);
+      pngBuffer = await renderSnapshotPng(meta, phase, flow.code);
+    }
 
     const headers: Record<string, string> = {
       "Content-Type": "image/png",
       "Content-Length": String(pngBuffer.byteLength),
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "no-store",
     };
     if (isDownload) {
       headers["Content-Disposition"] = `attachment; filename="${fileName}"`;
