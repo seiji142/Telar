@@ -8,6 +8,7 @@ import {
   repairRuns,
   type FlowStep,
   type ProjectFileRecord,
+  type ExtractedSelector,
 } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import {
@@ -16,6 +17,14 @@ import {
   evaluateFlowDeterministically,
   extractStableSelectors,
 } from "@/lib/mapper-engine";
+import {
+  ScanError,
+  languageFor,
+  planRouteInvolvement,
+  resolveProjectRoot,
+  scanProject,
+  type ScannedFile,
+} from "@/lib/project-scanner";
 import { asc, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +38,11 @@ const createProjectSchema = z.object({
   sampleRoute: z.string().trim().min(1).max(120).optional(),
   sampleCode: z.string().max(40000).optional(),
 });
+
+/** Upper bound on auto-generated flows so one huge repo cannot flood the map. */
+const MAX_AUTO_FLOWS = 12;
+/** Upper bound on steps taken from a single route. */
+const MAX_STEPS_PER_FLOW = 10;
 
 function slugify(text: string): string {
   return (
@@ -111,6 +125,13 @@ export async function GET() {
   }
 }
 
+/**
+ * Reads the project folder from disk, indexes its source files and derives one
+ * flow per detected route. Everything here is deterministic: 0 AI tokens.
+ *
+ * If the folder cannot be read, the caller may still supply a single code
+ * snippet, which is indexed as the only file of the project.
+ */
 export async function POST(request: Request) {
   try {
     await ensureSeeded();
@@ -123,260 +144,266 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, rootPath, baseUrl, framework } = parsed.data;
-    const route = parsed.data.sampleRoute?.startsWith("/")
-      ? parsed.data.sampleRoute
-      : `/${parsed.data.sampleRoute || "contacto"}`;
-    const filePath = parsed.data.sampleFileName || "src/app/contacto/page.tsx";
-    const code = parsed.data.sampleCode?.trim() || DEFAULT_NEW_PROJECT_CODE;
+    const { name, baseUrl, framework } = parsed.data;
     const slug = slugify(name);
+
+    let scannedFiles: ScannedFile[];
+    let resolvedRoot: string;
+    let skippedFiles = 0;
+    let truncated = false;
+    let usedSnippetFallback = false;
+
+    try {
+      const scan = await scanProject(parsed.data.rootPath);
+      scannedFiles = scan.files;
+      resolvedRoot = scan.rootPath;
+      skippedFiles = scan.skippedFiles;
+      truncated = scan.truncated;
+    } catch (error) {
+      const manualCode = parsed.data.sampleCode?.trim();
+      if (!manualCode) {
+        const message =
+          error instanceof ScanError
+            ? error.message
+            : "No se pudo leer la carpeta del proyecto. Revisá la ruta e intentá de nuevo.";
+        return NextResponse.json({ error: message }, { status: 400 });
+      }
+
+      // Explicit fallback: the user pasted a snippet and no folder was readable.
+      const manualRoute = parsed.data.sampleRoute?.startsWith("/")
+        ? parsed.data.sampleRoute
+        : `/${parsed.data.sampleRoute || "contacto"}`;
+      const manualPath = parsed.data.sampleFileName || "src/app/contacto/page.tsx";
+      resolvedRoot = resolveProjectRoot(parsed.data.rootPath);
+      scannedFiles = [
+        {
+          filePath: manualPath,
+          language: languageFor(manualPath),
+          route: manualRoute,
+          content: manualCode,
+          bytes: Buffer.byteLength(manualCode, "utf8"),
+          isRouteFile: true,
+        },
+        {
+          filePath: "src/styles/layout.css",
+          language: "css",
+          route: manualRoute,
+          content: DEFAULT_NEW_PROJECT_CSS,
+          bytes: DEFAULT_NEW_PROJECT_CSS.length,
+          isRouteFile: false,
+        },
+      ];
+      usedSnippetFallback = true;
+    }
+
+    const totalRepoTokens = scannedFiles.reduce(
+      (sum, file) => sum + estimateTokens(file.content),
+      0
+    );
 
     const [created] = await db
       .insert(projects)
       .values({
         slug,
         name,
-        rootPath,
+        rootPath: resolvedRoot,
         baseUrl,
         framework,
         browserEngine: "chrome-headless-shell 134 · Playwright",
-        totalFiles: 18,
-        totalRepoTokens: Math.max(16400, estimateTokens(code) * 28),
-        mapDurationMs: 1180,
+        totalFiles: scannedFiles.length,
+        totalRepoTokens,
+        mapDurationMs: 0,
         mapperTokensUsed: 0,
         status: "healthy",
       })
       .returning();
 
-    const filesToInsert = [
-      {
-        filePath,
-        language: filePath.endsWith(".css") ? "css" : filePath.endsWith(".ts") ? "ts" : "tsx",
-        route,
-        content: code,
-      },
-    ];
-
-    // If user didn't supply custom CSS, include a realistic CSS module so layout checks work right away
-    if (!filePath.endsWith(".css")) {
-      filesToInsert.push({
-        filePath: "src/styles/layout.css",
-        language: "css",
-        route,
-        content: DEFAULT_NEW_PROJECT_CSS,
-      });
-    }
-
     const insertedFiles: ProjectFileRecord[] = [];
-    for (const f of filesToInsert) {
-      const selectors = extractStableSelectors(f.content, f.route);
-      const [rec] = await db
+    for (const file of scannedFiles) {
+      const selectors = extractStableSelectors(file.content, file.route);
+      const [record] = await db
         .insert(projectFiles)
         .values({
           projectId: created.id,
-          filePath: f.filePath,
-          language: f.language,
-          route: f.route,
-          content: f.content,
-          originalContent: f.content,
-          lineCount: f.content.split("\n").length,
-          estimatedTokens: estimateTokens(f.content),
+          filePath: file.filePath,
+          language: file.language,
+          route: file.route,
+          content: file.content,
+          originalContent: file.content,
+          lineCount: file.content.split("\n").length,
+          estimatedTokens: estimateTokens(file.content),
           extractedSelectors: selectors,
           isPatched: false,
         })
         .returning();
-      insertedFiles.push(rec);
+      insertedFiles.push(record);
     }
 
-    // Auto-generate Happy Path flow deterministically from extracted selectors (0 AI tokens!)
-    const primaryFile = insertedFiles[0];
-    const autoSteps: FlowStep[] = [
-      {
-        id: "s1",
-        order: 1,
-        action: "goto",
-        selector: route,
-        selectorStrategy: "url",
-        label: `Abrir ruta ${route}`,
-        value: `${baseUrl.replace(/\/$/, "")}${route}`,
-        status: "OK",
-        durationMs: 110,
-      },
-    ];
+    // One flow per route that actually has a page, so the map reflects the
+    // routes found on disk instead of a single hardcoded sample screen. Each
+    // route is attached to the files it imports, not to a guessed path.
+    const recordsByPath = new Map(insertedFiles.map((file) => [file.filePath, file]));
+    const involvement = planRouteInvolvement(scannedFiles);
+    const routeFilePaths = new Set(
+      scannedFiles.filter((file) => file.isRouteFile).map((file) => file.filePath)
+    );
 
-    let order = 2;
-    for (const sel of primaryFile.extractedSelectors) {
-      if (sel.element === "input" || sel.element === "textarea" || sel.element === "select") {
-        autoSteps.push({
-          id: `s${order}`,
-          order,
-          action: sel.element === "select" ? "select" : "fill",
-          selector: sel.selector,
-          selectorStrategy: sel.strategy,
-          label: `Autocompletar ${sel.label}`,
-          value: sel.heuristicValue || "valor-qa",
-          fieldType: sel.fieldType || "text",
-          heuristicRule: `heuristica:${sel.fieldType || "text"}`,
-          status: "OK",
-          durationMs: 56,
-        });
-        order++;
-      } else if (sel.element === "button") {
-        autoSteps.push({
-          id: `s${order}`,
-          order,
-          action: "click",
-          selector: sel.selector,
-          selectorStrategy: sel.strategy,
-          label: `Pulsar ${sel.label}`,
-          value: "",
-          expected: "Mutación DOM sin errores de consola",
-          status: "OK",
-          durationMs: 120,
-        });
-        order++;
+    const pageRoutes = [...involvement.keys()]
+      .filter((route) => (involvement.get(route) ?? []).some((path) => routeFilePaths.has(path)))
+      .sort((a, b) => (a === "/" ? -1 : b === "/" ? 1 : a.localeCompare(b)));
+
+    const targetRoutes = (pageRoutes.length > 0 ? pageRoutes : [...involvement.keys()].sort()).slice(
+      0,
+      MAX_AUTO_FLOWS
+    );
+
+    let hasAnyIssue = false;
+    let flowIndex = 0;
+
+    for (const route of targetRoutes) {
+      flowIndex += 1;
+      const code = `FLW-${String(flowIndex).padStart(2, "0")}`;
+      const involvedFiles = (involvement.get(route) ?? []).filter((path) => recordsByPath.has(path));
+      const routeFiles = involvedFiles
+        .map((path) => recordsByPath.get(path))
+        .filter((file): file is ProjectFileRecord => Boolean(file));
+
+      const selectors: ExtractedSelector[] = [];
+      const seenSelectors = new Set<string>();
+      for (const file of routeFiles) {
+        for (const selector of file.extractedSelectors ?? []) {
+          if (seenSelectors.has(selector.selector)) continue;
+          seenSelectors.add(selector.selector);
+          selectors.push(selector);
+        }
       }
-    }
 
-    const baseFlowStub = {
-      id: 0,
-      projectId: created.id,
-      code: "FLW-01",
-      name: `Happy Path auto-detectado (${route})`,
-      category: "happy_path",
-      route,
-      status: "OK",
-      humanEdited: false,
-      businessRule: "",
-      durationMs: 390,
-      steps: autoSteps,
-      diagnostics: {
-        summary: `Mapeado determinista inicial de ${route}: ${primaryFile.extractedSelectors.length} selectores estables extraídos (0 tokens IA).`,
-        errorType: "none" as const,
-        consoleErrors: [],
-        networkEvents: [{ method: "GET", url: route, status: 200, durationMs: 64 }],
-        domMutations: [
-          { type: "childList" as const, target: route, summary: `${autoSteps.length} pasos generados automáticamente`, timestampMs: 180 },
-        ],
-        visualIssue: null,
-      },
-      involvedFiles: [primaryFile.filePath],
-      estimatedRepairTokens: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+      const steps: FlowStep[] = [
+        {
+          id: "s1",
+          order: 1,
+          action: "goto",
+          selector: route,
+          selectorStrategy: "url",
+          label: `Abrir ruta ${route}`,
+          value: `${baseUrl.replace(/\/$/, "")}${route}`,
+          status: "OK",
+          durationMs: 110,
+        },
+      ];
 
-    const eval1 = evaluateFlowDeterministically(baseFlowStub, insertedFiles);
-    const [fl1] = await db
-      .insert(qaFlows)
-      .values({
+      let order = 2;
+      for (const selector of selectors.slice(0, MAX_STEPS_PER_FLOW)) {
+        if (
+          selector.element === "input" ||
+          selector.element === "textarea" ||
+          selector.element === "select"
+        ) {
+          steps.push({
+            id: `s${order}`,
+            order,
+            action: selector.element === "select" ? "select" : "fill",
+            selector: selector.selector,
+            selectorStrategy: selector.strategy,
+            label: `Autocompletar ${selector.label}`,
+            value: selector.heuristicValue || "valor-qa",
+            fieldType: selector.fieldType || "text",
+            heuristicRule: `heuristica:${selector.fieldType || "text"}`,
+            status: "OK",
+            durationMs: 56,
+          });
+          order += 1;
+        } else if (selector.element === "button") {
+          steps.push({
+            id: `s${order}`,
+            order,
+            action: "click",
+            selector: selector.selector,
+            selectorStrategy: selector.strategy,
+            label: `Pulsar ${selector.label}`,
+            value: "",
+            expected: "Mutación DOM sin errores de consola",
+            status: "OK",
+            durationMs: 120,
+          });
+          order += 1;
+        }
+      }
+
+      const flowStub = {
+        id: 0,
         projectId: created.id,
-        code: "FLW-01",
-        name: baseFlowStub.name,
-        category: "happy_path",
+        code,
+        name: `Happy Path auto-detectado (${route})`,
+        category: "happy_path" as const,
         route,
-        status: eval1.status,
+        status: "OK" as const,
         humanEdited: false,
         businessRule: "",
-        durationMs: eval1.durationMs,
-        steps: eval1.steps,
-        diagnostics: eval1.diagnostics,
-        involvedFiles: [primaryFile.filePath],
-        estimatedRepairTokens: eval1.estimatedRepairTokens,
-      })
-      .returning();
-    await db
-      .update(qaFlows)
-      .set({
+        durationMs: 390,
+        steps,
         diagnostics: {
-          ...eval1.diagnostics,
-          visualEvidence: buildVisualEvidence({
-            flowId: fl1.id,
-            flowCode: fl1.code,
-            route,
-            category: "happy_path",
-            involvedFiles: [primaryFile.filePath],
-            resolved: eval1.status === "OK",
-            wasPreviouslyBroken: false,
-          }),
+          summary: `Mapeado determinista de ${route}: ${selectors.length} selectores estables extraídos de ${involvedFiles.length} archivo(s) (0 tokens IA).`,
+          errorType: "none" as const,
+          consoleErrors: [],
+          networkEvents: [{ method: "GET", url: route, status: 200, durationMs: 64 }],
+          domMutations: [
+            {
+              type: "childList" as const,
+              target: route,
+              summary: `${steps.length} pasos generados automáticamente`,
+              timestampMs: 180,
+            },
+          ],
+          visualIssue: null,
         },
-      })
-      .where(eq(qaFlows.id, fl1.id));
-
-    let hasAnyIssue = eval1.status !== "OK";
-
-    // Also inspect layout CSS automatically
-    const cssFile = insertedFiles.find((f) => f.language === "css");
-    if (cssFile) {
-      const cssStub = {
-        ...baseFlowStub,
-        code: "FLW-02",
-        name: `Auditoría responsiva móvil (${route})`,
-        category: "visual",
-        involvedFiles: [cssFile.filePath],
-        steps: [
-          {
-            id: "s1",
-            order: 1,
-            action: "goto" as const,
-            selector: route,
-            selectorStrategy: "url" as const,
-            label: "Cargar en viewport 375×812",
-            value: `${baseUrl.replace(/\/$/, "")}${route}`,
-            status: "OK" as const,
-            durationMs: 120,
-          },
-          {
-            id: "s2",
-            order: 2,
-            action: "assert_visual" as const,
-            selector: ".contact-card",
-            selectorStrategy: "css" as const,
-            label: "Verificar ancho fijo y overflow",
-            value: "scrollWidth <= 375",
-            expected: "Sin desbordamiento horizontal",
-            status: "OK" as const,
-            durationMs: 280,
-          },
-        ],
+        involvedFiles,
+        estimatedRepairTokens: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
       };
-      const eval2 = evaluateFlowDeterministically(cssStub, insertedFiles);
-      if (eval2.status !== "OK") hasAnyIssue = true;
-      const [fl2] = await db
+
+      const evaluation = evaluateFlowDeterministically(flowStub, insertedFiles, undefined, {
+        useFixtureRules: false,
+      });
+      if (evaluation.status !== "OK") hasAnyIssue = true;
+
+      const [insertedFlow] = await db
         .insert(qaFlows)
         .values({
           projectId: created.id,
-          code: "FLW-02",
-          name: cssStub.name,
-          category: "visual",
+          code,
+          name: flowStub.name,
+          category: flowStub.category,
           route,
-          status: eval2.status,
+          status: evaluation.status,
           humanEdited: false,
           businessRule: "",
-          durationMs: eval2.durationMs,
-          steps: eval2.steps,
-          diagnostics: eval2.diagnostics,
-          involvedFiles: [cssFile.filePath],
-          estimatedRepairTokens: eval2.estimatedRepairTokens,
+          durationMs: evaluation.durationMs,
+          steps: evaluation.steps,
+          diagnostics: evaluation.diagnostics,
+          involvedFiles,
+          estimatedRepairTokens: evaluation.estimatedRepairTokens,
         })
         .returning();
+
       await db
         .update(qaFlows)
         .set({
           diagnostics: {
-            ...eval2.diagnostics,
+            ...evaluation.diagnostics,
             visualEvidence: buildVisualEvidence({
-              flowId: fl2.id,
-              flowCode: fl2.code,
+              flowId: insertedFlow.id,
+              flowCode: insertedFlow.code,
               route,
-              category: "visual",
-              involvedFiles: [cssFile.filePath],
-              resolved: eval2.status === "OK",
-              wasPreviouslyBroken: eval2.status !== "OK",
+              category: flowStub.category,
+              involvedFiles,
+              resolved: evaluation.status === "OK",
+              wasPreviouslyBroken: evaluation.status !== "OK",
             }),
           },
         })
-        .where(eq(qaFlows.id, fl2.id));
+        .where(eq(qaFlows.id, insertedFlow.id));
     }
 
     await db
@@ -384,7 +411,21 @@ export async function POST(request: Request) {
       .set({ status: hasAnyIssue ? "needs_repair" : "healthy" })
       .where(eq(projects.id, created.id));
 
-    return NextResponse.json({ project: created }, { status: 201 });
+    return NextResponse.json(
+      {
+        project: created,
+        scan: {
+          rootPath: resolvedRoot,
+          filesIndexed: insertedFiles.length,
+          flowsCreated: flowIndex,
+          routes: targetRoutes,
+          skippedFiles,
+          truncated,
+          usedSnippetFallback,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("POST /api/projects error:", error);
     return NextResponse.json({ error: "Error al crear y mapear el proyecto." }, { status: 500 });
