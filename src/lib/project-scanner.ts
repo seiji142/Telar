@@ -163,7 +163,7 @@ async function collectFiles(
       if (!entry.isFile()) continue;
 
       const extension = path.extname(entry.name).toLowerCase();
-      if (!SOURCE_EXTENSIONS.has(extension) || entry.name.includes(".min.")) {
+      if (!SOURCE_EXTENSIONS.has(extension) || entry.name.includes(".min.") || entry.name.endsWith(".d.ts")) {
         skippedFiles += 1;
         continue;
       }
@@ -410,10 +410,12 @@ export function planRouteInvolvement(files: ScannedFile[]): Map<string, string[]
     for (const filePath of involved) claimed.add(filePath);
   }
 
-  // Files no route imported still belong to the route the name heuristic gave
-  // them, so nothing scanned is left out of every flow.
+  // Stylesheets no route imported still belong to the route the name
+  // heuristic gave them. Components and layouts are deliberately left out:
+  // a shared layout is not evidence for one specific screen.
   for (const file of files) {
     if (claimed.has(file.filePath)) continue;
+    if (file.language !== "css" && file.language !== "scss") continue;
     const existing = plan.get(file.route);
     if (existing) {
       if (existing.length < MAX_INVOLVED_FILES) existing.push(file.filePath);
