@@ -81,23 +81,18 @@ export type ActiveTab = "mapper" | "repair" | "improvements" | "contract" | "aud
 
 export const GROQ_MODELS = [
   {
-    id: "llama-3.3-70b-versatile",
-    label: "Llama 3.3 70B",
+    id: "openai/gpt-oss-120b",
+    label: "GPT-OSS 120B",
     tier: "Lógica TS/JS · Mejoras",
   },
   {
-    id: "llama-3.1-8b-instant",
-    label: "Llama 3.1 8B Instant",
+    id: "openai/gpt-oss-20b",
+    label: "GPT-OSS 20B",
     tier: "Rápido · CSS y axe-core",
   },
   {
-    id: "meta-llama/llama-4-scout-17b-16e-instruct",
-    label: "Llama 4 Scout 17B",
-    tier: "Tool calling balanceado",
-  },
-  {
-    id: "qwen/qwen3-32b",
-    label: "Qwen 3 32B",
+    id: "qwen/qwen3.8-27b",
+    label: "Qwen 3.8 27B",
     tier: "Parches precisos",
   },
 ] as const;

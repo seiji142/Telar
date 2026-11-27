@@ -13,16 +13,17 @@ import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
+// Models available to a Groq account vary. This list is what the configured key
+// can reach; an unknown model answers 404 and the local engine takes over.
 const ALLOWED_MODELS = [
-  "llama-3.3-70b-versatile",
-  "llama-3.1-8b-instant",
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "qwen/qwen3-32b",
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b",
 ] as const;
 
 const runRepairSchema = z.object({
   flowId: z.number().int().positive(),
-  model: z.enum(ALLOWED_MODELS).default("llama-3.3-70b-versatile"),
+  model: z.enum(ALLOWED_MODELS).default("openai/gpt-oss-120b"),
   groqApiKey: z.string().max(200).optional(),
 });
 

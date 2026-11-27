@@ -344,7 +344,7 @@ export async function runSurgicalRepair(params: {
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de TramaQA. Recibes únicamente el diagnóstico de un flujo fallido y los archivos involucrados. Usa `read_file` para leer el archivo relevante, `apply_surgical_patch` con búsqueda y reemplazo exactos mínimos, y luego `run_deterministic_mapper` para verificar que el estado pase a OK. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de TramaQA. Recibes únicamente el diagnóstico de un flujo fallido y los archivos involucrados. Empieza por `diagnostico.archivoRaiz`: es el archivo donde se midió el defecto. Los demás archivos permitidos son contexto, y un archivo que la app no importa no puede causar el defecto aunque contenga el mismo patrón. Usa `read_file` para leerlo, `apply_surgical_patch` con búsqueda y reemplazo exactos mínimos, y luego `run_deterministic_mapper` para verificar en un navegador real. Si la verificación no pasa a OK, corrige el parche; no des el trabajo por terminado. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -375,7 +375,7 @@ export async function runSurgicalRepair(params: {
       let finalSummary = "";
       let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
 
-      for (let turn = 0; turn < 5; turn++) {
+      for (let turn = 0; turn < 8; turn++) {
         const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
           method: "POST",
           headers: {

@@ -15,13 +15,8 @@ export const dynamic = "force-dynamic";
 const bodySchema = z.object({
   scope: z.enum(["both", "ui_ux", "code"]).default("both"),
   model: z
-    .enum([
-      "llama-3.3-70b-versatile",
-      "llama-3.1-8b-instant",
-      "meta-llama/llama-4-scout-17b-16e-instruct",
-      "qwen/qwen3-32b",
-    ])
-    .default("llama-3.3-70b-versatile"),
+    .enum(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
+    .default("openai/gpt-oss-120b"),
   groqApiKey: z.string().max(200).optional(),
 });
 
