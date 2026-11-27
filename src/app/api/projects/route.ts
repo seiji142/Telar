@@ -14,9 +14,9 @@ import { ensureSeeded } from "@/db/seed";
 import {
   buildVisualEvidence,
   estimateTokens,
-  evaluateFlowDeterministically,
   extractStableSelectors,
 } from "@/lib/mapper-engine";
+import { verifyFlow, type VerificationEngine } from "@/lib/flow-verifier";
 import {
   ScanError,
   languageFor,
@@ -259,6 +259,7 @@ export async function POST(request: Request) {
 
     let hasAnyIssue = false;
     let flowIndex = 0;
+    const enginesUsed = new Set<VerificationEngine>();
 
     for (const route of targetRoutes) {
       flowIndex += 1;
@@ -363,11 +364,8 @@ export async function POST(request: Request) {
         updatedAt: new Date(),
       };
 
-      const evaluation = evaluateFlowDeterministically(flowStub, insertedFiles, undefined, {
-        useFixtureRules: false,
-      });
-      if (evaluation.status !== "OK") hasAnyIssue = true;
-
+      // Insert first so the flow has an id: the real runner addresses its
+      // captures through /api/snapshots/<id>/..., and evidence needs that id.
       const [insertedFlow] = await db
         .insert(qaFlows)
         .values({
@@ -376,31 +374,49 @@ export async function POST(request: Request) {
           name: flowStub.name,
           category: flowStub.category,
           route,
-          status: evaluation.status,
+          status: "OK",
           humanEdited: false,
           businessRule: "",
-          durationMs: evaluation.durationMs,
-          steps: evaluation.steps,
-          diagnostics: evaluation.diagnostics,
+          durationMs: flowStub.durationMs,
+          steps,
+          diagnostics: flowStub.diagnostics,
           involvedFiles,
-          estimatedRepairTokens: evaluation.estimatedRepairTokens,
+          estimatedRepairTokens: 0,
         })
         .returning();
+
+      const evaluation = await verifyFlow({
+        flow: { ...flowStub, id: insertedFlow.id },
+        files: insertedFiles,
+        projectId: created.id,
+        baseUrl,
+        useFixtureRules: false,
+      });
+      if (evaluation.status !== "OK") hasAnyIssue = true;
+      enginesUsed.add(evaluation.engine);
 
       await db
         .update(qaFlows)
         .set({
+          status: evaluation.status,
+          durationMs: evaluation.durationMs,
+          steps: evaluation.steps,
+          estimatedRepairTokens: evaluation.estimatedRepairTokens,
           diagnostics: {
             ...evaluation.diagnostics,
-            visualEvidence: buildVisualEvidence({
-              flowId: insertedFlow.id,
-              flowCode: insertedFlow.code,
-              route,
-              category: flowStub.category,
-              involvedFiles,
-              resolved: evaluation.status === "OK",
-              wasPreviouslyBroken: evaluation.status !== "OK",
-            }),
+            // A static verdict has no real capture, so describe the scene it
+            // would show. A real run already carries its own evidence.
+            visualEvidence:
+              evaluation.diagnostics.visualEvidence ??
+              buildVisualEvidence({
+                flowId: insertedFlow.id,
+                flowCode: insertedFlow.code,
+                route,
+                category: flowStub.category,
+                involvedFiles,
+                resolved: evaluation.status === "OK",
+                wasPreviouslyBroken: evaluation.status !== "OK",
+              }),
           },
         })
         .where(eq(qaFlows.id, insertedFlow.id));
@@ -422,6 +438,7 @@ export async function POST(request: Request) {
           skippedFiles,
           truncated,
           usedSnippetFallback,
+          engines: [...enginesUsed],
         },
       },
       { status: 201 }

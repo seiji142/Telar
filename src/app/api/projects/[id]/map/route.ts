@@ -11,10 +11,10 @@ import {
 import {
   buildProjectMapContract,
   estimateTokens,
-  evaluateFlowDeterministically,
   extractStableSelectors,
   isFixtureProject,
 } from "@/lib/mapper-engine";
+import { verifyFlow } from "@/lib/flow-verifier";
 import { scanProject, planRouteInvolvement, type ScannedFile } from "@/lib/project-scanner";
 import { asc, desc, eq } from "drizzle-orm";
 
@@ -56,6 +56,8 @@ export async function POST(
       .from(projectFiles)
       .where(eq(projectFiles.projectId, projectId))
       .orderBy(asc(projectFiles.filePath));
+
+    const runLogs: string[] = [];
 
     let totalSelectors = 0;
     const refreshedFiles: ProjectFileRecord[] = [];
@@ -123,12 +125,18 @@ export async function POST(
         }
       }
 
-      // Files that only exist in the database keep being mapped so flows that
-      // reference them still resolve.
+      // Files that vanished from disk are dropped from the index, unless the
+      // repair agent patched them: that content is repair state, not a copy of
+      // what the folder holds.
+      const scannedPaths = new Set(scannedFiles.map((file) => file.filePath));
       for (const file of existingFiles) {
-        if (!scannedFiles.some((scanned) => scanned.filePath === file.filePath)) {
+        if (scannedPaths.has(file.filePath)) continue;
+        if (file.isPatched) {
           refreshedFiles.push(file);
+          continue;
         }
+        await db.delete(projectFiles).where(eq(projectFiles.id, file.id));
+        runLogs.push(`[Limpieza] ${file.filePath} ya no existe en disco: se quitó del índice.`);
       }
 
       await db
@@ -163,13 +171,13 @@ export async function POST(
       .orderBy(asc(qaFlows.code));
 
     const targetFlows = flowIdFilter ? allFlows.filter((f) => f.id === flowIdFilter) : allFlows;
-    const runLogs: string[] = [
+    runLogs.push(
       `[Playwright · chrome-headless-shell] ${project.baseUrl} · Desktop 1280×720 + Mobile 375×812 (hasTouch: true) · 0 tok IA`,
       `[AST Indexer] ${refreshedFiles.length} archivos leídos desde ${
         scanSource === "disk" ? project.rootPath : "la base de datos (ruta no accesible)"
       } · ${totalSelectors} selectores estables extraídos`,
-      `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`,
-    ];
+      `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`
+    );
     if (scanError) {
       runLogs.push(`[Aviso] No se pudo releer la carpeta del proyecto: ${scanError}`);
     }
@@ -188,14 +196,13 @@ export async function POST(
           ? (involvement.get(fl.route) ?? []).filter((path) => refreshedPaths.has(path))
           : [];
         const involvedFiles = recomputed.length > 0 ? recomputed : fl.involvedFiles;
-        const result = evaluateFlowDeterministically(
-          { ...fl, involvedFiles },
-          refreshedFiles,
-          undefined,
-          {
-            useFixtureRules: isFixtureProject(project.slug),
-          }
-        );
+        const result = await verifyFlow({
+          flow: { ...fl, involvedFiles },
+          files: refreshedFiles,
+          projectId,
+          baseUrl: project.baseUrl,
+          useFixtureRules: isFixtureProject(project.slug),
+        });
         const axeCount = result.diagnostics.axeViolations?.length ?? 0;
         const mobStatus = result.diagnostics.mobileAudit?.status ?? "OK";
         const hasAfter = Boolean(result.diagnostics.visualEvidence?.hasAfterCapture);
@@ -216,8 +223,11 @@ export async function POST(
           .returning();
         finalFlows.push(updatedFlow);
         runLogs.push(
-          `[${fl.code}] ${fl.route} · Desktop:${result.diagnostics.desktopStatus ?? result.status} · Mobile:${mobStatus} · axe:${axeCount} · PNG:${hasAfter ? "antes+después" : "antes.png"} (${result.durationMs}ms)`
+          `[${fl.code}] ${fl.route} · ${result.engine === "playwright" ? "Chromium real" : "heurística estática"} · Desktop:${result.diagnostics.desktopStatus ?? result.status} · Mobile:${mobStatus} · axe:${axeCount} · PNG:${hasAfter ? "antes+después" : "antes.png"} (${result.durationMs}ms)`
         );
+        if (result.fallbackReason) {
+          runLogs.push(`[Aviso ${fl.code}] ${result.fallbackReason}`);
+        }
       } else {
         finalFlows.push(fl);
       }
