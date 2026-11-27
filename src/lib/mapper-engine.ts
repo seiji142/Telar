@@ -13,6 +13,9 @@ import type {
 } from "@/db/schema";
 import { resolveSceneMeta } from "@/lib/snapshot-renderer";
 
+/** Upper bound on stable selectors kept per file. */
+const MAX_SELECTORS_PER_FILE = 60;
+
 export function estimateTokens(text: string): number {
   if (!text) return 0;
   return Math.max(1, Math.ceil(text.length / 3.7));
@@ -66,22 +69,50 @@ export function getHeuristicFill(fieldType: string, identifier: string): {
  * Deterministically extracts stable selectors from JSX/TSX/HTML/CSS source content (0 AI tokens).
  * Priority cascade: data-testid (99) > id (94) > name (88) > aria-label (85) > role (80).
  */
-export function extractStableSelectors(content: string, route: string): ExtractedSelector[] {
-  const results: ExtractedSelector[] = [];
-  const seen = new Set<string>();
-  const lines = content.split("\n");
+/**
+ * Turns `data-testid={`row-${id}`}` into a stable prefix selector. Returns null
+ * when the attribute carries no static prefix to anchor on.
+ */
+function resolveDynamicAttribute(
+  attrSlice: string
+): { selector: string; stability: number } | null {
+  const candidates = [
+    { name: "data-testid", format: (prefix: string) => `[data-testid^="${prefix}"]`, stability: 74 },
+    { name: "id", format: (prefix: string) => `[id^="${prefix}"]`, stability: 70 },
+    { name: "name", format: (prefix: string) => `[name^="${prefix}"]`, stability: 66 },
+  ];
 
-  const tagRegex = /<(input|button|form|select|textarea|a|div|span|section)\b([^>]*?)>/gi;
-  for (let i = 0; i < lines.length; i++) {
-    const windowText = lines.slice(i, Math.min(i + 4, lines.length)).join(" ");
-    tagRegex.lastIndex = 0;
-    const match = tagRegex.exec(lines[i]);
+  for (const candidate of candidates) {
+    const pattern = new RegExp(`\\b${candidate.name}=\\{` + "`([^`]*)`\\}");
+    const match = attrSlice.match(pattern);
     if (!match) continue;
+    const staticPrefix = match[1].split("${")[0].replace(/[^\w-]+$/, "");
+    if (!staticPrefix) continue;
+    return { selector: candidate.format(staticPrefix), stability: candidate.stability };
+  }
+
+  return null;
+}
+
+export function extractStableSelectors(content: string, route: string): ExtractedSelector[] {  const results: ExtractedSelector[] = [];
+  const seen = new Set<string>();
+
+  // Match against the whole file, not line by line: JSX/TSX almost always
+  // writes `<input` and its attributes across several lines, and a per-line
+  // scan silently dropped every one of them.
+  const tagRegex = /<(input|button|form|select|textarea|a|div|span|section)\b([^>]*)>/gi;
+  let match: RegExpExecArray | null;
+  let lastIndex = 0;
+  let line = 1;
+
+  while ((match = tagRegex.exec(content)) !== null && results.length < MAX_SELECTORS_PER_FILE) {
+    for (let cursor = lastIndex; cursor < match.index; cursor += 1) {
+      if (content.charCodeAt(cursor) === 10) line += 1;
+    }
+    lastIndex = match.index;
 
     const element = match[1].toLowerCase();
-    const attrs = windowText.slice(match.index);
-    const closeIdx = attrs.indexOf(">");
-    const attrSlice = closeIdx >= 0 ? attrs.slice(0, closeIdx) : attrs;
+    const attrSlice = match[2];
 
     const testId = attrSlice.match(/data-testid=["']([^"']+)["']/)?.[1];
     const id = attrSlice.match(/\bid=["']([^"']+)["']/)?.[1];
@@ -116,7 +147,14 @@ export function extractStableSelectors(content: string, route: string): Extracte
       strategy = "role";
       stability = 80;
     } else {
-      continue;
+      // Lists render repeated rows from a template literal, e.g.
+      // data-testid={`cart-qty-${line.id}`}. The full value is not knowable
+      // statically, but the stable prefix is, so anchor on that.
+      const dynamic = resolveDynamicAttribute(attrSlice);
+      if (!dynamic) continue;
+      selector = dynamic.selector;
+      strategy = "css";
+      stability = dynamic.stability;
     }
 
     if (seen.has(selector)) continue;
@@ -124,7 +162,14 @@ export function extractStableSelectors(content: string, route: string): Extracte
 
     const isInput = element === "input" || element === "select" || element === "textarea";
     const fieldType = isInput ? typeAttr || "text" : undefined;
-    const label = ariaLabel || placeholder || testId || id || name || element;
+    const label =
+      ariaLabel ||
+      placeholder ||
+      testId ||
+      id ||
+      name ||
+      attrSlice.match(/data-testid=\{[^}]*?["'`]([a-z0-9_-]+)-/i)?.[1] ||
+      element;
     const heuristic = isInput
       ? getHeuristicFill(fieldType || "text", `${id ?? ""} ${name ?? ""} ${testId ?? ""} ${placeholder ?? ""}`)
       : undefined;
@@ -138,7 +183,7 @@ export function extractStableSelectors(content: string, route: string): Extracte
       stability,
       fieldType,
       heuristicValue: heuristic?.value,
-      line: i + 1,
+      line,
     });
   }
 
@@ -248,6 +293,27 @@ export interface EvaluatedFlowResult {
 }
 
 /**
+ * The hardcoded rules below are fixtures that script the three seeded demo
+ * projects. They are matched by file path, so they must never run for a project
+ * the user actually scanned: a real repo containing `src/app/checkout/page.tsx`
+ * would otherwise inherit a verdict written for the demo.
+ */
+const FIXTURE_PROJECT_SLUGS = new Set([
+  "tienda-norte-web",
+  "clinica-pulse-portal",
+  "finflow-billing",
+]);
+
+export function isFixtureProject(slug: string): boolean {
+  return FIXTURE_PROJECT_SLUGS.has(slug);
+}
+
+export interface EvaluateFlowOptions {
+  /** Run the seeded demo fixtures. Defaults to true; pass false for scanned projects. */
+  useFixtureRules?: boolean;
+}
+
+/**
  * Deterministic verification runner (Layer 1 — strictly 0 AI tokens).
  * Simulates Playwright + chrome-headless-shell across Desktop (1280×720) & Mobile (375×812),
  * @axe-core/playwright accessibility auditing, geometry/CLS checks, and real .png evidence mapping.
@@ -255,8 +321,10 @@ export interface EvaluatedFlowResult {
 export function evaluateFlowDeterministically(
   flow: QaFlowRecord,
   files: ProjectFileRecord[],
-  diffInfo?: { pixelDiffPercent: number; changedPixels: number }
+  diffInfo?: { pixelDiffPercent: number; changedPixels: number },
+  options?: EvaluateFlowOptions
 ): EvaluatedFlowResult {
+  const useFixtureRules = options?.useFixtureRules ?? true;
   const byPath = new Map(files.map((f) => [f.filePath, f]));
 
   const makeStepsStatus = (
@@ -287,7 +355,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 1: Tienda Norte FLW-02 (CouponBox.tsx TypeError coupon.discount.toFixed) ---
   const couponFile = byPath.get("src/components/CouponBox.tsx");
-  if (flow.involvedFiles.includes("src/components/CouponBox.tsx") && couponFile) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/components/CouponBox.tsx") && couponFile) {
     const hasBug =
       couponFile.content.includes("coupon.discount.toFixed") ||
       !couponFile.content.includes("percentOff");
@@ -439,7 +507,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 2: Tienda Norte FLW-03 (checkout/page.tsx missing shippingZip validation) ---
   const checkoutFile = byPath.get("src/app/checkout/page.tsx");
-  if (flow.involvedFiles.includes("src/app/checkout/page.tsx") && checkoutFile) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/app/checkout/page.tsx") && checkoutFile) {
     const validatesZip =
       checkoutFile.content.includes("shippingZip.trim()") ||
       checkoutFile.content.includes("!form.shippingZip");
@@ -553,7 +621,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 3: Tienda Norte FLW-04 (checkout.css mobile overflow width: 480px) ---
   const checkoutCss = byPath.get("src/styles/checkout.css");
-  if (flow.involvedFiles.includes("src/styles/checkout.css") && checkoutCss) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/styles/checkout.css") && checkoutCss) {
     const hasOverflow =
       checkoutCss.content.includes("width: 480px") &&
       !checkoutCss.content.includes("max-width: 100%");
@@ -670,7 +738,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 4: Clínica Pulse FLW-01 (scheduleValidator.ts UTC off-by-one) ---
   const schedFile = byPath.get("src/utils/scheduleValidator.ts");
-  if (flow.involvedFiles.includes("src/utils/scheduleValidator.ts") && schedFile) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/utils/scheduleValidator.ts") && schedFile) {
     const hasBug =
       schedFile.content.includes("new Date(dateStr)") &&
       !schedFile.content.includes("T00:00:00") &&
@@ -767,7 +835,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 5: Clínica Pulse FLW-03 (calendar.css @axe-core color-contrast) ---
   const calCss = byPath.get("src/styles/calendar.css");
-  if (flow.involvedFiles.includes("src/styles/calendar.css") && calCss) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/styles/calendar.css") && calCss) {
     const lowContrast = calCss.content.includes("#94a3b8") && calCss.content.includes("#e2e8f0");
     const evidence = buildVisualEvidence({
       flowId: flow.id,
@@ -861,7 +929,7 @@ export function evaluateFlowDeterministically(
 
   // --- Rule 6: FinFlow FLW-01 (taxCalculator.ts string concatenation) ---
   const taxFile = byPath.get("src/lib/taxCalculator.ts");
-  if (flow.involvedFiles.includes("src/lib/taxCalculator.ts") && taxFile) {
+  if (useFixtureRules && flow.involvedFiles.includes("src/lib/taxCalculator.ts") && taxFile) {
     const hasConcatBug =
       taxFile.content.includes("return rawSubtotal + tax") ||
       (!taxFile.content.includes("Number(rawSubtotal)") && !taxFile.content.includes("parseFloat(rawSubtotal)"));
@@ -1048,8 +1116,11 @@ export function evaluateFlowDeterministically(
     diagnostics: {
       ...flow.diagnostics,
       desktopStatus: "OK",
+      // A summary written by hand for a seeded demo stays; for a scanned
+      // project the verdict is always regenerated, otherwise a stale text from
+      // an earlier evaluation would survive every re-map.
       summary:
-        flow.diagnostics?.summary && flow.status === "OK"
+        useFixtureRules && flow.diagnostics?.summary && flow.status === "OK"
           ? flow.diagnostics.summary
           : `Flujo ${flow.code} OK en Desktop (1280×720) y Mobile (375×812) · @axe-core 0 violaciones (0 tokens IA).`,
       errorType: "none",
