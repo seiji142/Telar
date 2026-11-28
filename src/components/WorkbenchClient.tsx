@@ -267,14 +267,30 @@ export function WorkbenchClient({
     }
     await loadProject(detail.project.id, true);
     if (action === "apply") {
+      const verified: { code: string; status: string }[] = Array.isArray(data.verified)
+        ? data.verified
+        : [];
+      const verifiedNote =
+        verified.length > 0
+          ? ` Verificado en Chromium: ${verified.map((v) => `${v.code} → ${v.status}`).join(", ")}.`
+          : "";
+      if (data.diskWritten) {
+        notify(`Mejora aplicada al proyecto en disco.${verifiedNote}`, "ok");
+      } else if (data.filePatched) {
+        notify(
+          "Mejora aplicada solo en la base: no se pudo escribir el archivo en disco.",
+          "err"
+        );
+      } else {
+        notify("El bloque original cambió: la mejora no se aplicó.", "err");
+      }
+    } else if (action === "restore") {
       notify(
-        data.filePatched
-          ? "Mejora aplicada al archivo fuente y re-indexada (0 tok)."
-          : "Mejora marcada como aplicada.",
+        data.diskWritten
+          ? "Mejora revertida en el archivo del proyecto (0 tok)."
+          : "Mejora devuelta a pendiente (0 tok).",
         "ok"
       );
-    } else if (action === "restore") {
-      notify("Mejora revertida al estado pendiente (0 tok).", "ok");
     } else {
       notify("Sugerencia descartada.", "ok");
     }

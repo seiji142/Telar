@@ -1,8 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { improvementSuggestions, projectFiles } from "@/db/schema";
-import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
+import {
+  improvementSuggestions,
+  projectFiles,
+  projects,
+  qaFlows,
+  type ProjectRecord,
+  type QaFlowRecord,
+} from "@/db/schema";
+import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
+import { verifyFlow } from "@/lib/flow-verifier";
+import { writeProjectFile } from "@/lib/project-writer";
 import { and, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +19,72 @@ export const dynamic = "force-dynamic";
 const actionSchema = z.object({
   action: z.enum(["apply", "dismiss", "restore"]),
 });
+
+/**
+ * An improvement is only real once the running app can serve it, so the change
+ * goes to disk too. Rollback of a repair already restores files; an improvement
+ * carries its own beforeSnippet, which is what "restore" writes back.
+ */
+async function writeToProject(
+  projectId: number,
+  filePath: string,
+  content: string
+): Promise<ProjectRecord | null> {
+  const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
+  if (!project) return null;
+  try {
+    await writeProjectFile(project.rootPath, filePath, content);
+    return project;
+  } catch (error) {
+    console.error(`No se pudo escribir ${filePath} en disco:`, error);
+    return null;
+  }
+}
+
+/** Re-verifies the flows that load the improved file, in a real browser. */
+async function reverifyAffected(
+  project: ProjectRecord,
+  filePath: string
+): Promise<{ code: string; status: string }[]> {
+  const [allFlows, files] = await Promise.all([
+    db.select().from(qaFlows).where(eq(qaFlows.projectId, project.id)),
+    db.select().from(projectFiles).where(eq(projectFiles.projectId, project.id)),
+  ]);
+
+  type FlowRow = QaFlowRecord;
+  const affected: FlowRow[] = allFlows.filter((flow) => flow.involvedFiles.includes(filePath));
+  const results: { code: string; status: string }[] = [];
+
+  for (const flow of affected) {
+    const verified = await verifyFlow({
+      flow,
+      files,
+      projectId: project.id,
+      baseUrl: project.baseUrl,
+      useFixtureRules: isFixtureProject(project.slug),
+    });
+    await db
+      .update(qaFlows)
+      .set({
+        status: verified.status,
+        durationMs: verified.durationMs,
+        steps: verified.steps,
+        diagnostics: verified.diagnostics,
+        estimatedRepairTokens: verified.estimatedRepairTokens,
+        updatedAt: new Date(),
+      })
+      .where(eq(qaFlows.id, flow.id));
+    results.push({ code: flow.code, status: verified.status });
+  }
+
+  const flowsNow = await db.select().from(qaFlows).where(eq(qaFlows.projectId, project.id));
+  await db
+    .update(projects)
+    .set({ status: flowsNow.some((f) => f.status !== "OK") ? "needs_repair" : "healthy" })
+    .where(eq(projects.id, project.id));
+
+  return results;
+}
 
 export async function PATCH(
   request: Request,
@@ -38,6 +113,8 @@ export async function PATCH(
 
     const { action } = parsed.data;
     let filePatched = false;
+    let diskWritten = false;
+    let verified: { code: string; status: string }[] = [];
 
     if (action === "apply" && sug.status !== "applied") {
       if (sug.beforeSnippet && sug.afterSnippet) {
@@ -52,6 +129,8 @@ export async function PATCH(
           );
         if (file && file.content.includes(sug.beforeSnippet)) {
           const next = file.content.replace(sug.beforeSnippet, sug.afterSnippet);
+          const project = await writeToProject(sug.projectId, sug.filePath, next);
+          diskWritten = Boolean(project);
           await db
             .update(projectFiles)
             .set({
@@ -64,6 +143,7 @@ export async function PATCH(
             })
             .where(eq(projectFiles.id, file.id));
           filePatched = true;
+          if (project) verified = await reverifyAffected(project, sug.filePath);
         }
       }
       const [updated] = await db
@@ -71,7 +151,13 @@ export async function PATCH(
         .set({ status: "applied", updatedAt: new Date() })
         .where(eq(improvementSuggestions.id, sug.id))
         .returning();
-      return NextResponse.json({ suggestion: updated, filePatched, tokensUsed: 0 });
+      return NextResponse.json({
+        suggestion: updated,
+        filePatched,
+        diskWritten,
+        verified,
+        tokensUsed: 0,
+      });
     }
 
     if (action === "restore") {
@@ -87,6 +173,8 @@ export async function PATCH(
           );
         if (file && file.content.includes(sug.afterSnippet)) {
           const next = file.content.replace(sug.afterSnippet, sug.beforeSnippet);
+          const project = await writeToProject(sug.projectId, sug.filePath, next);
+          diskWritten = Boolean(project);
           await db
             .update(projectFiles)
             .set({
@@ -99,6 +187,7 @@ export async function PATCH(
             })
             .where(eq(projectFiles.id, file.id));
           filePatched = true;
+          if (project) verified = await reverifyAffected(project, sug.filePath);
         }
       }
       const [updated] = await db
@@ -106,7 +195,13 @@ export async function PATCH(
         .set({ status: "pending", updatedAt: new Date() })
         .where(eq(improvementSuggestions.id, sug.id))
         .returning();
-      return NextResponse.json({ suggestion: updated, filePatched, tokensUsed: 0 });
+      return NextResponse.json({
+        suggestion: updated,
+        filePatched,
+        diskWritten,
+        verified,
+        tokensUsed: 0,
+      });
     }
 
     // dismiss
