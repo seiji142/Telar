@@ -332,6 +332,69 @@ export function resolveImportPath(
 }
 
 /**
+ * Files a plain HTML page loads through `<link href>` and `<script src>`.
+ *
+ * These are not JavaScript imports, so a vanilla app had every stylesheet and
+ * script invisible to the route plan: `involvedFiles` stayed at the HTML file
+ * alone and the repair agent had no permission to touch the CSS where the
+ * defect actually lived.
+ */
+export function extractHtmlReferences(content: string): string[] {
+  const references = new Set<string>();
+  const patterns = [
+    /<link\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi,
+    /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of content.matchAll(pattern)) {
+      const reference = match[1]?.trim();
+      if (reference && !isExternalReference(reference)) references.add(reference);
+    }
+  }
+  return [...references];
+}
+
+/** An absolute URL, a protocol-relative URL, a data URI or an in-page anchor. */
+function isExternalReference(reference: string): boolean {
+  return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(reference);
+}
+
+/**
+ * Resolves an HTML `href`/`src` against the HTML file's own directory, which is
+ * how the browser resolves it. Returns null when the target is external or is
+ * not part of the project.
+ */
+export function resolveHtmlReference(
+  htmlPath: string,
+  reference: string,
+  knownFiles: Set<string>
+): string | null {
+  if (isExternalReference(reference)) return null;
+
+  const withoutQuery = reference.split("#")[0]?.split("?")[0]?.trim();
+  if (!withoutQuery) return null;
+
+  const directory = path.posix.dirname(htmlPath);
+  const candidates: string[] = [];
+
+  if (withoutQuery.startsWith(".")) {
+    candidates.push(path.posix.normalize(path.posix.join(directory, withoutQuery)));
+  } else if (withoutQuery.startsWith("/")) {
+    candidates.push(withoutQuery.slice(1));
+  } else {
+    // Relative to the HTML file first; a root-relative fallback matches how
+    // people actually write a single-page app.
+    candidates.push(path.posix.normalize(path.posix.join(directory, withoutQuery)), withoutQuery);
+  }
+
+  for (const candidate of candidates) {
+    if (candidate.startsWith("..")) continue;
+    if (knownFiles.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
  * Walks the imports of `entryPath` and returns every project file it reaches.
  * This is what attaches `components/CouponBox.tsx` to the `/checkout` flow
  * instead of a guessed route: the route file is the one that imports it.
@@ -355,8 +418,18 @@ export function collectImportedFiles(
 
     const file = byPath.get(filePath);
     if (!file) continue;
-    // Stylesheets and HTML do not import application code.
-    if (file.language === "css" || file.language === "html") continue;
+    // A stylesheet loads nothing; an HTML page loads its own links and scripts.
+    if (file.language === "css") continue;
+
+    if (file.language === "html") {
+      for (const reference of extractHtmlReferences(file.content)) {
+        const resolved = resolveHtmlReference(filePath, reference, knownFiles);
+        if (resolved && !seen.has(resolved)) {
+          queue.push({ filePath: resolved, depth: depth + 1 });
+        }
+      }
+      continue;
+    }
 
     for (const specifier of extractImportSpecifiers(file.content)) {
       const resolved = resolveImportPath(filePath, specifier, knownFiles);

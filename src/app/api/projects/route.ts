@@ -17,6 +17,7 @@ import {
   extractStableSelectors,
 } from "@/lib/mapper-engine";
 import { verifyFlow, type VerificationEngine } from "@/lib/flow-verifier";
+import { joinRouteUrl, resolveUrlFlowTarget } from "@/lib/route-url";
 import {
   ScanError,
   languageFor,
@@ -35,7 +36,12 @@ const emptyToUndefined = (value: unknown) =>
 
 const createProjectSchema = z.object({
   name: z.string().trim().min(2).max(80),
-  rootPath: z.string().trim().min(2).max(240),
+  rootPath: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(2).max(240).optional()
+  ),
+  // An external URL project has no folder: it audits one or more full URLs.
+  urls: z.array(z.string().trim().min(8).max(2000)).max(12).optional(),
   baseUrl: z.string().trim().min(4).max(200).default("http://localhost:3000"),
   framework: z.string().trim().min(2).max(80).default("Next.js · TypeScript"),
   sampleFileName: z.preprocess(
@@ -94,6 +100,181 @@ const DEFAULT_NEW_PROJECT_CSS = `.contact-card {
   border-radius: 12px;
 }`;
 
+/**
+ * Creates a project that audits remote URLs instead of a folder.
+ *
+ * There is no source to index and nothing to repair, so the flow is a single
+ * navigation and every verdict comes from what the real browser observes. The
+ * URL is used verbatim: rebuilding it from `baseUrl` plus a route would corrupt
+ * a token carried in the query string.
+ */
+async function createUrlProject(params: {
+  name: string;
+  slug: string;
+  urls: string[];
+  framework: string;
+}): Promise<NextResponse> {
+  const invalid = params.urls.find((value) => !/^https?:\/\//i.test(value));
+  if (invalid) {
+    return NextResponse.json({ error: `La URL tiene que empezar con http:// o https://: ${invalid}` }, { status: 400 });
+  }
+
+  let origin: string;
+  try {
+    origin = new URL(params.urls[0]).origin;
+  } catch {
+    return NextResponse.json({ error: "No se pudo interpretar la URL indicada." }, { status: 400 });
+  }
+
+  const [created] = await db
+    .insert(projects)
+    .values({
+      slug: params.slug,
+      name: params.name,
+      rootPath: "",
+      baseUrl: origin,
+      framework: params.framework,
+      mode: "url",
+      urls: params.urls.join("\n"),
+      browserEngine: "chrome-headless-shell 134 · Playwright + @axe-core",
+      totalFiles: 0,
+      totalRepoTokens: 0,
+      mapDurationMs: 0,
+      mapperTokensUsed: 0,
+      status: "healthy",
+    })
+    .returning();
+
+  let hasAnyIssue = false;
+  const enginesUsed = new Set<VerificationEngine>();
+  const createdFlows: { code: string; route: string; status: string }[] = [];
+
+  for (const [index, url] of params.urls.entries()) {
+    const code = `EXT-${String(index + 1).padStart(2, "0")}`;
+    const target = resolveUrlFlowTarget(url);
+    const route = target?.route ?? "/";
+    // Each remote app is its own origin: using the first URL's origin here
+    // would hide 4xx/5xx responses from every later accepted origin.
+    const flowOrigin = target?.origin ?? origin;
+
+    const steps: FlowStep[] = [
+      {
+        id: "s1",
+        order: 1,
+        action: "goto",
+        selector: route,
+        selectorStrategy: "url",
+        label: `Abrir ${url}`,
+        value: url,
+        status: "OK",
+        durationMs: 110,
+      },
+    ];
+
+    const flowStub = {
+      id: 0,
+      projectId: created.id,
+      code,
+      name: `Auditoría pasiva de ${route}`,
+      category: "happy_path" as const,
+      route,
+      status: "OK" as const,
+      humanEdited: true,
+      businessRule: "",
+      durationMs: 390,
+      steps,
+      diagnostics: {
+        summary: `Auditoría pasiva de ${url}: navegación, captura y axe (sin acciones sobre la página).`,
+        errorType: "none" as const,
+        consoleErrors: [],
+        networkEvents: [],
+        domMutations: [],
+        visualIssue: null,
+      },
+      involvedFiles: [] as string[],
+      estimatedRepairTokens: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const [insertedFlow] = await db
+      .insert(qaFlows)
+      .values({
+        projectId: created.id,
+        code,
+        name: flowStub.name,
+        category: flowStub.category,
+        route,
+        status: "OK",
+        humanEdited: false,
+        businessRule: "",
+        durationMs: flowStub.durationMs,
+        steps,
+        diagnostics: flowStub.diagnostics,
+        involvedFiles: [],
+        estimatedRepairTokens: 0,
+      })
+      .returning();
+
+    const evaluation = await verifyFlow({
+      flow: { ...flowStub, id: insertedFlow.id },
+      files: [],
+      projectId: created.id,
+      baseUrl: flowOrigin,
+      useFixtureRules: false,
+    });
+    if (evaluation.status !== "OK") hasAnyIssue = true;
+    enginesUsed.add(evaluation.engine);
+
+    await db
+      .update(qaFlows)
+      .set({
+        status: evaluation.status,
+        durationMs: evaluation.durationMs,
+        steps: evaluation.steps,
+        estimatedRepairTokens: evaluation.estimatedRepairTokens,
+        diagnostics: {
+          ...evaluation.diagnostics,
+          visualEvidence:
+            evaluation.diagnostics.visualEvidence ??
+            buildVisualEvidence({
+              flowId: insertedFlow.id,
+              flowCode: insertedFlow.code,
+              route,
+              category: flowStub.category,
+              involvedFiles: [],
+              resolved: evaluation.status === "OK",
+              wasPreviouslyBroken: evaluation.status !== "OK",
+            }),
+        },
+      })
+      .where(eq(qaFlows.id, insertedFlow.id));
+
+    createdFlows.push({ code, route, status: evaluation.status });
+  }
+
+  await db
+    .update(projects)
+    .set({ status: hasAnyIssue ? "needs_repair" : "healthy", lastMappedAt: new Date() })
+    .where(eq(projects.id, created.id));
+
+  return NextResponse.json(
+    {
+      project: created,
+      scan: {
+        mode: "url",
+        urls: params.urls,
+        flowsCreated: createdFlows.length,
+        routes: createdFlows.map((flow) => flow.route),
+        filesIndexed: 0,
+        engines: [...enginesUsed],
+      },
+      flows: createdFlows,
+    },
+    { status: 201 }
+  );
+}
+
 export async function GET() {
   try {
     await ensureSeeded();
@@ -125,6 +306,7 @@ export async function GET() {
     return NextResponse.json({
       projects: enriched,
       groqEnvConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
+      groqSecondaryConfigured: Boolean(process.env.GROQ_API_KEY_2?.trim()),
     });
   } catch (error) {
     console.error("GET /api/projects error:", error);
@@ -154,6 +336,19 @@ export async function POST(request: Request) {
     const { name, baseUrl, framework } = parsed.data;
     const slug = slugify(name);
 
+    const urls = (parsed.data.urls ?? []).map((value) => value.trim()).filter(Boolean);
+    if (urls.length > 0) {
+      return await createUrlProject({ name, slug, urls, framework });
+    }
+
+    const rootPathInput = parsed.data.rootPath;
+    if (!rootPathInput) {
+      return NextResponse.json(
+        { error: "Indicá una carpeta del proyecto o al menos una URL." },
+        { status: 400 }
+      );
+    }
+
     let scannedFiles: ScannedFile[];
     let resolvedRoot: string;
     let skippedFiles = 0;
@@ -161,7 +356,7 @@ export async function POST(request: Request) {
     let usedSnippetFallback = false;
 
     try {
-      const scan = await scanProject(parsed.data.rootPath);
+      const scan = await scanProject(rootPathInput);
       scannedFiles = scan.files;
       resolvedRoot = scan.rootPath;
       skippedFiles = scan.skippedFiles;
@@ -181,7 +376,7 @@ export async function POST(request: Request) {
         ? parsed.data.sampleRoute
         : `/${parsed.data.sampleRoute || "contacto"}`;
       const manualPath = parsed.data.sampleFileName || "src/app/contacto/page.tsx";
-      resolvedRoot = resolveProjectRoot(parsed.data.rootPath);
+      resolvedRoot = resolveProjectRoot(rootPathInput);
       scannedFiles = [
         {
           filePath: manualPath,
@@ -294,7 +489,7 @@ export async function POST(request: Request) {
           selector: route,
           selectorStrategy: "url",
           label: `Abrir ruta ${route}`,
-          value: `${baseUrl.replace(/\/$/, "")}${route}`,
+          value: joinRouteUrl(baseUrl, route),
           status: "OK",
           durationMs: 110,
         },

@@ -61,6 +61,7 @@ export interface ProjectDetailPayload {
   suggestions: ImprovementSuggestionRecord[];
   contract: Record<string, unknown>;
   groqEnvConfigured: boolean;
+  groqSecondaryConfigured: boolean;
 }
 
 export interface AuditPayload {

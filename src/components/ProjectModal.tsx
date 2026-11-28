@@ -8,8 +8,9 @@ interface ProjectModalProps {
   onClose: () => void;
   onCreate: (payload: {
     name: string;
-    rootPath: string;
-    baseUrl: string;
+    rootPath?: string;
+    urls?: string[];
+    baseUrl?: string;
     framework: string;
     sampleFileName: string;
     sampleRoute: string;
@@ -18,6 +19,8 @@ interface ProjectModalProps {
 }
 
 export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
+  const [mode, setMode] = useState<"folder" | "url">("folder");
+  const [urlsText, setUrlsText] = useState("");
   const [name, setName] = useState("");
   const [rootPath, setRootPath] = useState("");
   const [baseUrl, setBaseUrl] = useState("http://localhost:3000");
@@ -43,19 +46,31 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !rootPath.trim()) return;
+    const urls = urlsText
+      .split("\n")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (!name.trim()) return;
+    if (mode === "folder" && !rootPath.trim()) return;
+    if (mode === "url" && urls.length === 0) return;
     setSubmitting(true);
     try {
-      await onCreate({
-        name: name.trim(),
-        rootPath: rootPath.trim(),
-        baseUrl: baseUrl.trim() || "http://localhost:3000",
-        framework,
-        sampleFileName: manualMode ? sampleFileName.trim() : "",
-        sampleRoute: manualMode ? sampleRoute.trim() : "",
-        sampleCode: manualMode ? sampleCode : "",
-      });
+      // An external URL project has no folder and no repair: it only audits.
+      await onCreate(
+        mode === "url"
+          ? { name: name.trim(), urls, framework, sampleFileName: "", sampleRoute: "", sampleCode: "" }
+          : {
+              name: name.trim(),
+              rootPath: rootPath.trim(),
+              baseUrl: baseUrl.trim() || "http://localhost:3000",
+              framework,
+              sampleFileName: manualMode ? sampleFileName.trim() : "",
+              sampleRoute: manualMode ? sampleRoute.trim() : "",
+              sampleCode: manualMode ? sampleCode : "",
+            }
+      );
       setName("");
+      setUrlsText("");
       onClose();
     } finally {
       setSubmitting(false);
@@ -72,10 +87,12 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
             </div>
             <div>
               <h3 className="text-base font-semibold text-slate-100">
-                Conectar carpeta de proyecto
+                {mode === "url" ? "Auditar URL externa" : "Conectar carpeta de proyecto"}
               </h3>
               <p className="text-xs text-slate-400">
-                Capa 1 indexa selectores estables y genera flujos automáticamente (0 tokens IA).
+                {mode === "url"
+                  ? "Solo audita: navegación, capturas, geometría y axe. Sin carpeta y sin reparación."
+                  : "Capa 1 indexa selectores estables y genera flujos automáticamente (0 tokens IA)."}
               </p>
             </div>
           </div>
@@ -85,6 +102,29 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
             className="rounded p-1 text-slate-400 hover:bg-white/5 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-[#263044] bg-[#0A0D14] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setMode("folder")}
+            aria-pressed={mode === "folder"}
+            className={`rounded-md px-3 py-1.5 transition ${
+              mode === "folder" ? "bg-emerald-500 font-medium text-[#06140E]" : "text-slate-400 hover:text-slate-100"
+            }`}
+          >
+            Carpeta local
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("url")}
+            aria-pressed={mode === "url"}
+            className={`rounded-md px-3 py-1.5 transition ${
+              mode === "url" ? "bg-emerald-500 font-medium text-[#06140E]" : "text-slate-400 hover:text-slate-100"
+            }`}
+          >
+            URL externa
           </button>
         </div>
 
@@ -116,6 +156,7 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
             </div>
           </div>
 
+          {mode === "folder" && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-slate-400">Ruta local de la carpeta</label>
@@ -144,7 +185,27 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               </p>
             </div>
           </div>
+          )}
 
+          {mode === "url" && (
+            <div>
+              <label className="mb-1 block text-slate-400">URLs a auditar (una por línea)</label>
+              <textarea
+                rows={3}
+                spellCheck={false}
+                value={urlsText}
+                onChange={(e) => setUrlsText(e.target.value)}
+                placeholder="http://127.0.0.1:8790/?t=<token>"
+                className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] p-3 font-mono text-[11px] leading-relaxed text-slate-100 outline-none focus:border-emerald-500/60"
+              />
+              <p className="mt-1 text-[11px] leading-snug text-slate-500">
+                Se usan tal cual, con su query string: un token en <code>?t=...</code> sobrevive el viaje. No se
+                hace clic en nada ni se repara código.
+              </p>
+            </div>
+          )}
+
+          {mode === "folder" && (
           <div className="rounded-lg border border-[#263044] bg-[#0A0D14] p-3">
             <label className="flex items-start gap-2 text-slate-300">
               <input
@@ -198,6 +259,7 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               </div>
             )}
           </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
@@ -212,7 +274,13 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               disabled={submitting}
               className="rounded-lg bg-emerald-500 px-4 py-2 font-medium text-[#06140E] transition hover:bg-emerald-400 disabled:opacity-50"
             >
-              {submitting ? "Mapeando (0 tok)..." : "Conectar y mapear (0 tokens)"}
+              {submitting
+                ? mode === "url"
+                  ? "Auditando..."
+                  : "Mapeando (0 tok)..."
+                : mode === "url"
+                  ? "Auditar URL (0 tokens)"
+                  : "Conectar y mapear (0 tokens)"}
             </button>
           </div>
         </form>
