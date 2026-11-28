@@ -166,8 +166,22 @@ export async function PATCH(
     let diskWritten = false;
     let verified: { code: string; before: FlowStatus; after: FlowStatus }[] = [];
 
-    if (action === "apply" && sug.status !== "applied") {
-      if (sug.beforeSnippet && sug.afterSnippet) {
+    if (action === "apply") {
+      if (sug.status === "applied") {
+        return NextResponse.json(
+          { error: "Esta mejora ya está aplicada. Restaurala antes de volver a aplicarla." },
+          { status: 409 }
+        );
+      }
+
+      if (!sug.beforeSnippet || !sug.afterSnippet) {
+        return NextResponse.json(
+          { error: "La sugerencia no trae un parche aplicable (antes/después vacíos)." },
+          { status: 409 }
+        );
+      }
+
+      {
         const [file] = await db
           .select()
           .from(projectFiles)
@@ -177,66 +191,85 @@ export async function PATCH(
               eq(projectFiles.filePath, sug.filePath)
             )
           );
-        if (file && file.content.includes(sug.beforeSnippet)) {
-          const startedAt = Date.now();
-          const next = file.content.replace(sug.beforeSnippet, sug.afterSnippet);
-          const project = await writeToProject(sug.projectId, sug.filePath, next);
-          diskWritten = Boolean(project);
 
-          await db
-            .update(projectFiles)
-            .set({
-              content: next,
-              lineCount: next.split("\n").length,
-              estimatedTokens: estimateTokens(next),
-              extractedSelectors: extractStableSelectors(next, file.route),
-              isPatched: next !== file.originalContent,
-              updatedAt: new Date(),
-            })
-            .where(eq(projectFiles.id, file.id));
-          filePatched = true;
+        if (!file || !file.content.includes(sug.beforeSnippet)) {
+          // Leave the suggestion pending: nothing changed, so nothing was applied.
+          return NextResponse.json(
+            {
+              error: `El fragmento original ya no está en ${sug.filePath}. La mejora quedó sin aplicar.`,
+            },
+            { status: 409 }
+          );
+        }
 
-          if (project) {
-            const verdicts = await reverifyFileFlows(project, sug.filePath);
-            verified = verdicts.map(({ code, before, after }) => ({ code, before, after }));
+        const startedAt = Date.now();
+        const next = file.content.replace(sug.beforeSnippet, sug.afterSnippet);
 
-            // flowId is not nullable, and the history is grouped by flow, so the
-            // run hangs off the first flow that loads this file.
-            const flowId =
-              verdicts[0]?.flowId ??
-              (
-                await db
-                  .select({ id: qaFlows.id })
-                  .from(qaFlows)
-                  .where(eq(qaFlows.projectId, sug.projectId))
-                  .limit(1)
-              )[0]?.id;
+        // Disk first: if the file cannot be written, nothing else may claim the
+        // improvement was applied.
+        const project = await writeToProject(sug.projectId, sug.filePath, next);
+        if (!project) {
+          return NextResponse.json(
+            { error: `No se pudo escribir ${sug.filePath} en la carpeta del proyecto.` },
+            { status: 500 }
+          );
+        }
+        diskWritten = true;
 
-            if (flowId) {
-              const diff = computeSimpleDiff(file.content, next);
-              await recordRun({
-                suggestionId: sug.id,
-                projectId: sug.projectId,
-                code: sug.code,
-                title: sug.title,
-                model: sug.model,
-                filePath: sug.filePath,
-                beforeContent: file.content,
-                afterContent: next,
-                searchBlock: sug.beforeSnippet,
-                replaceBlock: sug.afterSnippet,
-                summary: `${sug.title}. ${verdicts.map((v) => `${v.code}: ${v.before} → ${v.after}`).join(" · ")}`,
-                durationMs: Date.now() - startedAt,
-                flowId,
-                verifiedBefore: worstStatus(verdicts.map((v) => v.before)),
-                verifiedAfter: worstStatus(verdicts.map((v) => v.after)),
-                regressed: hasRegression(verdicts),
-                diff,
-              });
-            }
+        await db
+          .update(projectFiles)
+          .set({
+            content: next,
+            lineCount: next.split("\n").length,
+            estimatedTokens: estimateTokens(next),
+            extractedSelectors: extractStableSelectors(next, file.route),
+            isPatched: next !== file.originalContent,
+            updatedAt: new Date(),
+          })
+          .where(eq(projectFiles.id, file.id));
+        filePatched = true;
+
+        {
+          const verdicts = await reverifyFileFlows(project, sug.filePath);
+          verified = verdicts.map(({ code, before, after }) => ({ code, before, after }));
+
+          // flowId is not nullable, and the history is grouped by flow, so the
+          // run hangs off the first flow that loads this file.
+          const flowId =
+            verdicts[0]?.flowId ??
+            (
+              await db
+                .select({ id: qaFlows.id })
+                .from(qaFlows)
+                .where(eq(qaFlows.projectId, sug.projectId))
+                .limit(1)
+            )[0]?.id;
+
+          if (flowId) {
+            const diff = computeSimpleDiff(file.content, next);
+            await recordRun({
+              suggestionId: sug.id,
+              projectId: sug.projectId,
+              code: sug.code,
+              title: sug.title,
+              model: sug.model,
+              filePath: sug.filePath,
+              beforeContent: file.content,
+              afterContent: next,
+              searchBlock: sug.beforeSnippet,
+              replaceBlock: sug.afterSnippet,
+              summary: `${sug.title}. ${verdicts.map((v) => `${v.code}: ${v.before} → ${v.after}`).join(" · ")}`,
+              durationMs: Date.now() - startedAt,
+              flowId,
+              verifiedBefore: worstStatus(verdicts.map((v) => v.before)),
+              verifiedAfter: worstStatus(verdicts.map((v) => v.after)),
+              regressed: hasRegression(verdicts),
+              diff,
+            });
           }
         }
       }
+
       const [updated] = await db
         .update(improvementSuggestions)
         .set({ status: "applied", updatedAt: new Date() })
