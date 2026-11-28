@@ -1,0 +1,104 @@
+# Contexto adicional (stack, esquema de BD, etc.)
+
+## Stack Tecnologico
+- Framework: **Next.js 16.4.6** (App Router, Turbopack, Route Handlers)
+- Lenguaje: TypeScript 5.9 estricto + React 19.2
+- Estilos: Tailwind CSS 4 (via `@tailwindcss/postcss`)
+- Base de datos: **PostgreSQL 18** local (embedded-postgres), acceso con Drizzle ORM 0.45
+- Automatizacion: **playwright-core 1.65.1** contra un `chrome-headless-shell` del sistema
+- Accesibilidad: **@axe-core/playwright 4.14.1**
+- IA: Groq API (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`)
+- Memoria del agente: Engram (MCP)
+
+## Esquema de Base de Datos
+
+`src/db/schema.ts` define las tablas; `npx drizzle-kit push --force` las crea
+(el proyecto NO crea tablas automaticamente).
+
+| Tabla | Rol |
+|---|---|
+| `projects` | Proyecto conectado: ruta local, URL, estado, tokens del repo |
+| `project_files` | Archivos indexados: contenido, `original_content`, `is_patched`, selectores |
+| `qa_flows` | Flujos detectados por ruta: pasos, estado, diagnostico, archivos involucrados |
+| `repair_runs` | **Historial de cambios**: parches con `before_content`/`after_content`, proveedor, tokens, veredictos |
+| `improvement_suggestions` | Mejoras IA: `before_snippet`/`after_snippet`, estado `pending|applied|dismissed` |
+| `audit_tasks` | Roadmap curado del producto (no analiza el repo del usuario) |
+
+## Arquitectura del Sistema
+
+Monolito Next.js con cuatro capas:
+
+1. **Capa 1 — Mapeo (0 tokens IA).** `src/lib/project-scanner.ts` recorre la
+   carpeta, deriva una ruta por archivo de pagina, y `mapper-engine.ts` extrae
+   selectores estables. `planRouteInvolvement` arma, por ruta, la pagina + sus
+   imports + los `layout` que la envuelven.
+2. **Capa 1b — Verificacion real.** `src/lib/playwright-runner.ts` ejecuta cada
+   flujo en Chromium (desktop 1280x720 y mobile 375x812), mide geometria, corre
+   axe y guarda capturas en `storage/qa-screens/<projectId>/`.
+3. **Capa 3 — Reparacion.** `src/lib/repair-agent.ts` (tool calling Groq, con
+   motor local de respaldo) escribe el parche **en disco** via
+   `src/lib/project-writer.ts` y re-verifica con `src/lib/flow-verifier.ts`.
+4. **Historial.** Cada cambio queda en `repair_runs`, incluidas las mejoras
+   (`provider: mejora-ia`); el rollback restaura el archivo en disco.
+
+## Dependencias Principales
+
+- `next`, `react`, `react-dom`, `drizzle-orm`, `pg`, `zod`
+- `playwright-core`, `@axe-core/playwright` (externas al bundler: `serverExternalPackages`)
+- `embedded-postgres` (dev), `drizzle-kit`, `typescript`, `eslint`
+
+## Variables de Entorno Requeridas
+
+Ver `.env.example`. Nunca commitear `.env.local`.
+
+| Variable | Uso |
+|---|---|
+| `DATABASE_URL` | Conexion PostgreSQL local (`postgresql://...@127.0.0.1:5432/app_db`) |
+| `GROQ_API_KEY` | Opcional: agente reparador y mejoras. El mapeador NO la usa |
+| `QA_BROWSER_PATH` | Ruta a `chrome-headless-shell`. Sin ella: PATH → bundled → heuristica estatica |
+
+## Convenciones de Archivos
+
+| Tipo | Destino |
+|---|---|
+| Codigo de aplicacion | `src/` (`app/` rutas, `components/` UI, `lib/` logica, `db/` esquema) |
+| Specs de cambios no triviales | `docs/specs/<tema>.md` (plantilla en `docs/specs/PLANTILLA.md`) |
+| Changelog de cambios mergeados | `docs/CHANGELOG.md` |
+| Tests | `tests/` (aun sin suite: ver `.ai/rules.md` §4) |
+| Scripts de desarrollo | `scripts/` (`dev-db.mjs`, `gh-publish.ps1`, `ci_checks.py`) |
+| Capturas reales | `storage/qa-screens/` (ignorado por git) |
+
+## Notas de Desarrollo
+
+- El server reescribe `AGENTS.md` (bloque Next entre marcadores) en cada
+  `next dev`. Ese bloque no se edita a mano: se respeta.
+- Turbopack sirve modulos de ruta en cache: tras crear o renombrar un export,
+  **reiniciar** el dev server antes de concluir que algo falla.
+- `window.innerWidth` no sirve para medir overflow movil: bajo emulacion
+  Chromium ensancha el layout viewport. Se mide contra el ancho del dispositivo.
+- Los proyectos demo sembrados apuntan a rutas ficticias: en ellos el mapeo cae
+  a la heuristica estatica, y el log lo dice.
+
+## Ramas del Proyecto
+
+> Setup gitflow 28/11/2026 (fuente: `Proyecto AI/templates/gitflow-scaffold`,
+> version `2026.11.27`). Registro original de la adopcion.
+
+| Rama | Proposito | Sale de | Vuelve a | Proteccion |
+|------|-----------|---------|----------|------------|
+| `main` | Produccion (estable) | — | — | Requiere PR, SIN "Require approvals" |
+| `develop` | Desarrollo diario (rama por defecto) | `main` | `main` (PR al publicar) | No |
+| `feature/<desc>` | Cada tarea o experimento | `develop` | `develop` (PR) | No |
+
+Reglas de comportamiento:
+- Trabajar SIEMPRE en `develop`. Antes de modificar, verificar la rama actual;
+  si se esta en `main`, no trabajar ahi.
+- `main` solo se toca para publicar, via PR desde `develop`.
+- Tareas grandes o experimentos: crear `feature/<desc>` desde `develop` y
+  mergear de vuelta a `develop`.
+- La proteccion de `main` es "Requerir PR" SIN "Require approvals": en repo
+  personal el autor no puede aprobar su propio PR (bloqueo permanente).
+- Este repo es una app Next con servidor: **no usa GitHub Pages**. No hay
+  `deploy.yml`; la validacion pre-prod es local (checklist en `.ai/commands.md`).
+- Aun sin remoto: hasta que el repo se publique en GitHub, los PRs y la
+  proteccion de ramas no se pueden ejercitar. El trabajo local va en `develop`.
