@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
-import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
+import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
 import { verifyFlow } from "@/lib/flow-verifier";
+import { reverifyFileFlows } from "@/lib/reverify";
 import { writeProjectFile } from "@/lib/project-writer";
 import { and, eq } from "drizzle-orm";
 
@@ -64,31 +65,40 @@ export async function POST(
         .where(eq(projectFiles.id, file.id));
     }
 
-    // Re-evaluate the flow with whatever engine is available (0 tokens)
-    const [flow] = await db.select().from(qaFlows).where(eq(qaFlows.id, run.flowId));
-    if (flow) {
-      const files = await db
-        .select()
-        .from(projectFiles)
-        .where(eq(projectFiles.projectId, run.projectId));
-      const evaluated = await verifyFlow({
-        flow,
-        files,
-        projectId: run.projectId,
-        baseUrl: project?.baseUrl ?? "",
-        useFixtureRules: project ? isFixtureProject(project.slug) : false,
-      });
-      await db
-        .update(qaFlows)
-        .set({
-          status: evaluated.status,
-          durationMs: evaluated.durationMs,
-          steps: evaluated.steps,
-          diagnostics: evaluated.diagnostics,
-          estimatedRepairTokens: evaluated.estimatedRepairTokens,
-          updatedAt: new Date(),
-        })
-        .where(eq(qaFlows.id, flow.id));
+    // Re-evaluate every flow that loads the patched files: a rollback can touch
+    // several files, and a file is shared by every route that imports it.
+    if (project) {
+      const paths = [...new Set(run.patches.map((patch) => patch.filePath))];
+      for (const filePath of paths) {
+        await reverifyFileFlows(project, filePath);
+      }
+    } else {
+      // No project folder at hand (seeded demo): fall back to the flow itself.
+      const [flow] = await db.select().from(qaFlows).where(eq(qaFlows.id, run.flowId));
+      if (flow) {
+        const files = await db
+          .select()
+          .from(projectFiles)
+          .where(eq(projectFiles.projectId, run.projectId));
+        const evaluated = await verifyFlow({
+          flow,
+          files,
+          projectId: run.projectId,
+          baseUrl: "",
+          useFixtureRules: false,
+        });
+        await db
+          .update(qaFlows)
+          .set({
+            status: evaluated.status,
+            durationMs: evaluated.durationMs,
+            steps: evaluated.steps,
+            diagnostics: evaluated.diagnostics,
+            estimatedRepairTokens: evaluated.estimatedRepairTokens,
+            updatedAt: new Date(),
+          })
+          .where(eq(qaFlows.id, flow.id));
+      }
     }
 
     const [updatedRun] = await db
