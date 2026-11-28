@@ -16,7 +16,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TramaQA — Plataforma Local de QA Autónomo y Reparación Quirúrgica",
+  title: "Telar — Plataforma Local de QA Autónomo y Reparación Quirúrgica",
   description:
     "Plataforma de 3 capas desacopladas: Mapeador Determinista (0 tokens) con Playwright + chrome-headless-shell, Consola Human-in-the-Loop y Agente Reparador con Groq API.",
 };

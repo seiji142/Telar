@@ -1,4 +1,4 @@
-# TramaQA — Plataforma local de QA autonomo
+# Telar — Plataforma local de QA autonomo
 
 Mapea un proyecto local, ejecuta sus flujos en un Chromium real, los repara con
 IA cuando fallan y guarda el historial de cada cambio.

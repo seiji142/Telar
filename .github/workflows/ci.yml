@@ -18,7 +18,7 @@ jobs:
           python-version: "3.12"
       - run: python scripts/ci_checks.py
 
-  # Stack de TramaQA: Next.js 16 + TypeScript.
+  # Stack de Telar: Next.js 16 + TypeScript.
   # `RUTA_APP` es la raiz del repo (el codigo no vive en un subdirectorio).
   build:
     runs-on: ubuntu-latest

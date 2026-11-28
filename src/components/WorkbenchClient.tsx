@@ -448,7 +448,7 @@ export function WorkbenchClient({
             <div className="flex items-center gap-2 shrink-0">
               <TramaLogo className="h-6 w-6" />
               <span className="text-sm font-semibold tracking-tight text-slate-50">
-                TramaQA
+                Telar
               </span>
             </div>
 

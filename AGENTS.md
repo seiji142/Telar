@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Agentes
 
-Punto de entrada para instrucciones del modelo IA en TramaQA.
+Punto de entrada para instrucciones del modelo IA en Telar.
 
 El bloque de Next.js de arriba lo gestiona `next dev`: no editarlo a mano.
 Todo lo demas de este archivo es del proyecto.

@@ -93,7 +93,7 @@ const results = await new AxeBuilder({ page })
     ],
     whyItFits:
       "Confirma visualmente que el parche resolvió exactamente el componente fallido (y no movió el resto de la pantalla) sin gastar ~1,500 tokens/imagen en modelos de visión.",
-    snippet: `await page.screenshot({ path: '.tramaqa/shots/FLW-04-antes.png', animations: 'disabled' });
+    snippet: `await page.screenshot({ path: '.telar/shots/FLW-04-antes.png', animations: 'disabled' });
 // ... después de reparar y re-ejecutar:
 const diffPx = pixelmatch(imgA.data, imgB.data, diff.data, w, h, { threshold: 0.1 });`,
   },
@@ -260,7 +260,7 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     diagnosis:
       "En apps con login o formularios con emails únicos, un segundo mapeo falla por sesión expirada o clave duplicada y podría pisar reglas editadas a mano.",
     solution:
-      "Persistir `storageState.json` por rol, generar inputs heurísticos con seed por ejecución y separar `mapa-overrides.json` + carpeta `.tramaqa/snapshots/{flowId}-{antes|despues}.png` fuera del JSON principal.",
+      "Persistir `storageState.json` por rol, generar inputs heurísticos con seed por ejecución y separar `mapa-overrides.json` + carpeta `.telar/snapshots/{flowId}-{antes|despues}.png` fuera del JSON principal.",
     tokenImpact: "Elimina falsos positivos y mantiene `mapa-proyecto.json` <200 KB",
   },
 ];
@@ -282,7 +282,7 @@ export const OPTIMAL_MODULES: ModuleNode[] = [
     ],
     stack: ["TypeScript", "Zod", "JSON Schema"],
     keyInterface: "mergeProjectMap(freshScan, humanOverrides) => ProjectMapV21",
-    scalingNote: "Guarda solo referencias a `.tramaqa/snapshots/*.png` y hashes SHA-256 para mantener el JSON ligero.",
+    scalingNote: "Guarda solo referencias a `.telar/snapshots/*.png` y hashes SHA-256 para mantener el JSON ligero.",
   },
   {
     id: "ui-auditor",

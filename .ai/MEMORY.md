@@ -12,6 +12,9 @@ una tool.
 ## Estado actual
 - Adopcion del Nucelo (`2026.11.27.1`) y del kit gitflow (`2026.11.27`):
   `2026-11-28`.
+- Nombre del producto: **Telar** (paquete `telar`). La carpeta local y el repo
+  remoto todavia se llaman `autonomous-qa-and-repair-platform` / no existe
+  remoto: al publicar, el repo va como `telar`.
 - Proyecto de prueba conectado: `qa-demo-shop` en `http://localhost:3200`.
 - Servicios: app `http://localhost:3000`, base `127.0.0.1:5432/app_db`.
 
