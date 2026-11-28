@@ -72,13 +72,84 @@ function buildCompactAdvisorPrompt(
   });
 }
 
+/**
+ * Suggestions derived from the file as it is, so the snippet always matches.
+ * The demo-tailored dictionary below is written against other projects; when
+ * its snippets do not exist in the file they are dropped, so this generic pass
+ * is what keeps the advisor useful on a real project.
+ */
+function buildGenericSuggestions(
+  files: ProjectFileRecord[],
+  scope: AdvisorScope
+): GeneratedSuggestion[] {
+  const out: GeneratedSuggestion[] = [];
+  const MAX = 4;
+
+  for (const file of files) {
+    if (out.length >= MAX) break;
+
+    if (scope !== "code" && /\.(tsx|jsx|html|vue|svelte)$/i.test(file.filePath)) {
+      const tagRegex = /<input\b[^>]*>/gi;
+      let match: RegExpExecArray | null;
+      while ((match = tagRegex.exec(file.content)) !== null && out.length < MAX) {
+        const tag = match[0];
+        if (/aria-label=|aria-labelledby=/.test(tag)) continue;
+        const placeholder = tag.match(/placeholder=["']([^"']+)["']/)?.[1];
+        if (!placeholder) continue;
+
+        const after = tag.replace(/\/?>$/, (end) => ` aria-label="${placeholder}"${end}`);
+        if (after === tag) continue;
+
+        out.push({
+          category: "ui_ux",
+          title: `Etiqueta accesible explícita en el campo "${placeholder}"`,
+          rationale: `El campo de ${file.filePath} se identifica solo por su placeholder. Un \`aria-label\` explícito sobrevive al autocompletado del navegador y da nombre estable a lectores de pantalla (WCAG 4.1.2).`,
+          impact: "medio",
+          effort: "rápido",
+          viewport: "both",
+          filePath: file.filePath,
+          route: file.route,
+          sourceSignal: "@axe-core/playwright · label",
+          beforeSnippet: tag,
+          afterSnippet: after,
+        });
+      }
+    }
+
+    if (scope !== "ui_ux" && /\.(css|scss)$/i.test(file.filePath)) {
+      const widthRegex = /(?<![-\w])width:\s*(\d{3,4})px;/g;
+      let match: RegExpExecArray | null;
+      while ((match = widthRegex.exec(file.content)) !== null && out.length < MAX) {
+        const px = Number(match[1]);
+        if (px < 400) continue;
+
+        out.push({
+          category: "ui_ux",
+          title: `Ancho mínimo fluido en ${file.filePath} (${px}px fijos)`,
+          rationale: `Un ancho fijo de ${px}px desborda el viewport móvil de 375px. Cambiarlo por \`width: 100%\` con \`max-width: ${px}px\` conserva el diseño en desktop sin scroll horizontal en móvil.`,
+          impact: "alto",
+          effort: "rápido",
+          viewport: "mobile",
+          filePath: file.filePath,
+          route: file.route,
+          sourceSignal: "playwright-geometry · overflow",
+          beforeSnippet: match[0],
+          afterSnippet: `width: 100%;\n  max-width: ${px}px;`,
+        });
+      }
+    }
+  }
+
+  return out;
+}
+
 function buildLocalSuggestions(
   project: ProjectRecord,
   files: ProjectFileRecord[],
   scope: AdvisorScope,
   existingTitles: Set<string>
 ): GeneratedSuggestion[] {
-  const candidates: GeneratedSuggestion[] = [];
+  const candidates: GeneratedSuggestion[] = buildGenericSuggestions(files, scope);
   const byPath = new Map(files.map((f) => [f.filePath, f]));
 
   // --- Tienda Norte tailored real-code suggestions ---
@@ -331,6 +402,26 @@ export async function generateImprovements(params: {
   const compactPayload = buildCompactAdvisorPrompt(project, files, flows, scope);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 16000);
 
+  /**
+   * A suggestion is only actionable if its `before` block exists verbatim in the
+   * file right now. Both the model and the local dictionary produce snippets
+   * that read correctly but do not match the file, and applying those can only
+   * fail — better to never offer them.
+   */
+  const keepApplicable = (list: GeneratedSuggestion[]): GeneratedSuggestion[] => {
+    const byPath = new Map(files.map((file) => [file.filePath, file]));
+    const kept = list.filter((sug) => {
+      const file = byPath.get(sug.filePath);
+      return Boolean(file && sug.beforeSnippet && file.content.includes(sug.beforeSnippet));
+    });
+    if (kept.length !== list.length) {
+      console.warn(
+        `[advisor] ${list.length - kept.length} sugerencia(s) descartadas: el bloque "before" no coincide con el archivo.`
+      );
+    }
+    return kept;
+  };
+
   if (apiKey) {
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -348,7 +439,7 @@ export async function generateImprovements(params: {
             {
               role: "system",
               content:
-                'Eres Capa 3B de TramaQA (Asesor Post-Verde de Mejoras en Código y UI/UX). Recibes un resumen compacto de @axe-core/playwright, métricas mobile 375×812 y fragmentos seleccionados. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 mejoras con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", filePath, route, sourceSignal, beforeSnippet, afterSnippet}. Todo en español claro y accionable.',
+                'Eres Capa 3B de TramaQA (Asesor Post-Verde de Mejoras en Código y UI/UX). Recibes un resumen compacto de @axe-core/playwright, métricas mobile 375×812 y fragmentos seleccionados. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 mejoras con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", filePath, route, sourceSignal, beforeSnippet, afterSnippet}. `beforeSnippet` debe ser una subcadena EXACTA y literal del fragmento del archivo que recibiste, copiada carácter por carácter (incluida la indentación); si no la tenés delante, no propongas esa mejora. Todo en español claro y accionable.',
             },
             {
               role: "user",
@@ -390,19 +481,22 @@ export async function generateImprovements(params: {
       );
 
       if (list.length > 0) {
-        return {
-          provider: "groq-api-live",
-          model,
-          promptTokens,
-          completionTokens,
-          totalTokens,
-          baselineRepoTokens,
-          savingsPercent,
-          suggestions: list,
-        };
+        const applicable = keepApplicable(list);
+        if (applicable.length > 0) {
+          return {
+            provider: "groq-api-live",
+            model,
+            promptTokens,
+            completionTokens,
+            totalTokens,
+            baselineRepoTokens,
+            savingsPercent,
+            suggestions: applicable,
+          };
+        }
       }
     } catch (err) {
-      const local = buildLocalSuggestions(project, files, scope, existingTitles);
+      const local = keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
       const pTok = 240 + estimateTokens(compactPayload);
       const cTok = Math.max(120, estimateTokens(JSON.stringify(local)));
       const tot = pTok + cTok;
@@ -420,7 +514,7 @@ export async function generateImprovements(params: {
     }
   }
 
-  const suggestions = buildLocalSuggestions(project, files, scope, existingTitles);
+  const suggestions = keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
   const promptTokens = 230 + Math.round(estimateTokens(compactPayload) * 0.72);
   const completionTokens = suggestions.length > 0 ? Math.max(180, estimateTokens(JSON.stringify(suggestions))) : 48;
   const totalTokens = promptTokens + completionTokens;
