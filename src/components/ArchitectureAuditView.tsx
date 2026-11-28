@@ -445,7 +445,7 @@ export function ArchitectureAuditView({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="lg:col-span-5 rounded-xl border border-[#1F2533] bg-[#11151D] overflow-hidden">
             <div className="border-b border-[#1E2432] px-4 py-3 font-mono text-xs text-slate-400">
-              tramaqa-monorepo/
+              telar-monorepo/
             </div>
             <div className="divide-y divide-[#181E2B]">
               {audit.modules.map((mod) => {

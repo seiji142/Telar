@@ -1,0 +1,40 @@
+name: CI
+
+# Nucleo del framework (2026.11.27.1) + job del stack de este proyecto.
+# El job `artefactos` no instala dependencias: CI verde desde el primer push.
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop, "feature/*"]
+
+jobs:
+  artefactos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/ci_checks.py
+
+  # Stack de Telar: Next.js 16 + TypeScript.
+  # `RUTA_APP` es la raiz del repo (el codigo no vive en un subdirectorio).
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Nunca se consulta en build (todas las rutas son dinamicas), pero el
+      # modulo de DB se importa: sin la variable el import falla.
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/app_db
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      # `npm test` se agrega cuando exista suite (ver .ai/rules.md §4).
+      - run: npm run build

@@ -1168,7 +1168,7 @@ export function buildProjectMapContract(
   );
 
   return {
-    $schema: "https://tramaqa.local/schemas/mapa-proyecto.v2.1.json",
+    $schema: "https://telar.local/schemas/mapa-proyecto.v2.1.json",
     schemaVersion: "2.1.0",
     generadoEn: project.lastMappedAt,
     modoMapeo: "determinista-sin-ia",

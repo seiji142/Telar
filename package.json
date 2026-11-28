@@ -1,5 +1,5 @@
 {
-  "name": "nextjs-postgresql-template",
+  "name": "telar",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -36,5 +36,6 @@
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3"
-  }
+  },
+  "description": "Local QA platform: maps a project, runs its flows in a real browser, repairs them with AI and keeps a change history"
 }
