@@ -182,7 +182,7 @@ export async function POST(request: Request) {
         flowName: flow.name,
         provider: result.provider,
         model: result.model,
-        status: verified.status === "OK" ? "verified" : "failed",
+        status: verified.status === "OK" && result.patches.length > 0 ? "verified" : "failed",
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
         totalTokens: result.totalTokens,

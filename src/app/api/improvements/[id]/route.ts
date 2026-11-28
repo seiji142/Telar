@@ -247,6 +247,10 @@ export async function PATCH(
 
           if (flowId) {
             const diff = computeSimpleDiff(file.content, next);
+            const verdictSummary =
+              verdicts.length > 0
+                ? verdicts.map((v) => `${v.code}: ${v.before} → ${v.after}`).join(" · ")
+                : "ningún flujo carga este archivo: no se re-ejecutó el navegador";
             await recordRun({
               suggestionId: sug.id,
               projectId: sug.projectId,
@@ -258,7 +262,7 @@ export async function PATCH(
               afterContent: next,
               searchBlock: sug.beforeSnippet,
               replaceBlock: sug.afterSnippet,
-              summary: `${sug.title}. ${verdicts.map((v) => `${v.code}: ${v.before} → ${v.after}`).join(" · ")}`,
+              summary: `${sug.title}. ${verdictSummary}`,
               durationMs: Date.now() - startedAt,
               flowId,
               verifiedBefore: worstStatus(verdicts.map((v) => v.before)),
