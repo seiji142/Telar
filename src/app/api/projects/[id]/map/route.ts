@@ -84,23 +84,21 @@ export async function POST(
 
         const existing = existingByPath.get(file.filePath);
         if (existing) {
-          // Never clobber a file the repair agent already patched: its content
-          // is the post-repair state, not what is on disk.
+          // The folder is the truth: it is what the running app serves. Keeping
+          // the stored copy when a file is "patched" meant a hand edit made in
+          // an editor never reached the database, and a later rollback would
+          // silently undo it from a stale snapshot.
           const [updated] = await db
             .update(projectFiles)
             .set({
               language: file.language,
               route: file.route,
+              content: file.content,
+              lineCount: file.content.split("\n").length,
+              estimatedTokens: tokens,
               extractedSelectors: selectors,
+              isPatched: file.content !== existing.originalContent,
               updatedAt: new Date(),
-              ...(existing.isPatched
-                ? {}
-                : {
-                    content: file.content,
-                    originalContent: file.content,
-                    lineCount: file.content.split("\n").length,
-                    estimatedTokens: tokens,
-                  }),
             })
             .where(eq(projectFiles.id, existing.id))
             .returning();
