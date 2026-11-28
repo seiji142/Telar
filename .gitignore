@@ -39,6 +39,9 @@ pnpm-debug.log*
 __pycache__/
 *.pyc
 
+# generated skill registry cache
+/.atl/
+
 # worktrees
 /worktrees/
 
