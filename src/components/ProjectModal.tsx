@@ -17,30 +17,17 @@ interface ProjectModalProps {
   }) => Promise<void>;
 }
 
-const DEFAULT_SNIPPET = `"use client";
-import { useState } from "react";
-
-export default function RegistroPage() {
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-
-  return (
-    <form id="signup-form" aria-label="Registro de cuenta">
-      <input data-testid="signup-email" name="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Correo de trabajo" />
-      <input data-testid="signup-phone" name="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Teléfono" />
-      <button id="btn-signup" type="submit">Crear cuenta</button>
-    </form>
-  );
-}`;
-
 export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
   const [name, setName] = useState("");
-  const [rootPath, setRootPath] = useState("~/proyectos/mi-app-web");
+  const [rootPath, setRootPath] = useState("");
   const [baseUrl, setBaseUrl] = useState("http://localhost:3000");
-  const [framework, setFramework] = useState("Next.js 15 · TypeScript");
-  const [sampleFileName, setSampleFileName] = useState("src/app/registro/page.tsx");
-  const [sampleRoute, setSampleRoute] = useState("/registro");
-  const [sampleCode, setSampleCode] = useState(DEFAULT_SNIPPET);
+  const [framework, setFramework] = useState("Next.js · TypeScript");
+  const [sampleFileName, setSampleFileName] = useState("src/app/page.tsx");
+  const [sampleRoute, setSampleRoute] = useState("/");
+  const [sampleCode, setSampleCode] = useState("");
+  // The folder is the source of truth; a pasted snippet is only for projects
+  // that cannot be read from disk, so it stays out of the way by default.
+  const [manualMode, setManualMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   React.useEffect(() => {
@@ -64,9 +51,9 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
         rootPath: rootPath.trim(),
         baseUrl: baseUrl.trim() || "http://localhost:3000",
         framework,
-        sampleFileName: sampleFileName.trim() || "src/app/registro/page.tsx",
-        sampleRoute: sampleRoute.trim() || "/registro",
-        sampleCode,
+        sampleFileName: manualMode ? sampleFileName.trim() : "",
+        sampleRoute: manualMode ? sampleRoute.trim() : "",
+        sampleCode: manualMode ? sampleCode : "",
       });
       setName("");
       onClose();
@@ -108,15 +95,7 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               <input
                 required
                 value={name}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setName(val);
-                  const slug = val
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, "-")
-                    .replace(/(^-|-$)/g, "");
-                  if (slug) setRootPath(`~/proyectos/${slug}`);
-                }}
+                onChange={(e) => setName(e.target.value)}
                 placeholder="Ej: Portal Clientes"
                 className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 text-slate-100 outline-none focus:border-emerald-500/60"
               />
@@ -128,11 +107,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
                 onChange={(e) => setFramework(e.target.value)}
                 className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 text-slate-100 outline-none focus:border-emerald-500/60"
               >
-                <option>Next.js 15 · TypeScript</option>
-                <option>React 19 · Vite</option>
+                <option>Next.js · TypeScript</option>
+                <option>React · Vite</option>
                 <option>Vue 3 · Vite</option>
                 <option>Astro · TypeScript</option>
-                <option>HTML / JS Vanilla</option>
+                <option>HTML / JavaScript</option>
               </select>
             </div>
           </div>
@@ -144,50 +123,80 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
                 required
                 value={rootPath}
                 onChange={(e) => setRootPath(e.target.value)}
+                placeholder="C:\Users\seiji\proyectos\mi-app-web"
                 className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 font-mono text-slate-100 outline-none focus:border-emerald-500/60"
               />
+              <p className="mt-1 text-[11px] leading-snug text-slate-500">
+                Ruta absoluta. Se recorre en disco y se ignora node_modules, .git y carpetas de build.
+              </p>
             </div>
             <div>
-              <label className="mb-1 block text-slate-400">URL local (chrome-headless-shell)</label>
+              <label className="mb-1 block text-slate-400">URL donde corre el proyecto</label>
               <input
                 required
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="http://localhost:3200"
                 className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 font-mono text-slate-100 outline-none focus:border-emerald-500/60"
               />
+              <p className="mt-1 text-[11px] leading-snug text-slate-500">
+                Tiene que estar levantada para verificar en Chromium. Si no responde, se usa la heurística estática.
+              </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-slate-400">Archivo fuente inicial</label>
+          <div className="rounded-lg border border-[#263044] bg-[#0A0D14] p-3">
+            <label className="flex items-start gap-2 text-slate-300">
               <input
-                value={sampleFileName}
-                onChange={(e) => setSampleFileName(e.target.value)}
-                className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
+                type="checkbox"
+                checked={manualMode}
+                onChange={(e) => setManualMode(e.target.checked)}
+                className="mt-0.5"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-slate-400">Ruta principal</label>
-              <input
-                value={sampleRoute}
-                onChange={(e) => setSampleRoute(e.target.value)}
-                className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-slate-400">
-              Código fuente de entrada (se extraen selectores y heurísticas en vivo)
+              <span>
+                Modo manual: pegar un archivo en vez de leer la carpeta
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  Solo sirve si la carpeta no se puede leer. Con el modo manual no hay otros archivos, así que el flujo
+                  se arma con un único archivo.
+                </span>
+              </span>
             </label>
-            <textarea
-              rows={7}
-              spellCheck={false}
-              value={sampleCode}
-              onChange={(e) => setSampleCode(e.target.value)}
-              className="w-full rounded-lg border border-[#263044] bg-[#080A0E] p-3 font-mono text-[11px] leading-relaxed text-slate-200 outline-none focus:border-emerald-500/60"
-            />
+
+            {manualMode && (
+              <div className="mt-3 space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-slate-400">Archivo fuente inicial</label>
+                    <input
+                      value={sampleFileName}
+                      onChange={(e) => setSampleFileName(e.target.value)}
+                      className="w-full rounded-lg border border-[#263044] bg-[#080A0E] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">Ruta principal</label>
+                    <input
+                      value={sampleRoute}
+                      onChange={(e) => setSampleRoute(e.target.value)}
+                      className="w-full rounded-lg border border-[#263044] bg-[#080A0E] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-slate-400">
+                    Código fuente de entrada (se extraen selectores y heurísticas en vivo)
+                  </label>
+                  <textarea
+                    rows={7}
+                    spellCheck={false}
+                    value={sampleCode}
+                    onChange={(e) => setSampleCode(e.target.value)}
+                    className="w-full rounded-lg border border-[#263044] bg-[#080A0E] p-3 font-mono text-[11px] leading-relaxed text-slate-200 outline-none focus:border-emerald-500/60"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">

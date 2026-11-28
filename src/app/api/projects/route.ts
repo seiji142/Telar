@@ -29,14 +29,21 @@ import { asc, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
+/** An empty string means "not provided", not "invalid". */
+const emptyToUndefined = (value: unknown) =>
+  typeof value === "string" && value.trim() === "" ? undefined : value;
+
 const createProjectSchema = z.object({
   name: z.string().trim().min(2).max(80),
   rootPath: z.string().trim().min(2).max(240),
   baseUrl: z.string().trim().min(4).max(200).default("http://localhost:3000"),
   framework: z.string().trim().min(2).max(80).default("Next.js · TypeScript"),
-  sampleFileName: z.string().trim().min(2).max(160).optional(),
-  sampleRoute: z.string().trim().min(1).max(120).optional(),
-  sampleCode: z.string().max(40000).optional(),
+  sampleFileName: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(2).max(160).optional()
+  ),
+  sampleRoute: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(120).optional()),
+  sampleCode: z.preprocess(emptyToUndefined, z.string().max(40000).optional()),
 });
 
 /** Upper bound on auto-generated flows so one huge repo cannot flood the map. */
