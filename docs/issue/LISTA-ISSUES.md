@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 2 |
-| arreglado | 0 |
+| abierto | 0 |
+| arreglado | 2 |
 | cerrado | 1 |
 | descartado | 0 |
 | **total** | 3 |
@@ -33,49 +33,49 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-2 | P1 | "Guardar y verificar" devuelve OK sin ejecutar el navegador |
-| I-3 | P2 | La evidencia PNG de la UI es mobile aunque el veredicto sea desktop |
 
 ### En verificación
 
 | # | sev | prueba |
 |---|---|---|
+| I-2 | P1 | tests/flow-actions.test.ts#chooseEvidenceViewport |
+| I-3 | P2 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
+## En verificación
+
 ## I-2 · "Guardar y verificar" devuelve OK sin ejecutar el navegador
 sev: P1
-estado: abierto
+estado: arreglado
 fecha: 2026-12-01
 esperaba: que el botón "Guardar y verificar (0 tok)" ejecutara el flujo en Chromium, como hace "Probar (0 tok)", y que un `assert_visual` que no se cumple dejara el flujo en FALLIDO.
-paso: con `rerun: true`, `PATCH /api/flows/:id` llama a `evaluateFlowDeterministically` (`src/app/api/flows/[id]/route.ts:110`) en vez del runner real; ese evaluador solo tiene reglas para los slugs sembrados y para cualquier otro flujo retorna `status: "OK"` con todos los pasos en verde (`src/lib/mapper-engine.ts:1114-1127`). El paso queda en `1ms` y el resumen afirma 0 violaciones axe que nadie midió.
-repro: flujo 45 del proyecto 17: editar mapa, borrar el paso `hover`, "Guardar y verificar" → paso `assert_visual` OK en 1ms. Después "Probar (0 tok)" corre Chromium (6.4s) y recalcula el estado real.
+paso: con `rerun: true`, `PATCH /api/flows/:id` llamaba a `evaluateFlowDeterministically`, que solo tiene reglas para los slugs sembrados y para cualquier otro flujo retorna `status: "OK"` con todos los pasos en verde. El paso quedaba en `1ms` y el resumen afirmaba 0 violaciones axe que nadie midió.
+repro: real-20261201-151030 — PATCH con `rerun` sobre el flujo 46: 5.855 ms y FALLIDO (antes: 1 ms por paso y OK). Si no hay navegador o la app no responde, el diagnóstico dice "Sin ejecución real: <motivo>" en vez de presentar la heurística como corrida.
 evidencia: 2026-12-01-guardar-y-verificar-falso-verde.md
-test: —
-sha: —
+test: tests/flow-actions.test.ts#chooseEvidenceViewport
+sha: 094c520
 aceptado: —
 
-El botón promete verificación y entrega un veredicto fabricado. `POST /api/projects/:id/map`
-sí corre el runner; el `PATCH` con `rerun` no.
+`PATCH` con `rerun` ahora llama a `verifyFlow`, igual que `/map`: navegador real cuando
+hay binario y la app responde, y motivo explícito cuando no.
 
 ## I-3 · La evidencia PNG de la UI es mobile aunque el veredicto sea desktop
 sev: P2
-estado: abierto
+estado: arreglado
 fecha: 2026-12-01
 esperaba: que la pestaña de capturas mostrara la comparación del viewport donde se midió el defecto —desktop antes (sin tooltip) contra desktop después (tooltip abierto)—, no el par mobile en reposo, para poder corroborar el veredicto con los ojos.
-paso: `visualEvidence` se arma siempre con la captura mobile (`viewport: "mobile"`, `dimensions: "375×812"`) y `MapperControlView.tsx` arma las URLs `/api/snapshots/:id/before.png` sin `?viewport`. En un defecto que solo existe con `hover` —que en mobile es `OMITIDO`— las dos imágenes son idénticas (25.866 bytes cada una) mientras el flujo dice FALLIDO. El endpoint ya acepta `?viewport=desktop` (`src/app/api/snapshots/[flowId]/[phase]/route.ts:46`) y las capturas desktop existen en `storage/qa-screens/18/`.
-repro: proyecto 18 (Interacciones · hover), flujo 46 → pestaña "UI · Mobile · PNG": antes y después idénticas; "Pasos y editor" dice FALLIDO con +144px en el paso hover. Comparar `flw-01-antes-desktop.png` contra `flw-01-despues-desktop.png`: el tooltip aparece solo en la segunda.
+paso: `visualEvidence` se armaba siempre con la captura mobile y `MapperControlView.tsx` pedía `/api/snapshots/:id/before.png` sin `?viewport`. En un defecto que solo existe con `hover` las dos imágenes eran idénticas (25.866 bytes cada una) mientras el flujo decía FALLIDO. El endpoint ya aceptaba `?viewport=desktop`.
+repro: real-20261201-151030 — el flujo 46 queda con `visualEvidence.viewport = desktop`; `/api/snapshots/46/before.png?viewport=desktop` devuelve 10.024 bytes y el `after` 11.849 (mobile sigue en 25.866). La UI pide el par con ese parámetro.
 evidencia: 2026-12-01-capturas-solo-mobile.md, I-3-1.png, I-3-2.png, I-3-3.png
-test: —
-sha: —
+test: tests/flow-actions.test.ts#chooseEvidenceViewport
+sha: 094c520
 aceptado: —
 
-El veredicto dice FALLIDO y la evidencia visual que se ofrece dice "todo bien". Quien
-audita no puede corroborar con los ojos lo que el motor afirma.
-
-## En verificación
+La evidencia sigue al viewport que produjo el defecto. Un flujo sano sigue mostrando
+mobile, que es su caso normal.
 
 ## Cerrados
 

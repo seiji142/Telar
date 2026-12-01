@@ -12,6 +12,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-01 — Verificación honesta en la UI
+
+- **Cambió:** "Guardar y verificar" corre el flujo en Chromium como "Probar" (antes llamaba al evaluador determinista y fabricaba `OK`); la pestaña de capturas muestra el par del viewport donde se midió el defecto (antes siempre mobile).
+- **Por qué:** I-2 e I-3. El botón prometía verificación sin ejecutar nada, y con un defecto solo-desktop las dos capturas mobile eran idénticas frente a un veredicto `FALLIDO`.
+- **Fix:** `PATCH /api/flows/:id` con `rerun` llama a `verifyFlow` y, si cae a la heurística, lo dice en el resumen; el runner elige el viewport de la evidencia con `chooseEvidenceViewport` y la UI pide `?viewport=`.
+- **Medido:** flujo 46 → PATCH 5.9 s y `FALLIDO` con evidencia desktop; snapshots desktop 10.024/11.849 bytes contra 25.866 mobile; `qa-demo-shop` 4/4 `OK`. `npm run test` 91/91.
+- **REPLAN:** ninguna lección nueva; la regla "medir el viewport donde ocurrió el defecto" ya está en el índice.
+
 ### 2026-12-01 — Interacciones declaradas y aserciones reales
 
 - **Cambió:** `hover`, `scroll` y `press` se ejecutan de verdad; cada paso que muta el DOM deja una medición (overflow, offender, axe, tap targets) y el diagnóstico apunta al paso que la produjo. `assert_text`, `assert_network` y `assert_visual` ahora comparan de verdad y fallan cerrado ante una expresión que no entienden.
