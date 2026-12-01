@@ -28,6 +28,7 @@ Los otros se leen **solo cuando la tarea los toca**: este archivo es el indice.
 | `.ai/agents.md` | Roles del flujo (implementador, auditor, investigador) | siempre (viene en `instructions`) |
 | `.ai/commands.md` | Worktrees, ODD/SDD, validacion pre-PR, publicacion | antes de trabajo grande, tocar worktrees, commitear o publicar |
 | `.ai/MEMORY.md` | Estado estable del proyecto (la memoria viva es Engram) | antes de guardar o buscar memoria |
+| `docs/issue/LISTA-ISSUES.md` | Registro de issues: que esta abierto y que se arreglo | cuando la tarea pregunte "que falta" o "que esta abierto" (skill `fx-issue`) |
 | `odd/` y `docs/` | Trabajo en curso, specs y mediciones | cuando la tarea nombra ese tema |
 
 ## Nucelo del framework
@@ -49,4 +50,4 @@ Adoptado el 2026-11-28 desde `personalizar-comportamiento-01`
 ## Skills disponibles
 
 `.agents/skills/`: `my-review`, `my-review-security`, `fx-test`,
-`fx-changelog`, `fx-replan`, `fx-git`.
+`fx-changelog`, `fx-replan`, `fx-git`, `fx-issue`.
