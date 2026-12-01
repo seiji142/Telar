@@ -23,16 +23,17 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 1 |
 | arreglado | 0 |
 | cerrado | 0 |
 | descartado | 0 |
-| **total** | 0 |
+| **total** | 1 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-1 | P1 | Los pasos assert_* se registran OK sin verificar nada |
 
 ### En verificación
 
@@ -42,6 +43,22 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-1 · Los pasos assert_* se registran OK sin verificar nada
+sev: P1
+estado: abierto
+fecha: 2026-12-01
+esperaba: que un paso `assert_text`, `assert_network` o `assert_visual` fallara cuando su condición no se cumple, o que el runner rechazara la acción por no saber ejecutarla.
+paso: el runner solo tiene rama para `goto`, `fill`, `select` y `click` (`src/lib/playwright-runner.ts:223-251`); cualquier otra acción llega al `steps.push({ ...step, status: "OK" })` de la línea 253. Un flujo con `assert_text` que espera un texto ausente queda OK porque `deriveFlowStatus` nunca ve ese paso como fallido.
+repro: tomar un flujo con un paso `assert_text` cuyo valor no exista en el DOM, mapearlo y mirar el paso: figura OK y el `expected` no se compara contra nada.
+evidencia: 2026-12-01-assert-steps-noop.md
+test: —
+sha: —
+aceptado: —
+
+`FlowStep.action` acepta siete acciones y el runner ejecuta cuatro. Las otras tres no
+tienen rama: el `if/else if` termina y el paso cae en el push incondicional de la línea
+253, que lo marca `OK` con el tiempo que tardó en no hacer nada.
 
 ## En verificación
 
