@@ -14,6 +14,7 @@ import {
   extractStableSelectors,
   isFixtureProject,
 } from "@/lib/mapper-engine";
+import { ensureDiscoverStep } from "@/lib/discovery/plan";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { scanProject, planRouteInvolvement, type ScannedFile } from "@/lib/project-scanner";
 import { asc, desc, eq } from "drizzle-orm";
@@ -194,8 +195,9 @@ export async function POST(
           ? (involvement.get(fl.route) ?? []).filter((path) => refreshedPaths.has(path))
           : [];
         const involvedFiles = recomputed.length > 0 ? recomputed : fl.involvedFiles;
+        const steps = fl.humanEdited ? fl.steps : ensureDiscoverStep(fl.steps);
         const result = await verifyFlow({
-          flow: { ...fl, involvedFiles },
+          flow: { ...fl, involvedFiles, steps },
           files: refreshedFiles,
           projectId,
           baseUrl: project.baseUrl,

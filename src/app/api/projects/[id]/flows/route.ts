@@ -31,6 +31,7 @@ const stepSchema = z.object({
     "assert_text",
     "assert_network",
     "assert_visual",
+    "discover",
   ]),
   selector: z.string().min(1),
   selectorStrategy: z.enum(["data-testid", "id", "name", "aria-label", "role", "url", "css"]).default("data-testid"),
@@ -43,6 +44,23 @@ const stepSchema = z.object({
   durationMs: z.number().int().min(1).default(120),
   errorMsg: z.string().optional(),
   measurement: stepMeasurementSchema.optional(),
+  origin: z.enum(["discovered", "declared"]).optional(),
+  probe: z
+    .object({
+      kind: z.enum(["hover", "scroll", "click", "tab"]),
+      source: z.enum([
+        "css-hover",
+        "source-hover",
+        "scroll-container",
+        "disclosure",
+        "document-scroll",
+        "residual-button",
+      ]),
+    })
+    .optional(),
+  skipReason: z.enum(["touch", "absent", "not-safe", "budget"]).optional(),
+  probeEffect: z.enum(["changed", "none"]).optional(),
+  matchNote: z.string().optional(),
 });
 
 const createFlowSchema = z.object({

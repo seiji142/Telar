@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { StatusPill } from "@/components/StatusPill";
+import { skipReasonLabel } from "@/lib/discovery/labels";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import type {
   FlowStep,
@@ -88,7 +89,59 @@ const ACTION_LABELS: Record<FlowStep["action"], string> = {
   assert_text: "assert",
   assert_network: "net",
   assert_visual: "visual",
+  discover: "discover",
 };
+
+const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
+  tested: "probado",
+  "no-effect": "sin efecto",
+  budget: "cortado por presupuesto",
+  absent: "selector ausente",
+  "not-safe": "no seguro",
+  touch: "hover en touch",
+};
+
+/**
+ * The UI must say what was NOT probed. A count of three hovers means nothing
+ * when the CSS declares twenty.
+ */
+function DiscoveryPanel({
+  report,
+}: {
+  report: NonNullable<QaFlowRecord["diagnostics"]["discovery"]>;
+}) {
+  const groups = [
+    { key: "tested", label: "Probados" },
+    { key: "no-effect", label: "Sin efecto" },
+    { key: "budget", label: "Cortados por presupuesto" },
+  ];
+  return (
+    <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/[0.04] px-4 py-3">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-xs font-medium text-indigo-200">Descubrimiento automático</span>
+        {groups.map((group) => (
+          <span key={group.key} className="font-mono text-[11px] text-slate-400">
+            {group.label}: {report.items.filter((item) => item.outcome === group.key).length}
+          </span>
+        ))}
+        {report.budgetExhausted && (
+          <span className="font-mono text-[11px] text-amber-300">reloj agotado</span>
+        )}
+      </div>
+      <ul className="space-y-1">
+        {report.items.map((item, index) => (
+          <li key={`${item.selector}-${item.viewport}-${index}`} className="font-mono text-[11px] text-slate-400">
+            <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
+            <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
+            {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
+            {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
+            {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   happy_path: "Happy Path",
@@ -691,6 +744,10 @@ export function MapperControlView({
                       )
                     )}
 
+                    {selectedFlow.diagnostics?.discovery && !editing && (
+                      <DiscoveryPanel report={selectedFlow.diagnostics.discovery} />
+                    )}
+
                     {/* Step List / Editable Step Rows */}
                     <div className="space-y-2">
                       {(editing ? draftSteps : selectedFlow.steps).map((step, idx) => (
@@ -788,7 +845,7 @@ export function MapperControlView({
                                       ? "bg-red-500/20 text-red-300"
                                       : step.status === "ADVERTENCIA"
                                         ? "bg-amber-500/20 text-amber-300"
-                                        : step.status === "OMITIDO"
+                                        : step.status === "OMITIDO" || step.probeEffect === "none"
                                           ? "bg-slate-500/20 text-slate-400"
                                           : "bg-emerald-500/15 text-emerald-300"
                                   }`}
@@ -820,9 +877,23 @@ export function MapperControlView({
                                       {step.errorMsg}
                                     </p>
                                   )}
-                                  {step.status === "OMITIDO" && (
+                                  {step.status === "OMITIDO" && !step.errorMsg && (
                                     <p className="font-mono text-[11px] text-slate-500">
-                                      no aplica en este viewport (hover en touch)
+                                      {skipReasonLabel(step.skipReason)}
+                                    </p>
+                                  )}
+                                  {step.probeEffect === "none" && step.status !== "OMITIDO" && (
+                                    <p className="font-mono text-[11px] text-slate-400">sin efecto</p>
+                                  )}
+                                  {step.matchNote && (
+                                    <p className="font-mono text-[11px] text-slate-500">{step.matchNote}</p>
+                                  )}
+                                  {step.probe && (
+                                    <p className="font-mono text-[11px] text-slate-500">
+                                      probe {step.probe.kind} · {step.probe.source}
+                                      {step.measurement?.offenderSelector
+                                        ? ` · offender ${step.measurement.offenderSelector}`
+                                        : ""}
                                     </p>
                                   )}
                                   {step.measurement &&
