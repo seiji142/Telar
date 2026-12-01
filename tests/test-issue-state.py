@@ -4,10 +4,13 @@ Uso: python tests/test-issue-state.py
 Sale 0 si todo OK; 1 con la lista de fallos. No necesita el repo real:
 cada caso arma un registro y un docs/issue/ en una carpeta temporal.
 """
+import io
+import os
 import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -331,6 +334,75 @@ class TestBandejaYNumero(Base):
         )
         reg = st.load(self.file)
         self.assertEqual(st.next_id(reg), 32)
+
+
+class TestTriage(Base):
+    """--triage: empareja y renombra la bandeja sin escribir el registro."""
+
+    BASE = 1760000000  # timestamp fijo: la prueba no depende del reloj
+
+    def setUp(self):
+        super().setUp()
+        self.write(doc())
+
+    def raw(self, name, text, mtime):
+        p = self.root / "docs" / "issue" / name
+        p.write_text(text, encoding="utf-8", newline="\n")
+        os.utime(p, (mtime, mtime))
+        return p
+
+    def raw_png(self, name, mtime):
+        p = self.root / "docs" / "issue" / name
+        p.write_bytes(b"\x89PNG\r\n\x1a\n")
+        os.utime(p, (mtime, mtime))
+        return p
+
+    def test_empareja_por_cantidad_y_renombra(self):
+        self.raw("error_tal.md", "# Error al guardar\n\nAdjunto 2 capturas.\n", self.BASE)
+        self.raw_png("captura_algo.png", self.BASE + 5)
+        self.raw_png("captura_algo_2.png", self.BASE + 10)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = st.run(["--triage"], self.root)
+        self.assertEqual(code, 0)
+        names = sorted(p.name for p in (self.root / "docs" / "issue").iterdir())
+        self.assertIn("I-01-1.png", names)
+        self.assertIn("I-01-2.png", names)
+        self.assertTrue(any(n.endswith("-error-al-guardar.md") for n in names))
+        self.assertNotIn("captura_algo.png", names)
+        self.assertIn("## I-01", out.getvalue())
+        self.assertIn("evidencia: I-01-1.png, I-01-2.png", out.getvalue())
+
+    def test_cuenta_que_no_coincide_no_toca_nada(self):
+        self.raw("error_tal.md", "# X\n\nAdjunto 2 capturas.\n", self.BASE)
+        self.raw_png("captura_algo.png", self.BASE + 5)
+        with redirect_stdout(io.StringIO()):
+            code = st.run(["--triage"], self.root)
+        self.assertEqual(code, 1)
+        self.assertTrue((self.root / "docs" / "issue" / "error_tal.md").exists())
+        self.assertTrue((self.root / "docs" / "issue" / "captura_algo.png").exists())
+
+    def test_sin_cantidad_declarada_falla(self):
+        self.raw("error_tal.md", "# X\n\nSe rompio y no se por que.\n", self.BASE)
+        with redirect_stdout(io.StringIO()):
+            code = st.run(["--triage"], self.root)
+        self.assertEqual(code, 1)
+
+    def test_dos_md_que_reclaman_la_misma_captura_falla(self):
+        self.raw("a.md", "# A\n\n1 captura.\n", self.BASE)
+        self.raw("b.md", "# B\n\n1 captura.\n", self.BASE + 1)
+        self.raw_png("unica.png", self.BASE + 100)
+        with redirect_stdout(io.StringIO()):
+            code = st.run(["--triage"], self.root)
+        self.assertEqual(code, 1)
+
+    def test_bandeja_sin_md_no_falla(self):
+        self.raw_png("suelta.png", self.BASE)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = st.run(["--triage"], self.root)
+        self.assertEqual(code, 0)
+        self.assertIn("nada que triagear", out.getvalue())
 
 
 if __name__ == "__main__":

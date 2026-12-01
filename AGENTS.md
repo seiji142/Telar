@@ -34,7 +34,7 @@ Los otros se leen **solo cuando la tarea los toca**: este archivo es el indice.
 ## Nucelo del framework
 
 Adoptado el 2026-11-28 desde `personalizar-comportamiento-01`
-(`FRAMEWORK_VERSION: 2026.12.01.1`, alineado el 2026-12-01), adaptado a este repo:
+(`FRAMEWORK_VERSION: 2026.12.01.2`, alineado el 2026-12-01), adaptado a este repo:
 
 - Reglas de idioma y de secretos ajustadas a la configuracion global.
 - `.ai/context.md` reescrito para este stack (Next 16 + PostgreSQL + Playwright).

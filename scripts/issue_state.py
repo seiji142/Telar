@@ -9,12 +9,15 @@ Uso:
     python scripts/issue_state.py --check     # valida y compara el bloque
     python scripts/issue_state.py --write     # regenera el bloque
     python scripts/issue_state.py --inbox     # archivos sin triagear
+    python scripts/issue_state.py --triage    # empareja y renombra la bandeja
     python scripts/issue_state.py --next-id   # próximo I-<n>
 
 Cero dependencias (stdlib). Sale 0 si está todo bien, 1 si hay errores.
 """
 import re
 import sys
+import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 ZONES = ("## Abiertos", "## En verificación", "## Cerrados", "## Descartados")
@@ -356,6 +359,150 @@ def inbox(reg, issue_dir):
     return out
 
 
+CAPTURE_COUNT_RE = re.compile(
+    r"\b(\d+)\s+capturas?\b|\bcapturas?\s*[:=]\s*(\d+)\b", re.I
+)
+
+
+class TriageError(Exception):
+    """La bandeja no se puede emparejar sin adivinar."""
+
+
+def _capture_count(text):
+    """Cuántas capturas declara el .md ('adjunto 2 capturas'); None si no dice."""
+    m = CAPTURE_COUNT_RE.search(text)
+    if not m:
+        return None
+    return int(m.group(1) or m.group(2))
+
+
+def _first_heading(text):
+    for line in text.split("\n"):
+        s = line.strip()
+        if s.startswith("# "):
+            return s[2:].strip()
+    return ""
+
+
+def _slug(text, fallback):
+    s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower()
+    return s[:48] or fallback
+
+
+def _distance(md, png):
+    """Cercanía: primero por fecha de escritura, después por creación."""
+    a, b = md.stat(), png.stat()
+    return (abs(a.st_mtime - b.st_mtime), abs(a.st_ctime - b.st_ctime))
+
+
+def _draft(iid, title, day, evid):
+    return "\n".join(
+        [
+            f"## {iid} · {title}",
+            "sev: P?",
+            "estado: abierto",
+            f"fecha: {day}",
+            "esperaba: —",
+            "paso: —",
+            "repro: —",
+            f"evidencia: {', '.join(evid) if evid else '—'}",
+            "test: —",
+            "sha: —",
+            "aceptado: —",
+        ]
+    )
+
+
+def triage(reg, issue_dir):
+    """Empareja y renombra la bandeja; devuelve las líneas a imprimir.
+
+    No escribe el registro: `sev:`, `esperaba:`, `paso:` y `repro:` son
+    semánticos y los completa el agente. Si la cuenta no cierra o dos `.md`
+    reclaman la misma captura, lanza TriageError sin tocar nada.
+    """
+    issue_dir = Path(issue_dir)
+    files = inbox(reg, issue_dir)
+    mds = sorted(
+        (issue_dir / f for f in files if f.lower().endswith(".md")),
+        key=lambda p: p.stat().st_mtime,
+    )
+    pngs = [issue_dir / f for f in files if f.lower().endswith(".png")]
+    if not mds:
+        return ["Bandeja sin .md: nada que triagear."]
+
+    plans = []
+    claimed = {}
+    for md in mds:
+        text = md.read_text(encoding="utf-8")
+        n = _capture_count(text)
+        if n is None:
+            raise TriageError(
+                f"{md.name}: no declara cuántas capturas hay "
+                "(escribí, por ejemplo, '2 capturas')"
+            )
+        if n > 3:
+            raise TriageError(f"{md.name}: {n} capturas (el tope es 3)")
+        if n == 0:
+            plans.append((md, [], text))
+            continue
+        ranked = sorted(pngs, key=lambda p: _distance(md, p))
+        chosen = ranked[:n]
+        if len(chosen) < n:
+            raise TriageError(
+                f"{md.name}: declara {n} capturas y hay {len(chosen)} sin triagear"
+            )
+        for p in chosen:
+            if p in claimed:
+                raise TriageError(
+                    f"{p.name}: lo reclaman {claimed[p].name} y {md.name}; "
+                    "triageá de a un .md por vez"
+                )
+            claimed[p] = md
+        plans.append((md, chosen, text))
+
+    base = next_id(reg)
+    moves = []
+    drafts = []
+    for k, (md, chosen, text) in enumerate(plans):
+        iid = f"I-{base + k:02d}"
+        day = datetime.fromtimestamp(md.stat().st_mtime).strftime("%Y-%m-%d")
+        title = _first_heading(text) or md.stem.replace("-", " ").replace("_", " ")
+        target_md = issue_dir / f"{day}-{_slug(title, 'reporte')}.md"
+        if target_md != md:
+            moves.append((md, target_md))
+        evid = []
+        for i, p in enumerate(sorted(chosen, key=lambda p: p.stat().st_mtime), 1):
+            target = issue_dir / f"{iid}-{i}.png"
+            moves.append((p, target))
+            evid.append(target.name)
+        drafts.append(_draft(iid, title, day, evid))
+
+    sources = {src for src, _ in moves}
+    targets = set()
+    for _, dst in moves:
+        if dst in targets:
+            raise TriageError(f"dos archivos caen en {dst.name}")
+        if dst.exists() and dst not in sources:
+            raise TriageError(f"{dst.name} ya existe; renombralo antes de triagear")
+        targets.add(dst)
+
+    out = [f"Bandeja: {len(plans)} issue(s)"]
+    for src, dst in moves:
+        out.append(f"  {src.name} -> {dst.name}")
+    for src, dst in moves:
+        src.rename(dst)
+    out.append("")
+    out.append(
+        "Borrador: completá sev, título, esperaba, paso y repro; después pegalo "
+        "en ## Abiertos y corré --write."
+    )
+    for d in drafts:
+        out.append("")
+        out.append(d)
+    return out
+
+
 def run(argv, root=None):
     """Punto de entrada. `root` existe para que los tests apunten a una temporal."""
     root = Path(root) if root else Path(__file__).resolve().parent.parent
@@ -378,6 +525,17 @@ def run(argv, root=None):
         print(f"Bandeja: {len(items)} archivo(s) sin triagear")
         for item in items:
             print(f"  - {item}")
+        return 0
+
+    # --triage va antes de validate: la bandeja puede tener .png con nombre
+    # libre (todavía sin renombrar) y eso a propósito rompe la validación.
+    if mode == "--triage":
+        try:
+            for line in triage(reg, issue_dir):
+                print(line)
+        except TriageError as e:
+            print(f"ROJO: {e}")
+            return 1
         return 0
 
     errors = validate(reg, issue_dir)

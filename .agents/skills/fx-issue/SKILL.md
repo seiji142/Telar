@@ -6,7 +6,7 @@ description: Alta y estado de issues en docs/issue/LISTA-ISSUES.md (cuatro estad
 # fx-issue — el registro de issues no se escribe a mano
 
 `docs/issue/LISTA-ISSUES.md` es la única fuente de "qué está roto y qué se reparó".
-La regla vive en `odd/tasks/issue-metodologia.md` (S1-S11); esta skill es el disparador
+La regla vive en `docs/metodologia-issues.md`; esta skill es el disparador
 para que se aplique en el momento, no cuando alguien se acuerda.
 
 ## Cuándo se activa
@@ -30,22 +30,17 @@ pide la misma evidencia que un P0.
 
 ## Bandeja: archivos que deja el humano
 
-El humano puede dejar los archivos a mano en `docs/issue/` con cualquier nombre. El
-lazo entre el `.md` y sus capturas se cierra así:
+El humano puede dejar los archivos a mano en `docs/issue/` con cualquier nombre.
 
-1. `--inbox` lista los que ningún registro cita.
-2. **El `.md` declara cuántas capturas hay** ("adjunto 2 capturas"): esa es la señal
-   principal, no hace falta que el humano escriba los nombres.
-3. **Cercanía de creación**: comparar `CreationTime` y `LastWriteTime` del `.md` con
-   los `.png`; las N más cercanas son las candidatas.
-4. **Si la cantidad no coincide** (faltan, sobran, o hay varios `.md` con capturas
-   intercaladas), **preguntar**. Nunca adivinar: un `evidencia:` mal puesto rompe el
-   registro.
-5. Recién ahí renombrar el `.md` a `AAAA-MM-DD-<slug>.md` y las capturas a
-   `I-<n>-<N>.png`.
+1. `python scripts/issue_state.py --triage` empareja y renombra el `.md` y sus
+   `.png`, y devuelve un **borrador** de sección. Si la cuenta no coincide o dos
+   `.md` reclaman la misma captura, no toca nada y sale 1.
+2. El agente completa el borrador (`sev`, título, `esperaba`, `paso`, `repro`), lo
+   pega en `## Abiertos`, corre `--write` y verifica con `--check`.
 
-La fecha es una heurística (copiar un archivo puede resetear `CreationTime`), por eso el
-número declarado manda y la fecha sólo desempata.
+Emparejamiento: el `.md` declara cuántas capturas hay ("adjunto 2 capturas");
+`--triage` toma las N más cercanas en fecha (`LastWriteTime`, después
+`CreationTime`). El número manda; la fecha sólo desempata.
 
 ## Estados y quién los pone
 
@@ -66,6 +61,7 @@ escribas un `cerrado` por tu cuenta.
 python scripts/issue_state.py --check    # valida y compara el bloque generado
 python scripts/issue_state.py --write    # regenera el bloque (después de mover un estado)
 python scripts/issue_state.py --inbox    # archivos sin triagear
+python scripts/issue_state.py --triage   # empareja y renombra la bandeja + borrador
 python scripts/issue_state.py --next-id  # próximo I-<n>
 ```
 
