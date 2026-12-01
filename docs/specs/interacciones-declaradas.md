@@ -203,4 +203,14 @@ La confirma el humano en el chat después de verlo en la UI, no un test verde.
   `assert_visual overflow=0`. Resultado medido: `FALLIDO`, `visual_layout`,
   `rootFile style.css:12`, `visualIssue main · desktop · paso 2 (hover) ·
   1424px (+144px)` contra `≤ 1280px`, `Mobile: OK`.
+- **L9** (caso de uso 2, 2026-12-01): segundo fixture versionado,
+  `tests/fixtures/scroll-overflow/` (`index.html` + `style.css` + `app.js`), servido
+  con `node tests/fixtures/serve.mjs scroll-overflow 3313`. Proyecto `19 ·
+  Interacciones · scroll`, flujo 47: `goto` → `scroll #list bottom` →
+  `assert_visual overflow=0`. El panel mide 1500px y solo existe cuando el
+  `IntersectionObserver` lo revela al llegar al final de la lista. Resultado
+  medido: `FALLIDO`, `visual_layout`, `rootFile style.css:12`, paso 2 con
+  `+1149px` en mobile (`1524px` contra `≤ 375px`), `Desktop: FALLIDO ·
+  Mobile: ADVERTENCIA`, evidencia `mobile/375×812`. Prueba que la acción nueva
+  `scroll` ejecuta y mide, y que la aserción falla igual que con `hover`.
 

@@ -854,12 +854,18 @@ function mergeSteps(desktop: FlowStep[], mobile: FlowStep[]): FlowStep[] {
     // desktop result instead of being marked as not applicable everywhere.
     const status = worstStepStatus(step.status, counterpart.status);
     const worst = status !== step.status ? counterpart : step;
+    // Keep the measurement that found the most: a mobile-only overflow must not
+    // be hidden by a clean desktop run of the same step.
+    const measurement =
+      (counterpart.measurement?.overflowPx ?? -1) > (step.measurement?.overflowPx ?? -1)
+        ? counterpart.measurement
+        : step.measurement;
     return {
       ...step,
       status,
       errorMsg: worst.errorMsg,
       durationMs: Math.max(step.durationMs, counterpart.durationMs),
-      ...(worst.measurement ? { measurement: worst.measurement } : {}),
+      ...(measurement ? { measurement } : {}),
     };
   });
 }
