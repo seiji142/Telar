@@ -23,17 +23,18 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 1 |
+| abierto | 2 |
 | arreglado | 0 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 2 |
+| **total** | 3 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
 | I-2 | P1 | "Guardar y verificar" devuelve OK sin ejecutar el navegador |
+| I-3 | P2 | La evidencia PNG de la UI es mobile aunque el veredicto sea desktop |
 
 ### En verificación
 
@@ -58,6 +59,21 @@ aceptado: —
 
 El botón promete verificación y entrega un veredicto fabricado. `POST /api/projects/:id/map`
 sí corre el runner; el `PATCH` con `rerun` no.
+
+## I-3 · La evidencia PNG de la UI es mobile aunque el veredicto sea desktop
+sev: P2
+estado: abierto
+fecha: 2026-12-01
+esperaba: que la pestaña de capturas mostrara el par del viewport donde se midió el defecto, para poder corroborar el veredicto con los ojos.
+paso: `visualEvidence` se arma siempre con la captura mobile (`viewport: "mobile"`, `dimensions: "375×812"`) y la UI muestra solo ese par. En un defecto que solo existe con `hover` —que en mobile es `OMITIDO`— las dos imágenes son idénticas (25.866 bytes cada una) mientras el flujo dice FALLIDO. Las capturas desktop existen en `storage/qa-screens/18/` y la de después muestra el tooltip abierto y cortado, pero no hay forma de verlas desde la UI.
+repro: proyecto 18 (Interacciones · hover), flujo 46 → pestaña "UI · Mobile · PNG": antes y después idénticas; "Pasos y editor" dice FALLIDO con +144px en el paso hover. Comparar `flw-01-antes-desktop.png` contra `flw-01-despues-desktop.png`: el tooltip aparece solo en la segunda.
+evidencia: 2026-12-01-capturas-solo-mobile.md
+test: —
+sha: —
+aceptado: —
+
+El veredicto dice FALLIDO y la evidencia visual que se ofrece dice "todo bien". Quien
+audita no puede corroborar con los ojos lo que el motor afirma.
 
 ## En verificación
 
