@@ -17,21 +17,23 @@ Todo lo demas de este archivo es del proyecto.
 
 ## Archivos de comportamiento
 
-Se cargan via `opencode.json` (`instructions`); no hace falta abrirlos a mano.
+Los cuatro primeros los carga `opencode.json` (`instructions`) en cada turno.
+Los otros se leen **solo cuando la tarea los toca**: este archivo es el indice.
 
-| Archivo | Proposito |
-|---------|-----------|
-| `.ai/system.md` | Rol, tono, postura epistemica, uso de git |
-| `.ai/rules.md` | Seguridad, calidad, verificacion obligatoria |
-| `.ai/context.md` | Stack, esquema de BD, arquitectura, ramas |
-| `.ai/agents.md` | Roles del flujo (implementador, auditor, investigador) |
-| `.ai/commands.md` | Worktrees, ODD/SDD, validacion pre-PR, publicacion |
-| `.ai/MEMORY.md` | Estado estable del proyecto (la memoria viva es Engram) |
+| Archivo | Proposito | Cuando leerlo |
+|---------|-----------|---------------|
+| `.ai/system.md` | Rol, tono, postura epistemica, uso de git | siempre (viene en `instructions`) |
+| `.ai/rules.md` | Seguridad, calidad, verificacion obligatoria | siempre (viene en `instructions`) |
+| `.ai/context.md` | Stack, esquema de BD, arquitectura, ramas | siempre (viene en `instructions`) |
+| `.ai/agents.md` | Roles del flujo (implementador, auditor, investigador) | siempre (viene en `instructions`) |
+| `.ai/commands.md` | Worktrees, ODD/SDD, validacion pre-PR, publicacion | antes de trabajo grande, tocar worktrees, commitear o publicar |
+| `.ai/MEMORY.md` | Estado estable del proyecto (la memoria viva es Engram) | antes de guardar o buscar memoria |
+| `odd/` y `docs/` | Trabajo en curso, specs y mediciones | cuando la tarea nombra ese tema |
 
 ## Nucelo del framework
 
 Adoptado el 2026-11-28 desde `personalizar-comportamiento-01`
-(`FRAMEWORK_VERSION: 2026.11.27.1`), adaptado a este repo:
+(`FRAMEWORK_VERSION: 2026.12.01.1`, alineado el 2026-12-01), adaptado a este repo:
 
 - Reglas de idioma y de secretos ajustadas a la configuracion global.
 - `.ai/context.md` reescrito para este stack (Next 16 + PostgreSQL + Playwright).
