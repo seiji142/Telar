@@ -10,6 +10,11 @@ automática (sin que un humano declare los pasos), sin degradar la honestidad de
 veredicto ni el costo de la corrida. No hace falta que escribas el código
 completo: necesito decisiones, límites y el orden de implementación.
 
+**Principio rector:** el uso de modelos de IA debe ser quirúrgico. Todo lo que se
+pueda medir localmente se mide localmente, gratis y determinista. El modelo entra
+solo donde no hay medida posible (escribir un parche, hipotetizar una expectativa
+semántica), nunca para dictaminar si una página está bien.
+
 ## 1. Producto y stack
 
 Telar es una plataforma local de QA. Escanea una carpeta de proyecto, deriva una
@@ -66,6 +71,10 @@ gobierna al elemento que desborda.
 > "Yo los tengo que agregar bajo demanda?? parece muy mecánico todo. No hay forma
 > de que lo detecte las librerías que tenemos o un modelo?"
 
+> "Digo para no sobrecargar a los modelos y que el uso de los modelos sea
+> quirúrgico (la idea es reducir al máximo el uso de los modelos sin perder
+> calidad)."
+
 Contexto: hoy el mapeador genera un flujo por ruta con `goto` y pasos derivados de
 los selectores (`click`/`fill`), pero **no genera hover ni scroll**. Para cubrir
 un defecto que solo aparece con una interacción, el humano tiene que agregar el
@@ -85,7 +94,25 @@ Medido con pasos declarados: hover `+144px` (desktop), scroll `+1149px` (mobile)
 ambos con `rootFile style.css:12`, flujo `FALLIDO`. La página en reposo no tiene
 overflow: sin interacción, el defecto es invisible.
 
-## 5. Lo que se intentó para automatizar (incompleto, en `git stash`)
+## 5. Herramientas locales que ya están instaladas (0 tokens)
+
+| Pieza | Qué hace hoy | Capacidad que todavía no se usa |
+|---|---|---|
+| `playwright-core` 1.65.1 + `chrome-headless-shell` del sistema | navega; `hover`/`click`/`scroll`/`press`; capturas PNG; `page.evaluate` dentro de la página; emulación mobile con `hasTouch`; `reducedMotion` | enumerar blancos desde el DOM, medir estados intermedios, teclado y orden de foco, `page.clock` para congelar animaciones |
+| `@axe-core/playwright` 4.14.1 | reglas WCAG 2.1 A/AA (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) | tags `best-practice`, análisis por región, detalle por nodo |
+| Medición propia sobre Playwright | overflow horizontal contra el ancho del dispositivo, contenedor que desborda, tap targets ≥24px, font de inputs ≥16px, meta viewport, CLS con un `PerformanceObserver` inyectado | contraste calculado desde `getComputedStyle`, orden de foco, texto truncado, elementos tapados |
+| `sharp` 0.35.5 | genera los PNG sintéticos de respaldo | **diff pixel a pixel de capturas reales**: existe `computeSnapshotPixelDiff` (`src/lib/snapshot-renderer.ts:441`), pero corre sobre PNGs sintéticos; el runner real guarda `pixelDiffPercent: null` |
+| `zod` 4 | valida los contratos de los route handlers | — |
+| Drizzle 0.45 + Postgres 18 | `qa_flows.steps` jsonb, historial `repair_runs` | — |
+| `node:test` (Node 22) | 91 casos, sin navegador | — |
+| Groq por `fetch` | reparación y mejoras: **el único gasto de tokens** | hipótesis semánticas, nunca veredictos |
+
+Lo que **no** hay instalado, para que no lo asumas: Lighthouse, Pa11y, `pixelmatch`,
+`pngjs`, `web-vitals`. El label `web-vitals` que aparece en la UI es un nombre
+heredado: el CLS se mide con un observer propio. El diff de capturas propias
+reemplaza a `pixelmatch`.
+
+## 6. Lo que se intentó para automatizar (incompleto, en `git stash`)
 
 Una acción nueva `discover` que, en runtime, hace esto:
 
@@ -111,7 +138,7 @@ veredicto, UI, generación desde el mapeador y tests. Se frenó porque:
 - un `discover` que devuelve N hallazgos no encaja en un `FlowStep` con un solo
   `measurement`.
 
-## 6. Restricciones duras
+## 7. Restricciones duras
 
 - **0 tokens** en el mapeo y en el descubrimiento por defecto. Un modelo puede
   proponer hipótesis, nunca dictaminar.
@@ -122,7 +149,7 @@ veredicto, UI, generación desde el mapeador y tests. Se frenó porque:
 - Sin dependencias nuevas pesadas.
 - La UI tiene que mostrar qué se probó y qué no, con el selector y el archivo.
 
-## 7. Preguntas que necesito respondidas
+## 8. Preguntas que necesito respondidas
 
 1. **Qué interactuar.** ¿La detección debe ser estática (CSS/DOM antes de correr),
    en runtime (probar y ver qué cambia) o mixta? ¿Cómo se eligen los blancos sin
@@ -137,10 +164,15 @@ veredicto, UI, generación desde el mapeador y tests. Se frenó porque:
    expectativa semántica?) y cómo se evita que invente un veredicto.
 6. **Datos.** ¿`Discovery[]` dentro del paso, o una entidad propia? Pensando en
    que mañana hay que reparar el defecto hallado y volver a medirlo.
-7. **Orden de implementación.** Qué se entrega primero para que el humano vea
+7. **Herramientas.** Con la base local de §5, ¿qué complemento conviene sumar para
+   cubrir "experiencia de usuario" y cuáles descartar por costo o ruido? Evaluá
+   puntualmente: diff pixel a pixel de capturas reales (ya hay lógica propia sin
+   usar), cálculo de contraste sin librería, y análisis de foco/teclado. Si
+   recomendás algo nuevo, decí qué reemplaza y cuánto cuesta en tiempo de corrida.
+8. **Orden de implementación.** Qué se entrega primero para que el humano vea
    valor sin esperar el sistema completo.
 
-## 8. Anexo: cómo reproducir el estado actual
+## 9. Anexo: cómo reproducir el estado actual
 
 ```bash
 npm install
