@@ -132,7 +132,9 @@ final; no repite hasta que no haya más contenido.
     (el baseline de L14 no se mueve).
   - Medido: fixture con un tooltip que desborda al hacer hover → el flujo deja de
     ser `OK`, el paso de hover queda señalado y `visualIssue.selector` es el
-    tooltip, no un `button` genérico.
+    contenedor que desborda (`main`), no un `button` genérico. El fixture vive en
+    `tests/fixtures/hover-overflow/` y se sirve con
+    `node tests/fixtures/serve.mjs hover-overflow 3312`.
   - `npm run test`, `npm run typecheck`, `npm run lint`, `npm run build`.
 - **Qué revisa `my-review`:**
   - Que `OMITIDO` no se cuele en ninguna escalera como si fuera `OK`.
@@ -194,4 +196,11 @@ La confirma el humano en el chat después de verlo en la UI, no un test verde.
   porque no cambian el layout. El axe por paso tiene tope de 8 por viewport y un
   paso capado se marca `axeSkipped` en vez de reportar 0 violaciones que no
   buscó.
+- **L8** (caso de uso versionado, 2026-12-01): el fixture quedó en
+  `tests/fixtures/hover-overflow/` (`index.html` + `style.css`) con
+  `tests/fixtures/serve.mjs` para servirlo. Proyecto `18 · Interacciones ·
+  hover`, flujo 46: `goto` → `hover [data-testid=tip-button]` →
+  `assert_visual overflow=0`. Resultado medido: `FALLIDO`, `visual_layout`,
+  `rootFile style.css:12`, `visualIssue main · desktop · paso 2 (hover) ·
+  1424px (+144px)` contra `≤ 1280px`, `Mobile: OK`.
 
