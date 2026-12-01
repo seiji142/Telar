@@ -37,6 +37,16 @@ no puede mostrarlo: `hover` es `OMITIDO` en mobile (no hay puntero), así que la
 dos capturas son la misma página en reposo. En el caso medido pesan lo mismo
 (25.866 bytes cada una).
 
+**Lo que debería mostrarse es la comparación del viewport donde se midió el
+defecto**: desktop antes (sin tooltip) contra desktop después (tooltip abierto y
+cortado). Eso es `I-3-2.png` contra `I-3-3.png`, que es justamente lo que la
+pantalla no ofrece.
+
+El backend ya lo soporta: `GET /api/snapshots/:flowId/:phase` acepta
+`?viewport=desktop` (`src/app/api/snapshots/[flowId]/[phase]/route.ts:46`) y lee
+`flw-01-antes-desktop.png` / `flw-01-despues-desktop.png` del disco. La UI nunca
+pide ese parámetro: arma las URLs fijas a mobile en `MapperControlView.tsx`.
+
 Las capturas desktop **sí existen** en disco:
 
 ```
@@ -63,8 +73,8 @@ visualmente pierde la mitad de su valor.
 
 ## Salidas posibles
 
-- Mostrar el par del viewport donde se midió el defecto, o los dos pares con una
-  etiqueta clara.
+- Que la pestaña muestre el par del viewport donde se midió el defecto —basta con
+  pasar `?viewport=desktop` a las URLs que ya existen— y rotule cuál está viendo.
 - Si el defecto viene de un paso, capturar el estado que dejó ese paso y no solo
   el final del flujo.
 
