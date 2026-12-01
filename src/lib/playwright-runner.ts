@@ -117,6 +117,11 @@ interface ViewportRun {
   clsScore: number;
   metaViewportOk: boolean;
   failure: { stepIndex: number; message: string } | null;
+  /**
+   * A failed assertion does not block the flow: the page still works, so the
+   * remaining interactions deserve their own verdict.
+   */
+  assertFailure: { stepIndex: number; message: string } | null;
   /** 4xx/5xx and failed requests issued to the app itself. */
   sameOriginFailures: NetworkEvent[];
   /** Uncaught page exceptions, which are defects rather than logged noise. */
@@ -232,6 +237,7 @@ async function runViewport(
 
   const steps: FlowStep[] = [];
   let failure: { stepIndex: number; message: string } | null = null;
+  let assertFailure: { stepIndex: number; message: string } | null = null;
   let beforePath: string | null = null;
   let afterPath: string | null = null;
   let axeRuns = 0;
@@ -387,7 +393,13 @@ async function runViewport(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
-      failure = { stepIndex: index, message };
+      // A failed assertion is a finding, not a broken flow: the page still
+      // works, so the next interaction can be checked in the same run.
+      if (step.action.startsWith("assert_")) {
+        assertFailure ??= { stepIndex: index, message };
+      } else {
+        failure = { stepIndex: index, message };
+      }
       steps.push({ ...step, status: "FALLIDO", errorMsg: message, durationMs: Date.now() - stepStartedAt });
     }
   }
@@ -426,6 +438,7 @@ async function runViewport(
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
     failure,
+    assertFailure,
     sameOriginFailures,
     uncaughtErrors,
     blankPage: isLikelyBlank(geometry),
@@ -589,6 +602,9 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const durationMs = Date.now() - startedAt;
   const failed = mobile.failure ?? desktop.failure;
+  const assertFailed = mobile.assertFailure ?? desktop.assertFailure;
+  // The flow verdict follows the first failure of either kind.
+  const firstFailure = failed ?? assertFailed;
   const axeViolations = [...desktop.axe, ...mobile.axe];
   const seriousAxe = axeViolations.filter((v) => v.impact === "critical" || v.impact === "serious");
 
@@ -611,7 +627,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
   const { status, errorType: derivedErrorType } = deriveFlowStatus({
-    stepFailed: Boolean(failed),
+    stepFailed: Boolean(firstFailure),
     sameOriginFailures,
     uncaughtErrors,
     consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
@@ -624,7 +640,9 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   // A failed assert_visual is a layout verdict, not a calculation bug: the
   // repair agent reads errorType to decide what to fix.
-  const failedAction = failed ? input.flow.steps[failed.stepIndex]?.action : undefined;
+  const failedAction = firstFailure
+    ? input.flow.steps[firstFailure.stepIndex]?.action
+    : undefined;
   const errorType = failedAction === "assert_visual" && overflowPx > 0 ? "visual_layout" : derivedErrorType;
 
   // The interaction snapshot wins when it is at least as large as the resting
@@ -643,7 +661,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       : null;
 
   const layoutRoot = findLayoutRoot(input.files, offender);
-  const failingFile = findFailingFileFromStep(failed, input.files, input.flow.steps);
+  const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
 
   const overflowViewportWidth =
     stepIsSource && worstStep?.measurement?.viewport === "desktop" ? 1280 : 375;
@@ -686,7 +704,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
   const summary = buildSummary({
     flow: input.flow,
     status,
-    failed,
+    failed: firstFailure,
     overflowPx,
     offender,
     layoutRoot,
@@ -759,7 +777,12 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       rootFile: layoutRoot?.filePath ?? failingFile?.filePath,
       errorLine: layoutRoot?.line ?? failingFile?.line,
       errorSnippet: layoutRoot?.snippet ?? failingFile?.snippet ?? failed?.message,
-      desktopStatus: desktop.failure ? "FALLIDO" : desktop.overflowPx > 0 ? "ADVERTENCIA" : "OK",
+      desktopStatus:
+        desktop.failure || desktop.assertFailure
+          ? "FALLIDO"
+          : desktop.overflowPx > 0
+            ? "ADVERTENCIA"
+            : "OK",
       consoleErrors: dedupeConsole([...desktop.consoleErrors, ...mobile.consoleErrors]).slice(0, 8),
       networkEvents: [...mobile.networkEvents].slice(0, 12),
       domMutations: [],

@@ -3,20 +3,39 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Interacciones · hover</title>
+    <title>Fixture de interacciones</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <main>
-      <h1>Caso hover</h1>
-      <p>El detalle solo existe mientras el puntero está sobre el botón.</p>
+      <h1>Fixture de interacciones</h1>
+      <p>Dos defectos que solo existen mientras una interacción está activa.</p>
 
-      <div class="row">
-        <button id="tip" data-testid="tip-button" type="button">Info</button>
-        <span class="tooltip" data-testid="tooltip">Detalle que se abre al pasar el mouse</span>
-      </div>
+      <section class="case">
+        <h2>Hover</h2>
+        <p>El detalle solo existe mientras el puntero está sobre el botón.</p>
+        <div class="row">
+          <button id="tip" data-testid="tip-button" type="button">Info</button>
+          <span class="tooltip" data-testid="tooltip">Detalle que se abre al pasar el mouse</span>
+        </div>
+      </section>
 
-      <p class="link"><a href="/scroll.html">Ir al caso de scroll</a></p>
+      <section class="case">
+        <h2>Scroll</h2>
+        <p>El panel solo existe después de llegar al final de la lista.</p>
+        <div class="scroller" id="list" data-testid="list">
+          <div class="item">Ítem 1</div>
+          <div class="item">Ítem 2</div>
+          <div class="item">Ítem 3</div>
+          <div class="item">Ítem 4</div>
+          <div class="item">Ítem 5</div>
+          <div class="item">Ítem 6</div>
+          <div class="item">Ítem 7</div>
+          <div class="item">Ítem 8</div>
+          <div id="sentinel" aria-hidden="true"></div>
+        </div>
+        <section class="late" data-testid="late-panel">Panel revelado por scroll</section>
+      </section>
     </main>
     <script src="app.js"></script>
   </body>
