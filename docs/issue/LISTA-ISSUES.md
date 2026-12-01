@@ -23,16 +23,17 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 1 |
 | arreglado | 1 |
 | cerrado | 0 |
 | descartado | 0 |
-| **total** | 1 |
+| **total** | 2 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-2 | P1 | "Guardar y verificar" devuelve OK sin ejecutar el navegador |
 
 ### En verificación
 
@@ -43,6 +44,21 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-2 · "Guardar y verificar" devuelve OK sin ejecutar el navegador
+sev: P1
+estado: abierto
+fecha: 2026-12-01
+esperaba: que el botón "Guardar y verificar (0 tok)" ejecutara el flujo en Chromium, como hace "Probar (0 tok)", y que un `assert_visual` que no se cumple dejara el flujo en FALLIDO.
+paso: con `rerun: true`, `PATCH /api/flows/:id` llama a `evaluateFlowDeterministically` (`src/app/api/flows/[id]/route.ts:110`) en vez del runner real; ese evaluador solo tiene reglas para los slugs sembrados y para cualquier otro flujo retorna `status: "OK"` con todos los pasos en verde (`src/lib/mapper-engine.ts:1114-1127`). El paso queda en `1ms` y el resumen afirma 0 violaciones axe que nadie midió.
+repro: flujo 45 del proyecto 17: editar mapa, borrar el paso `hover`, "Guardar y verificar" → paso `assert_visual` OK en 1ms. Después "Probar (0 tok)" corre Chromium (6.4s) y recalcula el estado real.
+evidencia: 2026-12-01-guardar-y-verificar-falso-verde.md
+test: —
+sha: —
+aceptado: —
+
+El botón promete verificación y entrega un veredicto fabricado. `POST /api/projects/:id/map`
+sí corre el runner; el `PATCH` con `rerun` no.
 
 ## En verificación
 
