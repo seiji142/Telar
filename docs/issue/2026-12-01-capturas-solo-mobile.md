@@ -8,6 +8,12 @@ uso de interacciones:
 Tenía razón: las dos imágenes del par son idénticas, mientras el flujo dice
 `FALLIDO`.
 
+## Capturas
+
+- `I-3-1.png` — mobile después: lo único que la UI ofrece (página en reposo).
+- `I-3-2.png` — desktop antes: sin tooltip.
+- `I-3-3.png` — desktop después: el tooltip abierto y cortado en el borde derecho.
+
 ## Qué pasa
 
 La pestaña **UI · Mobile · PNG** muestra siempre el par mobile (375×812), porque

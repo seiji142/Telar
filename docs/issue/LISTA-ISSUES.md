@@ -67,7 +67,7 @@ fecha: 2026-12-01
 esperaba: que la pestaña de capturas mostrara el par del viewport donde se midió el defecto, para poder corroborar el veredicto con los ojos.
 paso: `visualEvidence` se arma siempre con la captura mobile (`viewport: "mobile"`, `dimensions: "375×812"`) y la UI muestra solo ese par. En un defecto que solo existe con `hover` —que en mobile es `OMITIDO`— las dos imágenes son idénticas (25.866 bytes cada una) mientras el flujo dice FALLIDO. Las capturas desktop existen en `storage/qa-screens/18/` y la de después muestra el tooltip abierto y cortado, pero no hay forma de verlas desde la UI.
 repro: proyecto 18 (Interacciones · hover), flujo 46 → pestaña "UI · Mobile · PNG": antes y después idénticas; "Pasos y editor" dice FALLIDO con +144px en el paso hover. Comparar `flw-01-antes-desktop.png` contra `flw-01-despues-desktop.png`: el tooltip aparece solo en la segunda.
-evidencia: 2026-12-01-capturas-solo-mobile.md
+evidencia: 2026-12-01-capturas-solo-mobile.md, I-3-1.png, I-3-2.png, I-3-3.png
 test: —
 sha: —
 aceptado: —
