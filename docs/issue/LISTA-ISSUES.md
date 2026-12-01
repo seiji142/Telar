@@ -23,16 +23,17 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 1 |
 | arreglado | 2 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 3 |
+| **total** | 4 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-4 | P1 | El navegador resuelve a un directorio y la corrida cae a la heurística estática |
 
 ### En verificación
 
@@ -44,6 +45,23 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-4 · El navegador resuelve a un directorio y la corrida cae a la heurística estática
+sev: P1
+estado: abierto
+fecha: 2026-12-01
+esperaba: que con `QA_BROWSER_PATH` vacío el mapeo encontrara el `chrome-headless-shell` del PATH y midiera con Chromium real; y que, si no lo encontraba, lo dijera en vez de presentar la heurística como corrida.
+paso: `resolveBrowser` acepta el primer candidato que `existsSync` confirme sin mirar si es un archivo. En esta máquina `C:\dev\tools` está en PATH y `C:\dev\tools\chrome-headless-shell` es un directorio; además, en Windows `chrome-headless-shell` se evalúa antes que `chrome-headless-shell.exe`. Playwright recibe la carpeta como `executablePath`, `spawn` falla con ENOENT y el runner degrada a `heuristic`, que es el camino documentado para "no hay navegador". `isBrowserAvailable()` también devuelve `true`.
+repro: medido el 2026-12-01 sobre `tests/fixtures/interacciones` con `:3000` ocupado y la app en `:3100`: `POST /api/projects/21/map` respondió 200 con `durationMs=390` y `[FLW-01] / → heurística estática → Desktop:OK → Mobile:OK → axe:0`, con el aviso `browserType.launch: Failed to launch: Error: spawn C:\dev\tools\chrome-headless-shell ENOENT`. Con el server arrancado con `QA_BROWSER_PATH` apuntando al `.exe`, el mismo proyecto tarda 12,3 s y devuelve `ADVERTENCIA` con el hover de `.tooltip` y el scroll de `.late`.
+evidencia: 2026-12-01-navegador-resuelve-a-directorio.md
+test: —
+sha: —
+aceptado: —
+
+No se corrigió en la rama `feature/descubrimiento-interacciones`: toca `src/lib/browser.ts`,
+que usan todos los flujos, y merece su propio cambio con test. Hasta entonces la
+verificación del descubrimiento exige arrancar con `QA_BROWSER_PATH` puesto o el
+resultado es heurística disfrazada de corrida.
 
 ## En verificación
 
