@@ -8,8 +8,17 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | Fecha | Lección | Etiqueta | Destino |
 |-------|---------|----------|---------|
 | 2026-12-01 | Verificar la URL efectiva guardada, medir el viewport CSS real y no tapar overflow con `overflow: hidden`. | REPLAN | Próximo spec / `.ai/context.md` |
+| 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | Próximo spec / `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-01 — Interacciones declaradas y aserciones reales
+
+- **Cambió:** `hover`, `scroll` y `press` se ejecutan de verdad; cada paso que muta el DOM deja una medición (overflow, offender, axe, tap targets) y el diagnóstico apunta al paso que la produjo. `assert_text`, `assert_network` y `assert_visual` ahora comparan de verdad y fallan cerrado ante una expresión que no entienden.
+- **Por qué:** los flujos pasivos solo veían lo que aparece al cargar, y tres acciones decían "verificar" y devolvían `OK` sin comparar nada (I-1).
+- **Fix:** el paso es la fuente del overflow cuando empata con la medición final (el puntero queda sobre el elemento); un `assert_visual` fallido reporta `visual_layout` en vez de `logic_calculation`.
+- **Spec actualizado:** `docs/specs/interacciones-declaradas.md` §8 (lecciones) y §9 (log L4-L7).
+- **REPLAN:** spec vigente. Próxima tarea pendiente de spec: decidir si la reparación corre sobre la carpeta real o una copia.
 
 ### 2026-12-01 — Reparación Groq y diagnóstico de overflow
 

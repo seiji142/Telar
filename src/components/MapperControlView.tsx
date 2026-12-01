@@ -82,6 +82,9 @@ const ACTION_LABELS: Record<FlowStep["action"], string> = {
   fill: "fill",
   click: "click",
   select: "select",
+  hover: "hover",
+  scroll: "scroll",
+  press: "press",
   assert_text: "assert",
   assert_network: "net",
   assert_visual: "visual",
@@ -743,6 +746,9 @@ export function MapperControlView({
                                   <option value="fill">fill</option>
                                   <option value="click">click</option>
                                   <option value="select">select</option>
+                                  <option value="hover">hover</option>
+                                  <option value="scroll">scroll</option>
+                                  <option value="press">press</option>
                                   <option value="assert_text">assert_text</option>
                                   <option value="assert_network">assert_network</option>
                                   <option value="assert_visual">assert_visual</option>
@@ -776,7 +782,9 @@ export function MapperControlView({
                                       ? "bg-red-500/20 text-red-300"
                                       : step.status === "ADVERTENCIA"
                                         ? "bg-amber-500/20 text-amber-300"
-                                        : "bg-emerald-500/15 text-emerald-300"
+                                        : step.status === "OMITIDO"
+                                          ? "bg-slate-500/20 text-slate-400"
+                                          : "bg-emerald-500/15 text-emerald-300"
                                   }`}
                                 >
                                   {idx + 1}
@@ -806,6 +814,26 @@ export function MapperControlView({
                                       {step.errorMsg}
                                     </p>
                                   )}
+                                  {step.status === "OMITIDO" && (
+                                    <p className="font-mono text-[11px] text-slate-500">
+                                      no aplica en este viewport (hover en touch)
+                                    </p>
+                                  )}
+                                  {step.measurement &&
+                                    (step.measurement.overflowPx > 0 ||
+                                      step.measurement.seriousAxe > 0) && (
+                                      <p className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-amber-300/90">
+                                        {step.measurement.overflowPx > 0 && (
+                                          <span>+{step.measurement.overflowPx}px overflow</span>
+                                        )}
+                                        {step.measurement.seriousAxe > 0 && (
+                                          <span>axe:{step.measurement.seriousAxe}</span>
+                                        )}
+                                        <span className="text-slate-500">
+                                          medido tras el paso · {step.measurement.viewport}
+                                        </span>
+                                      </p>
+                                    )}
                                 </div>
                               </div>
                               <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">

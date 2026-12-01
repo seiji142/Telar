@@ -12,10 +12,18 @@ import type {
   NetworkEvent,
   ProjectFileRecord,
   QaFlowRecord,
+  StepMeasurement,
   VisualIssue,
 } from "@/db/schema";
 import { resolveBrowser } from "@/lib/browser";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import {
+  evaluateAssertNetwork,
+  evaluateAssertText,
+  evaluateAssertVisual,
+  parseScrollValue,
+  worstStepStatus,
+} from "@/lib/flow-actions";
 import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
@@ -35,6 +43,12 @@ const SETTLE_MS = 350;
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 /** WCAG 2.5.8 (AA) minimum target size; 44px is the AAA 2.5.5 figure. */
 const MIN_TAP_TARGET_PX = 24;
+/**
+ * axe is the expensive part of a per-step measurement (~0.3-0.6s each). The cap
+ * keeps a long flow bounded, and a capped step says so (`axeSkipped`) instead of
+ * reporting zero violations it never looked for.
+ */
+const MAX_STEP_AXE_RUNS = 8;
 
 export interface PlaywrightRunInput {
   flow: QaFlowRecord;
@@ -73,6 +87,20 @@ function locatorFor(page: Page, selector: string) {
 
 async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);
+}
+
+async function runAxe(page: Page, viewport: "desktop" | "mobile"): Promise<AxeViolation[]> {
+  const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  return analysis.violations.map((violation) => ({
+    ruleId: violation.id,
+    impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
+    wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
+    selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
+    viewport,
+    description: violation.help,
+    failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
+    helpUrl: violation.helpUrl,
+  }));
 }
 
 interface ViewportRun {
@@ -205,6 +233,41 @@ async function runViewport(
   let failure: { stepIndex: number; message: string } | null = null;
   let beforePath: string | null = null;
   let afterPath: string | null = null;
+  let axeRuns = 0;
+  let lastMeasurement: StepMeasurement | undefined;
+
+  /**
+   * Snapshot of the page right after a step changed it. The final measurement
+   * runs once the flow is over, so an overflow that exists only while a tooltip
+   * is open would otherwise be invisible.
+   */
+  const measureAfterStep = async (): Promise<StepMeasurement> => {
+    const geometry = await measureGeometry(page, viewport.width);
+    let seriousAxe = 0;
+    let axeSkipped = false;
+    if (axeRuns < MAX_STEP_AXE_RUNS) {
+      axeRuns += 1;
+      try {
+        const violations = await runAxe(page, viewport.name);
+        seriousAxe = violations.filter(
+          (violation) => violation.impact === "critical" || violation.impact === "serious"
+        ).length;
+      } catch {
+        axeSkipped = true;
+      }
+    } else {
+      axeSkipped = true;
+    }
+    return {
+      viewport: viewport.name,
+      overflowPx: geometry.overflowPx,
+      offenderSelector: geometry.offender?.selector ?? null,
+      offenderTag: geometry.offender?.tag ?? null,
+      seriousAxe,
+      tapTargetViolations: geometry.tapTargetViolations,
+      ...(axeSkipped ? { axeSkipped: true } : {}),
+    };
+  };
 
   for (const [index, step] of input.flow.steps.entries()) {
     const stepStartedAt = Date.now();
@@ -219,6 +282,20 @@ async function runViewport(
       continue;
     }
 
+    // A hover is not part of the experience on a touch device. Reporting it OK
+    // would claim a check that never ran, which is the defect this feature kills.
+    if (step.action === "hover" && viewport.isMobile) {
+      steps.push({
+        ...step,
+        status: "OMITIDO",
+        errorMsg: undefined,
+        durationMs: Date.now() - stepStartedAt,
+      });
+      continue;
+    }
+
+    let measurement: StepMeasurement | undefined;
+
     try {
       if (step.action === "goto") {
         const target = step.value?.startsWith("http")
@@ -230,6 +307,7 @@ async function runViewport(
         await page.goto(target, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
         await settle(page);
         beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+        measurement = await measureAfterStep();
       } else if (step.action === "fill") {
         await locatorFor(page, step.selector).fill(step.value ?? "", { timeout: ACTION_TIMEOUT_MS });
       } else if (step.action === "select") {
@@ -248,9 +326,64 @@ async function runViewport(
       } else if (step.action === "click") {
         await locatorFor(page, step.selector).click({ timeout: ACTION_TIMEOUT_MS });
         await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "hover") {
+        await locatorFor(page, step.selector).hover({ timeout: ACTION_TIMEOUT_MS });
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "scroll") {
+        const plan = parseScrollValue(step.value);
+        if (!plan.ok) throw new Error(plan.reason);
+        const offset = plan.offset;
+        if (step.selector) {
+          await locatorFor(page, step.selector).evaluate((node, top) => {
+            const element = node as HTMLElement;
+            if (top === "bottom") element.scrollTop = element.scrollHeight;
+            else if (top === "top") element.scrollTop = 0;
+            else element.scrollTop = top;
+          }, offset);
+        } else {
+          await page.evaluate((top) => {
+            if (top === "bottom") window.scrollTo(0, document.body.scrollHeight);
+            else if (top === "top") window.scrollTo(0, 0);
+            else window.scrollTo(0, top);
+          }, offset);
+        }
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "press") {
+        const key = (step.value ?? "").trim();
+        if (!key) throw new Error("press necesita la tecla en `value` (ej. Escape, Enter, Tab).");
+        if (step.selector) {
+          await locatorFor(page, step.selector).press(key, { timeout: ACTION_TIMEOUT_MS });
+        } else {
+          await page.keyboard.press(key);
+        }
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "assert_text") {
+        const actual = await locatorFor(page, step.selector).innerText({ timeout: ACTION_TIMEOUT_MS });
+        const result = evaluateAssertText(actual, step.expected ?? step.value);
+        if (!result.pass) throw new Error(result.reason);
+      } else if (step.action === "assert_network") {
+        const result = evaluateAssertNetwork(
+          { events: networkEvents, failures: sameOriginFailures },
+          step.expected ?? step.value
+        );
+        if (!result.pass) throw new Error(result.reason);
+      } else if (step.action === "assert_visual") {
+        const result = evaluateAssertVisual(lastMeasurement, step.expected ?? step.value);
+        if (!result.pass) throw new Error(result.reason);
       }
 
-      steps.push({ ...step, status: "OK", errorMsg: undefined, durationMs: Date.now() - stepStartedAt });
+      if (measurement) lastMeasurement = measurement;
+      steps.push({
+        ...step,
+        status: "OK",
+        errorMsg: undefined,
+        durationMs: Date.now() - stepStartedAt,
+        ...(measurement ? { measurement } : {}),
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
       failure = { stepIndex: index, message };
@@ -267,17 +400,7 @@ async function runViewport(
 
   let axe: AxeViolation[] = [];
   try {
-    const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-    axe = analysis.violations.map((violation) => ({
-      ruleId: violation.id,
-      impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
-      wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
-      selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
-      viewport: viewport.name,
-      description: violation.help,
-      failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
-      helpUrl: violation.helpUrl,
-    }));
+    axe = await runAxe(page, viewport.name);
   } catch (error) {
     consoleErrors.push({
       level: "error",
@@ -465,39 +588,78 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const durationMs = Date.now() - startedAt;
   const failed = mobile.failure ?? desktop.failure;
-  const overflowPx = Math.max(desktop.overflowPx, mobile.overflowPx);
   const axeViolations = [...desktop.axe, ...mobile.axe];
   const seriousAxe = axeViolations.filter((v) => v.impact === "critical" || v.impact === "serious");
+
+  // A defect that exists only while an interaction is active is gone by the
+  // time the flow ends. The per-step snapshots are the only place it survives.
+  const measuredSteps = [...desktop.steps, ...mobile.steps].filter((step) => step.measurement);
+  const worstStep = measuredSteps.reduce<FlowStep | null>((worst, step) => {
+    if (!worst) return step;
+    return step.measurement!.overflowPx > worst.measurement!.overflowPx ? step : worst;
+  }, null);
+  const stepOverflowPx = worstStep?.measurement?.overflowPx ?? 0;
+  const stepSeriousAxe = measuredSteps.reduce((max, step) => Math.max(max, step.measurement!.seriousAxe), 0);
+
+  const pageOverflowPx = Math.max(desktop.overflowPx, mobile.overflowPx);
+  const overflowPx = Math.max(pageOverflowPx, stepOverflowPx);
+  const seriousAxeCount = Math.max(seriousAxe.length, stepSeriousAxe);
   const contrastOnly =
-    seriousAxe.length > 0 && seriousAxe.every((v) => v.ruleId === "color-contrast");
+    seriousAxeCount > 0 && seriousAxe.length > 0 && seriousAxe.every((v) => v.ruleId === "color-contrast");
 
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
-  const { status, errorType } = deriveFlowStatus({
+  const { status, errorType: derivedErrorType } = deriveFlowStatus({
     stepFailed: Boolean(failed),
     sameOriginFailures,
     uncaughtErrors,
     consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
     overflowPx,
-    seriousAxeCount: seriousAxe.length,
-    contrastOnly: contrastOnly,
+    seriousAxeCount,
+    contrastOnly,
     tapTargetViolations: mobile.tapTargetViolations,
     blankPage: desktop.blankPage || mobile.blankPage,
   });
 
-  const layoutRoot = findLayoutRoot(input.files, mobile.offender);
+  // A failed assert_visual is a layout verdict, not a calculation bug: the
+  // repair agent reads errorType to decide what to fix.
+  const failedAction = failed ? input.flow.steps[failed.stepIndex]?.action : undefined;
+  const errorType = failedAction === "assert_visual" && overflowPx > 0 ? "visual_layout" : derivedErrorType;
+
+  // The interaction snapshot wins when it is at least as large as the resting
+  // page: it carries the selector that produced it. When the pointer stays over
+  // the element, the final measurement sees the same overflow with no owner.
+  const stepIsSource = Boolean(
+    worstStep?.measurement && stepOverflowPx > 0 && stepOverflowPx >= pageOverflowPx
+  );
+  const offender = stepIsSource
+    ? {
+        selector: worstStep!.measurement!.offenderSelector ?? "",
+        tag: worstStep!.measurement!.offenderTag ?? "",
+      }
+    : mobile.offender
+      ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
+      : null;
+
+  const layoutRoot = findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(failed, input.files, input.flow.steps);
 
+  const overflowViewportWidth =
+    stepIsSource && worstStep?.measurement?.viewport === "desktop" ? 1280 : 375;
   const visualIssue: VisualIssue | null =
-    overflowPx > 0 && mobile.offender
+    overflowPx > 0 && offender
       ? {
-          viewport: "375×812 (Mobile Chromium)",
+          viewport: stepIsSource
+            ? `${worstStep!.measurement!.viewport} · paso ${worstStep!.order} (${worstStep!.action})`
+            : "375×812 (Mobile Chromium)",
           kind: "overflow",
-          selector: mobile.offender.selector,
+          selector: offender.selector,
           metric: "documentElement.scrollWidth",
-          expected: "≤ 375px",
-          measured: `${375 + overflowPx}px (+${overflowPx}px)`,
-          details: `${mobile.offender.tag} mide ${mobile.offender.widthPx}px y excede el viewport móvil.`,
+          expected: `≤ ${overflowViewportWidth}px`,
+          measured: `${overflowViewportWidth + overflowPx}px (+${overflowPx}px)`,
+          details: stepIsSource
+            ? `${offender.tag || offender.selector} excede el viewport en el estado que deja el paso ${worstStep!.order} (${worstStep!.label}).`
+            : `${offender.tag} mide ${mobile.offender?.widthPx ?? "?"}px y excede el viewport móvil.`,
         }
       : null;
 
@@ -525,9 +687,19 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     status,
     failed,
     overflowPx,
-    offender: mobile.offender,
+    offender,
     layoutRoot,
     seriousAxe,
+    seriousAxeCount,
+    stepContext:
+      stepIsSource && worstStep
+        ? {
+            order: worstStep.order,
+            label: worstStep.label,
+            action: worstStep.action,
+            viewport: worstStep.measurement!.viewport,
+          }
+        : null,
     axeViolations,
     sameOriginFailures,
     uncaughtErrors,
@@ -664,16 +836,19 @@ function buildMobileChecks(run: ViewportRun): MobileCheckItem[] {
 }
 
 function mergeSteps(desktop: FlowStep[], mobile: FlowStep[]): FlowStep[] {
-  const rank = { OK: 0, ADVERTENCIA: 1, FALLIDO: 2 } as const;
   return desktop.map((step, index) => {
     const counterpart = mobile[index];
     if (!counterpart) return step;
-    const worst = rank[counterpart.status] > rank[step.status] ? counterpart : step;
+    // OMITIDO ranks below OK: a hover that only ran on desktop keeps its
+    // desktop result instead of being marked as not applicable everywhere.
+    const status = worstStepStatus(step.status, counterpart.status);
+    const worst = status !== step.status ? counterpart : step;
     return {
       ...step,
-      status: worst.status,
+      status,
       errorMsg: worst.errorMsg,
       durationMs: Math.max(step.durationMs, counterpart.durationMs),
+      ...(worst.measurement ? { measurement: worst.measurement } : {}),
     };
   });
 }
@@ -695,9 +870,11 @@ function buildSummary(params: {
   status: PlaywrightRunResult["status"];
   failed: { stepIndex: number; message: string } | null;
   overflowPx: number;
-  offender: { selector: string; widthPx: number } | null;
+  offender: { selector: string; tag?: string; widthPx?: number } | null;
   layoutRoot: { filePath: string; line: number; snippet: string } | null;
   seriousAxe: AxeViolation[];
+  seriousAxeCount: number;
+  stepContext: { order: number; label: string; action: string; viewport: string } | null;
   axeViolations: AxeViolation[];
   sameOriginFailures: NetworkEvent[];
   uncaughtErrors: string[];
@@ -714,6 +891,8 @@ function buildSummary(params: {
     offender,
     layoutRoot,
     seriousAxe,
+    seriousAxeCount,
+    stepContext,
     axeViolations,
     sameOriginFailures,
     uncaughtErrors,
@@ -751,12 +930,17 @@ function buildSummary(params: {
     const origin = layoutRoot
       ? ` Origen: ${layoutRoot.filePath}:${layoutRoot.line} → ${layoutRoot.snippet}`
       : "";
-    return `Overflow horizontal móvil de ${overflowPx}px en ${flow.route} (${offender?.selector ?? "elemento sin identificar"} mide ${offender?.widthPx ?? "?"}px y el viewport es 375px).${origin}`;
+    const when = stepContext
+      ? ` al terminar el paso ${stepContext.order} (${stepContext.action}: ${stepContext.label}) en ${stepContext.viewport}`
+      : "";
+    const width = stepContext?.viewport === "desktop" ? 1280 : 375;
+    const size = offender?.widthPx ? ` mide ${offender.widthPx}px` : "";
+    return `Overflow horizontal de ${overflowPx}px en ${flow.route}${when} (${offender?.selector ?? "elemento sin identificar"}${size} y el viewport es ${width}px).${origin}`;
   }
 
-  if (seriousAxe.length > 0) {
+  if (seriousAxeCount > 0) {
     const rules = [...new Set(seriousAxe.map((violation) => violation.ruleId))].join(", ");
-    return `${flow.code} ${flow.route}: ${axeViolations.length} violaciones axe-core (${rules}).`;
+    return `${flow.code} ${flow.route}: ${axeViolations.length} violaciones axe-core (${rules || "detectadas en un paso"}).`;
   }
 
   const failedChecks = mobileAudit.checks.filter((check) => !check.pass);

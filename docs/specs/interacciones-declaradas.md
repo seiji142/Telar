@@ -1,6 +1,6 @@
 ---
 titulo: Interacciones declaradas en flujos (hover, scroll, press) y aserciones reales
-estado: borrador
+estado: implementado
 entradas:
   - Decisión del humano: las interacciones se declaran por flujo, no se barren automáticamente
   - Decisión del humano: cubrir la experiencia completa, no solo los errores visibles al cargar
@@ -73,8 +73,8 @@ tampoco afirman nada.
 | `src/app/api/flows/[id]/route.ts` | `stepSchema` espeja el enum nuevo |
 | `src/app/api/projects/[id]/flows/route.ts` | idem |
 | `src/lib/playwright-runner.ts` | ramas de ejecución por acción + medición después de cada paso que muta el DOM |
-| `src/lib/flow-status.ts` | un paso `FALLIDO` por interacción entra en la escalera de veredicto |
-| `src/lib/layout-diagnosis.ts` | `findLayoutRoot` acepta el `offender` del paso, no solo el del documento |
+| `src/lib/flow-actions.ts` | gramática de `scroll`, `assert_text`, `assert_network`, `assert_visual` y ranking de estados |
+| `src/lib/layout-diagnosis.ts` | sin cambios: `findLayoutRoot` ya acepta un `offender` externo |
 | `src/components/MapperControlView.tsx` | `ACTION_LABELS` y `addStep` con las acciones nuevas; pill de `OMITIDO` |
 | `src/components/types.ts` | tipos compartidos del cliente |
 
@@ -149,9 +149,22 @@ La confirma el humano en el chat después de verlo en la UI, no un test verde.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- **Fix aplicado [LOCAL]**: la atribución del overflow exigía que el paso superara
+  el overflow de la página en reposo. Con el puntero todavía sobre el elemento, la
+  medición final ve el mismo overflow, así que el paso no "ganaba" y
+  `visualIssue` quedaba en `null` con `rootFile` apuntando al selector del assert.
+  Ahora el paso es la fuente cuando su overflow es **≥** el de la página, no solo
+  mayor. Cambia §5/D2.
+- **Fix aplicado [LOCAL]**: `deriveFlowStatus` clasificaba un `assert_visual`
+  fallido como `logic_calculation`. El veredicto no se toca (sigue `FALLIDO`),
+  pero `errorType` pasa a `visual_layout` cuando hay overflow, porque es lo que
+  el agente reparador lee para decidir qué arreglar. Cambia §5/D4.
+- **Fix aplicado [LOCAL]**: §3 listaba `flow-status.ts` como modificado y no hizo
+  falta: un paso fallido ya entra por `stepFailed`. Corregido en §3 antes de
+  cerrar.
+- **Test anti-regresión**: `tests/flow-actions.test.ts` (14 casos) cubre el
+  ranking con `OMITIDO`, el parseo de `scroll` y el fallo cerrado de las tres
+  aserciones ante una expresión que no entienden.
 
 ## 9. Log del cambio
 
@@ -164,3 +177,21 @@ La confirma el humano en el chat después de verlo en la UI, no un test verde.
 - **L3** (evidencia, 2026-12-01): el runner ejecuta 4 de 7 acciones; las tres
   restantes caen al push incondicional `OK` de `playwright-runner.ts:253`. Los
   datos semilla ya usan esas tres en 6 flujos (`src/db/seed.ts`).
+- **L4** (medido, 2026-12-01 · proyecto `17 · hover-fixture`, flujo 45): flujo
+  `goto` → `hover [data-testid=tip-button]` → `assert_visual overflow=0`. El paso
+  2 mide `+144px` y el paso 3 falla con "overflow de 144px en main". El flujo
+  queda `FALLIDO`, `errorType: visual_layout`, `rootFile: style.css:12`
+  (`main {`), `visualIssue.selector: main`, viewport `desktop · paso 2 (hover)`.
+  `1424px (+144px)` contra `≤ 1280px`.
+- **L5** (medido, 2026-12-01 · `qa-demo-shop`, proyecto 11): 4/4 `OK`, 0
+  violaciones axe, `Chromium real`, sin overflows por paso. El baseline no se
+  movió. Dos corridas independientes dieron lo mismo.
+- **L6** (medido, 2026-12-01): `npm run test` 89/89 · `typecheck` limpio ·
+  `lint` 0 errores (5 warnings preexistentes en `ScreenshotCompare.tsx`) ·
+  `npm run build` ✓.
+- **L7** (decisión de implementación): la medición por paso corre después de
+  `goto`, `click`, `hover`, `scroll` y `press`; `fill` y `select` no la disparan
+  porque no cambian el layout. El axe por paso tiene tope de 8 por viewport y un
+  paso capado se marca `axeSkipped` en vez de reportar 0 violaciones que no
+  buscó.
+

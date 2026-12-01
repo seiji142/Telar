@@ -21,10 +21,36 @@ export interface ExtractedSelector {
   line: number;
 }
 
+/**
+ * What the page looked like right after a step that changed the DOM. Without
+ * it, an overflow that only exists while a tooltip is open is measured after
+ * the tooltip closed and reads as a clean page.
+ */
+export interface StepMeasurement {
+  viewport: "desktop" | "mobile";
+  overflowPx: number;
+  offenderSelector: string | null;
+  offenderTag: string | null;
+  seriousAxe: number;
+  tapTargetViolations: number;
+  /** The per-run axe cap was reached, so this step has no accessibility data. */
+  axeSkipped?: boolean;
+}
+
 export interface FlowStep {
   id: string;
   order: number;
-  action: "goto" | "fill" | "click" | "select" | "assert_text" | "assert_network" | "assert_visual";
+  action:
+    | "goto"
+    | "fill"
+    | "click"
+    | "select"
+    | "hover"
+    | "scroll"
+    | "press"
+    | "assert_text"
+    | "assert_network"
+    | "assert_visual";
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
   label: string;
@@ -32,9 +58,11 @@ export interface FlowStep {
   fieldType?: string;
   heuristicRule?: string;
   expected?: string;
-  status: "OK" | "ADVERTENCIA" | "FALLIDO";
+  /** `OMITIDO`: the step does not apply to this viewport (hover on touch). */
+  status: "OK" | "ADVERTENCIA" | "FALLIDO" | "OMITIDO";
   durationMs: number;
   errorMsg?: string;
+  measurement?: StepMeasurement;
 }
 
 export interface NetworkEvent {
