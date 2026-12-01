@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  chooseEvidenceViewport,
   evaluateAssertNetwork,
   evaluateAssertText,
   evaluateAssertVisual,
@@ -112,4 +113,30 @@ test("assert_visual falla si axe no se corrió", () => {
 test("assert_visual no entiende una expresión y falla", () => {
   assert.equal(evaluateAssertVisual(measurement, "se ve bien").pass, false);
   assert.equal(evaluateAssertVisual(measurement, "").pass, false);
+});
+
+test("la evidencia sigue al viewport que produjo el defecto", () => {
+  assert.equal(
+    chooseEvidenceViewport({ stepViewport: "desktop", desktopOverflowPx: 0, mobileOverflowPx: 0 }),
+    "desktop"
+  );
+  assert.equal(
+    chooseEvidenceViewport({ stepViewport: "mobile", desktopOverflowPx: 0, mobileOverflowPx: 0 }),
+    "mobile"
+  );
+});
+
+test("sin paso, la evidencia sigue al viewport con más overflow", () => {
+  assert.equal(
+    chooseEvidenceViewport({ stepViewport: null, desktopOverflowPx: 144, mobileOverflowPx: 0 }),
+    "desktop"
+  );
+  assert.equal(
+    chooseEvidenceViewport({ stepViewport: null, desktopOverflowPx: 0, mobileOverflowPx: 82 }),
+    "mobile"
+  );
+  assert.equal(
+    chooseEvidenceViewport({ stepViewport: null, desktopOverflowPx: 0, mobileOverflowPx: 0 }),
+    "mobile"
+  );
 });

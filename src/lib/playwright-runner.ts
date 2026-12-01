@@ -18,6 +18,7 @@ import type {
 import { resolveBrowser } from "@/lib/browser";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
+  chooseEvidenceViewport,
   evaluateAssertNetwork,
   evaluateAssertText,
   evaluateAssertVisual,
@@ -709,18 +710,28 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     durationMs,
   });
 
+  // The evidence pair must show the viewport where the defect was measured.
+  // A hover-only overflow is invisible in the mobile pair: the interaction does
+  // not exist on touch, so both frames are the same resting page.
+  const evidenceViewport = chooseEvidenceViewport({
+    stepViewport: stepIsSource ? worstStep!.measurement!.viewport : null,
+    desktopOverflowPx: desktop.overflowPx,
+    mobileOverflowPx: mobile.overflowPx,
+  });
+  const evidenceRun = evidenceViewport === "desktop" ? desktop : mobile;
+
   const evidence = {
     sceneKey: `live-${input.flow.code.toLowerCase()}`,
-    viewport: "mobile" as const,
-    dimensions: "375×812",
+    viewport: evidenceViewport,
+    dimensions: evidenceViewport === "desktop" ? "1280×720" : "375×812",
     // The UI consumes these through /api/snapshots, which serves the real file
     // from disk and falls back to the synthesized PNG when missing.
     beforePath: input.flow.id > 0 ? `/api/snapshots/${input.flow.id}/before.png` : "",
-    afterPath: input.flow.id > 0 && mobile.afterPath ? `/api/snapshots/${input.flow.id}/after.png` : null,
-    hasBeforeCapture: Boolean(mobile.beforePath),
-    hasAfterCapture: Boolean(mobile.afterPath),
+    afterPath: input.flow.id > 0 && evidenceRun.afterPath ? `/api/snapshots/${input.flow.id}/after.png` : null,
+    hasBeforeCapture: Boolean(evidenceRun.beforePath),
+    hasAfterCapture: Boolean(evidenceRun.afterPath),
     beforeCapturedAt: new Date().toISOString(),
-    afterCapturedAt: mobile.afterPath ? new Date().toISOString() : null,
+    afterCapturedAt: evidenceRun.afterPath ? new Date().toISOString() : null,
     pixelDiffPercent: null,
     changedPixels: null,
     captionBefore: `Captura real de ${input.flow.route} antes de ejecutar el flujo.`,

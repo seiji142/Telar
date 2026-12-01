@@ -301,6 +301,12 @@ export function MapperControlView({
         ).toFixed(1)
       : null;
 
+  // The evidence pair follows the viewport where the defect was measured. A
+  // hover-only overflow has identical mobile frames, so mobile would show two
+  // clean pictures next to a FALLIDO verdict.
+  const evidenceViewport =
+    selectedFlow?.diagnostics.visualEvidence?.viewport === "desktop" ? "desktop" : "mobile";
+
   return (
     <div className="space-y-4">
       {/* Optional Live Layer 1 Log Drawer after running deterministic map */}
@@ -551,7 +557,7 @@ export function MapperControlView({
                           : "text-slate-400 hover:text-slate-200"
                       }`}
                     >
-                      UI · Mobile · PNG
+                      UI · PNG
                       {(selectedFlow.diagnostics.axeViolations?.length ?? 0) > 0 && (
                         <span className="rounded bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-300 tabular-nums">
                           {selectedFlow.diagnostics.axeViolations!.length}
@@ -891,10 +897,10 @@ export function MapperControlView({
                   <div className="space-y-5">
                     <ScreenshotCompare
                       flowCode={selectedFlow.code}
-                      beforeUrl={`/api/snapshots/${selectedFlow.id}/before.png`}
+                      beforeUrl={`/api/snapshots/${selectedFlow.id}/before.png?viewport=${evidenceViewport}`}
                       afterUrl={
                         selectedFlow.diagnostics.visualEvidence?.hasAfterCapture
-                          ? `/api/snapshots/${selectedFlow.id}/after.png`
+                          ? `/api/snapshots/${selectedFlow.id}/after.png?viewport=${evidenceViewport}`
                           : null
                       }
                       viewportLabel={selectedFlow.diagnostics.visualEvidence?.dimensions ?? "1280×720"}

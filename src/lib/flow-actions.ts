@@ -151,6 +151,24 @@ export function evaluateAssertNetwork(
 export const MEASURED_MIN_TARGET_PX = 24;
 
 /**
+ * Which viewport the before/after evidence pair should show.
+ *
+ * A hover-only overflow has identical mobile frames — the interaction does not
+ * exist on touch — so showing mobile puts two clean pictures next to a FALLIDO
+ * verdict. The pair follows the viewport that produced the defect.
+ */
+export function chooseEvidenceViewport(input: {
+  /** Viewport of the step measurement that owns the defect, if any. */
+  stepViewport: "desktop" | "mobile" | null;
+  desktopOverflowPx: number;
+  mobileOverflowPx: number;
+}): "desktop" | "mobile" {
+  if (input.stepViewport === "desktop") return "desktop";
+  if (input.stepViewport === "mobile") return "mobile";
+  return input.desktopOverflowPx > input.mobileOverflowPx ? "desktop" : "mobile";
+}
+
+/**
  * `expected` for `assert_visual`, evaluated over the measurement of the previous
  * step: `overflow=0`, `axe=0` or `targets>=24`.
  */

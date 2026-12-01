@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { projectFiles, qaFlows } from "@/db/schema";
-import { evaluateFlowDeterministically } from "@/lib/mapper-engine";
+import { projectFiles, projects, qaFlows } from "@/db/schema";
+import { verifyFlow } from "@/lib/flow-verifier";
+import { isFixtureProject } from "@/lib/mapper-engine";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -107,12 +108,33 @@ export async function PATCH(
         .select()
         .from(projectFiles)
         .where(eq(projectFiles.projectId, existing.projectId));
-      const res = evaluateFlowDeterministically(merged, files);
-      nextStatus = res.status;
-      nextDiagnostics = res.diagnostics;
-      nextSteps = res.steps;
-      nextDuration = res.durationMs;
-      nextEstimate = res.estimatedRepairTokens;
+      const [project] = await db.select().from(projects).where(eq(projects.id, existing.projectId));
+      if (!project) {
+        return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
+      }
+
+      // "Guardar y verificar" has to mean the same thing as "Probar": a real
+      // run in Chromium. The deterministic evaluator fabricates an OK for any
+      // flow it has no rule for, which is worse than no answer.
+      const result = await verifyFlow({
+        flow: merged,
+        files,
+        projectId: existing.projectId,
+        baseUrl: project.baseUrl,
+        useFixtureRules: isFixtureProject(project.slug),
+      });
+
+      nextStatus = result.status;
+      nextDiagnostics = result.fallbackReason
+        ? {
+            ...result.diagnostics,
+            summary: `Sin ejecución real: ${result.fallbackReason} ${result.diagnostics.summary}`,
+            heuristicNotes: `Heurística estática · ${result.fallbackReason}`,
+          }
+        : result.diagnostics;
+      nextSteps = result.steps;
+      nextDuration = result.durationMs;
+      nextEstimate = result.estimatedRepairTokens;
     }
 
     const [updated] = await db
