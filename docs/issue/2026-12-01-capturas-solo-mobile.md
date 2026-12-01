@@ -10,6 +10,8 @@ Tenía razón: las dos imágenes del par son idénticas, mientras el flujo dice
 
 ## Capturas
 
+Adjunto 3 capturas.
+
 - `I-3-1.png` — mobile después: lo único que la UI ofrece (página en reposo).
 - `I-3-2.png` — desktop antes: sin tooltip.
 - `I-3-3.png` — desktop después: el tooltip abierto y cortado en el borde derecho.
