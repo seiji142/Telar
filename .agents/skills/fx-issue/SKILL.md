@@ -28,6 +28,25 @@ para que se aplique en el momento, no cuando alguien se acuerda.
 `sev:` lo decide el agente en el triage (`P0`..`P3`) y **no ordena el trabajo**: un P3
 pide la misma evidencia que un P0.
 
+## Bandeja: archivos que deja el humano
+
+El humano puede dejar los archivos a mano en `docs/issue/` con cualquier nombre. El
+lazo entre el `.md` y sus capturas se cierra así:
+
+1. `--inbox` lista los que ningún registro cita.
+2. **El `.md` declara cuántas capturas hay** ("adjunto 2 capturas"): esa es la señal
+   principal, no hace falta que el humano escriba los nombres.
+3. **Cercanía de creación**: comparar `CreationTime` y `LastWriteTime` del `.md` con
+   los `.png`; las N más cercanas son las candidatas.
+4. **Si la cantidad no coincide** (faltan, sobran, o hay varios `.md` con capturas
+   intercaladas), **preguntar**. Nunca adivinar: un `evidencia:` mal puesto rompe el
+   registro.
+5. Recién ahí renombrar el `.md` a `AAAA-MM-DD-<slug>.md` y las capturas a
+   `I-<n>-<N>.png`.
+
+La fecha es una heurística (copiar un archivo puede resetear `CreationTime`), por eso el
+número declarado manda y la fecha sólo desempata.
+
 ## Estados y quién los pone
 
 | Estado | Quién | Exige |

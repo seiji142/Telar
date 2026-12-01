@@ -44,6 +44,23 @@ Una captura pertenece a un issue (el nombre lo dice) y otros pueden citarla en
 lo delata. Al cerrar un issue se borran sus capturas del árbol: git conserva la
 historia.
 
+### Emparejar capturas de la bandeja
+
+El humano puede dejar el `.md` y los `.png` con nombres libres. El lazo se cierra
+así:
+
+1. `--inbox` lista los archivos que ningún registro cita.
+2. **El `.md` declara cuántas capturas hay** ("adjunto 2 capturas"): ese número es
+   la señal principal; no hace falta que el humano escriba los nombres.
+3. **Cercanía de creación**: se comparan `CreationTime` y `LastWriteTime` del `.md`
+   contra los `.png`; las N más cercanas son las candidatas.
+4. **Si la cantidad no coincide** (faltan, sobran, o hay varios `.md` con capturas
+   intercaladas), se pregunta. No se adivina: un `evidencia:` mal puesto rompe el
+   registro.
+
+La fecha es una heurística (copiar un archivo puede resetear `CreationTime`), por eso
+el número declarado manda y la fecha sólo desempata.
+
 ## Ninguna excepción por severidad
 
 Un `P3` tiene exactamente la misma vara que un `P0`: `arreglado` sin `test:` ni
