@@ -38,9 +38,10 @@ El humano puede dejar los archivos a mano en `docs/issue/` con cualquier nombre.
 2. El agente completa el borrador (`sev`, título, `esperaba`, `paso`, `repro`), lo
    pega en `## Abiertos`, corre `--write` y verifica con `--check`.
 
-Emparejamiento: el `.md` declara cuántas capturas hay ("adjunto 2 capturas");
-`--triage` toma las N más cercanas en fecha (`LastWriteTime`, después
-`CreationTime`). El número manda; la fecha sólo desempata.
+Emparejamiento: el `.md` declara cuántas capturas hay, en dígitos o en palabras
+("adjunto 2 capturas" o "adjunto dos capturas"); `--triage` toma las N más
+cercanas en fecha (`LastWriteTime`, después `CreationTime`). El número manda; la
+fecha sólo desempata.
 
 ## Estados y quién los pone
 

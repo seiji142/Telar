@@ -359,8 +359,18 @@ def inbox(reg, issue_dir):
     return out
 
 
+# El humano escribe "adjunto 2 capturas" o "adjunto dos capturas": las dos formas
+# cuentan. Se listan en palabras hasta 10 para que "cuatro capturas" caiga en el
+# error de tope (3) y no en el de "no declara cuántas hay".
+CAPTURE_WORD_NUMBERS = {
+    "cero": 0, "uno": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4,
+    "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+}
+CAPTURE_COUNT = r"(?:\d+|" + "|".join(CAPTURE_WORD_NUMBERS) + r")"
+
 CAPTURE_COUNT_RE = re.compile(
-    r"\b(\d+)\s+capturas?\b|\bcapturas?\s*[:=]\s*(\d+)\b", re.I
+    rf"\b({CAPTURE_COUNT})\s+capturas?\b|\bcapturas?\s*[:=]\s*({CAPTURE_COUNT})\b",
+    re.I,
 )
 
 
@@ -369,11 +379,12 @@ class TriageError(Exception):
 
 
 def _capture_count(text):
-    """Cuántas capturas declara el .md ('adjunto 2 capturas'); None si no dice."""
+    """Cuántas capturas declara el .md ('adjunto 2 capturas' / 'dos capturas')."""
     m = CAPTURE_COUNT_RE.search(text)
     if not m:
         return None
-    return int(m.group(1) or m.group(2))
+    raw = (m.group(1) or m.group(2)).lower()
+    return int(raw) if raw.isdigit() else CAPTURE_WORD_NUMBERS[raw]
 
 
 def _first_heading(text):
@@ -391,9 +402,15 @@ def _slug(text, fallback):
 
 
 def _distance(md, png):
-    """Cercanía: primero por fecha de escritura, después por creación."""
+    """Cercanía por cuándo llegó el archivo a la carpeta.
+
+    Copiar preserva `LastWriteTime` (la fecha del origen) y asigna un
+    `CreationTime` nuevo: por eso manda la creación y el `mtime` sólo desempata.
+    """
     a, b = md.stat(), png.stat()
-    return (abs(a.st_mtime - b.st_mtime), abs(a.st_ctime - b.st_ctime))
+    a_c = getattr(a, "st_birthtime", a.st_ctime)
+    b_c = getattr(b, "st_birthtime", b.st_ctime)
+    return (abs(a_c - b_c), abs(a.st_mtime - b.st_mtime))
 
 
 def _draft(iid, title, day, evid):
@@ -439,7 +456,7 @@ def triage(reg, issue_dir):
         if n is None:
             raise TriageError(
                 f"{md.name}: no declara cuántas capturas hay "
-                "(escribí, por ejemplo, '2 capturas')"
+                "(escribí, por ejemplo, '2 capturas' o 'dos capturas')"
             )
         if n > 3:
             raise TriageError(f"{md.name}: {n} capturas (el tope es 3)")
