@@ -10,6 +10,19 @@ import {
   estimateTokens,
   evaluateFlowDeterministically,
 } from "@/lib/mapper-engine";
+import { readFileWindow } from "@/lib/file-window";
+import {
+  GROQ_REQUEST_TOKEN_BUDGET,
+  describeGroqError,
+  pruneToolOutputs,
+} from "@/lib/groq-limits";
+import {
+  GROQ_TPM_LIMIT,
+  chooseAccount,
+  executeGroqRequest,
+  recordUsage,
+  type GroqAccount,
+} from "@/lib/groq-window";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 
 export interface SurgicalRepairResult {
@@ -85,13 +98,14 @@ const GROQ_TOOLS = [
     function: {
       name: "read_file",
       description:
-        "Lee el contenido completo o un rango de líneas de un archivo incluido en la lista de archivos involucrados.",
+        "Lee un archivo incluido en la lista de archivos involucrados. Devuelve JSON con el tramo leído en el campo `content`: copiá ese texto tal cual para el `search` del parche, nunca el JSON ni el encabezado. Si el archivo es grande, pasa start_line y end_line para pedir otro tramo; sin rango se devuelve una ventana alrededor de la línea del diagnóstico. Una lectura nunca excede el presupuesto de tokens: si `truncated` es true, pedí el tramo siguiente; cuando el resultado incluya `next_start_char`, pasalo como `start_char` para continuar una línea minificada.",
       parameters: {
         type: "object",
         properties: {
           file_path: { type: "string", description: "Ruta relativa del archivo." },
           start_line: { type: "integer", description: "Línea inicial opcional (1-indexada)." },
           end_line: { type: "integer", description: "Línea final opcional." },
+          start_char: { type: "integer", description: "Offset de carácter 1-indexado devuelto como next_start_char." },
         },
         required: ["file_path"],
       },
@@ -131,6 +145,14 @@ const GROQ_TOOLS = [
     },
   },
 ];
+
+function groqFetch(key: string, body: string): Promise<Response> {
+  return fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body,
+  });
+}
 
 function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
   const payload = {
@@ -324,11 +346,13 @@ export async function runSurgicalRepair(params: {
   files: ProjectFileRecord[];
   model: string;
   groqApiKey?: string;
+  groqApiKeySecondary?: string;
   hooks?: RepairHooks;
 }): Promise<SurgicalRepairResult> {
   const start = Date.now();
   const { project, flow, files, model, hooks } = params;
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
+  const secondaryKey = (params.groqApiKeySecondary || process.env.GROQ_API_KEY_2 || "").trim();
   const verifiedBefore = (flow.status as "OK" | "ADVERTENCIA" | "FALLIDO") || "FALLIDO";
 
   // Work on mutable copy of files map, scoped strictly to flow.involvedFiles.
@@ -339,6 +363,15 @@ export async function runSurgicalRepair(params: {
   if (flow.diagnostics?.rootFile) allowedSet.add(flow.diagnostics.rootFile);
   const compactDiag = buildCompactDiagnosticPayload(flow);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 12000);
+
+  // Kept outside the try so a failure mid-conversation can still report what
+  // happened and what already reached disk.
+  let promptTokens = 0;
+  let completionTokens = 0;
+  const toolCalls: RepairToolCall[] = [];
+  const patches: RepairPatch[] = [];
+  const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
+  let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
@@ -366,42 +399,94 @@ export async function runSurgicalRepair(params: {
         },
       ];
 
-      let promptTokens = 0;
-      let completionTokens = 0;
-      const toolCalls: RepairToolCall[] = [];
-      const patches: RepairPatch[] = [];
-      const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
       let stepCounter = 1;
       let finalSummary = "";
-      let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
+
+      const MAX_COMPLETION_TOKENS = 1400;
+      // Local safety margin for real completion usage and the request envelope,
+      // not a `max_tokens` reservation charged by Groq.
+      const promptBudget = GROQ_REQUEST_TOKEN_BUDGET - MAX_COMPLETION_TOKENS;
+
+      // One rolling window per account. Turns are stateless, so each one goes to
+      // whichever organization has room instead of waiting for the first to drain.
+      const accounts: GroqAccount[] = [{ key: apiKey, entries: [] }];
+      if (secondaryKey) accounts.push({ key: secondaryKey, entries: [] });
+      let totalWaitedMs = 0;
+      let previousCompletionTokens = 0;
+      const MAX_TOTAL_WAIT_MS = 180_000;
 
       for (let turn = 0; turn < 8; turn++) {
-        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model,
-            messages,
-            tools: GROQ_TOOLS,
-            tool_choice: "auto",
-            temperature: 0.1,
-            max_tokens: 1400,
-          }),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Groq API HTTP ${res.status}: ${errText.slice(0, 180)}`);
+        const pruned = pruneToolOutputs(messages, promptBudget);
+        if (pruned.prunedCount > 0) {
+          messages.splice(0, messages.length, ...pruned.messages);
         }
 
-        const data = await res.json();
+        const requestBody = JSON.stringify({
+          model,
+          messages,
+          tools: GROQ_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.1,
+          max_tokens: MAX_COMPLETION_TOKENS,
+        });
+        const estimatedPromptTokens = estimateTokens(requestBody);
+        if (estimatedPromptTokens > GROQ_REQUEST_TOKEN_BUDGET) {
+          throw new Error(
+            `El request de este turno (~${estimatedPromptTokens} tok) supera el presupuesto local de ${GROQ_REQUEST_TOKEN_BUDGET} tok, incluso después de podar lecturas viejas.`
+          );
+        }
+
+        // Include the complete serialized request, not only message contents.
+        // The previous turn's measured completion is the best available local
+        // estimate for this one; an actual 429 remains the authoritative signal.
+        const estimatedCost = Math.min(
+          GROQ_TPM_LIMIT,
+          estimatedPromptTokens + previousCompletionTokens
+        );
+        let turnWaitedMs = 0;
+        let plan = chooseAccount(accounts, estimatedCost, Date.now());
+
+        if (plan.waitMs > 0) {
+          if (totalWaitedMs + plan.waitMs > MAX_TOTAL_WAIT_MS) {
+            throw new Error(
+              `El turno ${turn + 1} necesita esperar ${Math.round(plan.waitMs / 1000)}s más y la espera acumulada supera ${MAX_TOTAL_WAIT_MS / 1000}s (límite de ${GROQ_TPM_LIMIT} tok/min por organización).`
+            );
+          }
+          await new Promise((resolve) => setTimeout(resolve, plan.waitMs));
+          totalWaitedMs += plan.waitMs;
+          turnWaitedMs += plan.waitMs;
+          plan = chooseAccount(accounts, estimatedCost, Date.now());
+        }
+
+        if (plan.accountIndex === null || plan.waitMs > 0) {
+          throw new Error(
+            `El turno ${turn + 1} necesita ~${estimatedCost} tok y no entra en el límite de ${GROQ_TPM_LIMIT} tok/min de ninguna organización.`
+          );
+        }
+
+        const outcome = await executeGroqRequest({
+          accounts,
+          initialAccountIndex: plan.accountIndex,
+          estimatedCost,
+          request: (key) => groqFetch(key, requestBody),
+          maxWaitMs: MAX_TOTAL_WAIT_MS - totalWaitedMs,
+        });
+        totalWaitedMs += outcome.waitedMs;
+        turnWaitedMs += outcome.waitedMs;
+        if (outcome.error) {
+          throw new Error(describeGroqError(outcome.error.status, outcome.error.body));
+        }
+        if (!outcome.response) throw new Error("Groq no devolvió una respuesta utilizable.");
+
+        const account = accounts[outcome.accountIndex];
+        const data = await outcome.response.json();
         const turnPrompt = Number(data?.usage?.prompt_tokens ?? 0);
         const turnCompletion = Number(data?.usage?.completion_tokens ?? 0);
         promptTokens += turnPrompt;
         completionTokens += turnCompletion;
+        previousCompletionTokens = turnCompletion;
+        // Only successful responses expose real usage and enter the ledger.
+        recordUsage(account, turnPrompt + turnCompletion, Date.now());
 
         const msg = data?.choices?.[0]?.message;
         if (!msg) break;
@@ -425,6 +510,7 @@ export async function runSurgicalRepair(params: {
 
             let toolOutput = "";
             let resultSummary = "";
+            let readWindow: RepairToolCall["readWindow"];
 
             if (fnName === "read_file") {
               const fp = String(args.file_path || "");
@@ -433,8 +519,48 @@ export async function runSurgicalRepair(params: {
                 toolOutput = JSON.stringify({ error: "Archivo fuera del alcance permitido para minimizar tokens." });
                 resultSummary = `Bloqueado fuera de alcance: ${fp}`;
               } else {
-                toolOutput = found.content;
-                resultSummary = `Leídas ${found.lineCount} líneas (~${found.estimatedTokens} tokens) de ${fp}`;
+                // Honouring the range is what keeps a large file affordable: a
+                // 12k-token script used to arrive whole on the first read.
+                const askedStart = Number(args.start_line);
+                const askedEnd = Number(args.end_line);
+                const askedStartChar = Number(args.start_char);
+                const anchorLine =
+                  fp === flow.diagnostics?.rootFile ? flow.diagnostics?.errorLine : undefined;
+
+                const window = readFileWindow(found.content, {
+                  startLine: Number.isFinite(askedStart) ? askedStart : undefined,
+                  endLine: Number.isFinite(askedEnd) ? askedEnd : undefined,
+                  startChar: Number.isFinite(askedStartChar) ? askedStartChar : undefined,
+                  anchorLine,
+                });
+
+                readWindow = {
+                  startLine: window.startLine,
+                  endLine: window.endLine,
+                  totalLines: window.totalLines,
+                  truncated: window.truncated,
+                  startChar: window.startChar,
+                  endChar: window.endChar,
+                  totalChars: window.totalChars,
+                  nextStartChar: window.nextStartChar,
+                };
+                toolOutput = JSON.stringify({
+                  file: fp,
+                  start_line: window.startLine,
+                  end_line: window.endLine,
+                  total_lines: window.totalLines,
+                  start_char: window.startChar,
+                  end_char: window.endChar,
+                  total_chars: window.totalChars,
+                  next_start_char: window.nextStartChar,
+                  truncated: window.truncated,
+                  content: window.content,
+                });
+                resultSummary = window.startChar
+                  ? `Leídos caracteres ${window.startChar}-${window.endChar} de ${window.totalChars} en ${fp} (línea ${window.startLine})` +
+                    (window.truncated ? " (recortado al presupuesto)" : "")
+                  : `Leídas líneas ${window.startLine}-${window.endLine} de ${window.totalLines} en ${fp}` +
+                    (window.truncated ? " (recortado al presupuesto)" : "");
               }
             } else if (fnName === "apply_surgical_patch") {
               const fp = String(args.file_path || "");
@@ -505,6 +631,14 @@ export async function runSurgicalRepair(params: {
               resultSummary,
               durationMs: Math.max(12, Date.now() - tStart),
               tokens: Math.round((turnPrompt + turnCompletion) / Math.max(1, msg.tool_calls.length)),
+              turn: turn + 1,
+              estimatedPromptTokens,
+              promptTokens: turnPrompt,
+              completionTokens: turnCompletion,
+              accountIndex: outcome.accountIndex,
+              waitedMs: turnWaitedMs,
+              attempts: outcome.attempts,
+              readWindow,
             });
 
             messages.push({
@@ -598,10 +732,32 @@ export async function runSurgicalRepair(params: {
         changedPixels,
       };
     } catch (err) {
-      // Fall through cleanly to local surgical simulator with diagnostic note
-      const fallback = await runLocalSurgicalEngine(project, flow, workingFiles, model, verifiedBefore, baselineRepoTokens, compactDiag, start, hooks);
-      fallback.fallbackNote = `Groq API no respondió (${err instanceof Error ? err.message : "error de red"}); se ejecutó el agente quirúrgico local con simulación exacta de tool calling.`;
-      return fallback;
+      // A live call that failed is reported, never simulated. Falling back to
+      // the local engine here used to turn a rate limit into a "Reparar con IA"
+      // result whose patch no model ever produced.
+      const reason = err instanceof Error ? err.message : "error de red";
+      const total = promptTokens + completionTokens;
+      const saved = Math.max(0, baselineRepoTokens - total);
+      return {
+        success: false,
+        provider: "groq-api-live",
+        model,
+        promptTokens,
+        completionTokens,
+        totalTokens: total,
+        baselineRepoTokens,
+        tokensSaved: saved,
+        savingsPercent: Number(((saved / baselineRepoTokens) * 100).toFixed(1)),
+        durationMs: Math.max(180, Date.now() - start),
+        summary: `La reparación con Groq se interrumpió: ${reason}`,
+        toolCalls,
+        patches,
+        updatedFiles: Array.from(updatedMap.values()),
+        verifiedBefore,
+        verifiedAfter: latestStatus,
+        verifiedBy: "heuristic",
+        fallbackNote: reason,
+      };
     }
   }
 

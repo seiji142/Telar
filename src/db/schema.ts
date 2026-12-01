@@ -124,6 +124,7 @@ export interface FlowDiagnostics {
     | "none"
     | "runtime_js"
     | "network_validation"
+    | "render_failure"
     | "visual_layout"
     | "visual_contrast"
     | "logic_calculation";
@@ -152,7 +153,28 @@ export interface RepairToolCall {
   args: Record<string, string | number | boolean>;
   resultSummary: string;
   durationMs: number;
+  /** Prorated turn total kept for compatibility; not a per-tool measurement. */
   tokens: number;
+  /** Exact Groq usage for the turn, repeated on each tool call from that turn. */
+  turn?: number;
+  estimatedPromptTokens?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  /** Zero-based configured account, wall-clock waits requested, and HTTP attempts. */
+  accountIndex?: number;
+  waitedMs?: number;
+  attempts?: number;
+  /** Actual range returned by read_file, rather than the requested range. */
+  readWindow?: {
+    startLine: number;
+    endLine: number;
+    totalLines: number;
+    truncated: boolean;
+    startChar?: number;
+    endChar?: number;
+    totalChars?: number;
+    nextStartChar?: number;
+  };
 }
 
 export interface RepairPatch {
@@ -173,6 +195,10 @@ export const projects = pgTable("projects", {
   rootPath: text("root_path").notNull(),
   baseUrl: text("base_url").notNull(),
   framework: text("framework").notNull(),
+  /** "folder" scans a local directory; "url" audits remote URLs without source. */
+  mode: text("mode").notNull().default("folder"),
+  /** Newline-separated URLs for a "url" project; empty for a folder project. */
+  urls: text("urls").notNull().default(""),
   browserEngine: text("browser_engine")
     .notNull()
     .default("chrome-headless-shell 134 · Playwright + @axe-core"),

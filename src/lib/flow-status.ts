@@ -1,0 +1,109 @@
+import type { FlowDiagnostics, NetworkEvent } from "@/db/schema";
+
+export type FlowStatus = "OK" | "ADVERTENCIA" | "FALLIDO";
+export type FlowErrorType = FlowDiagnostics["errorType"];
+
+/**
+ * Signals collected by a real browser run. Kept free of browser, database and
+ * framework imports so the verdict rule can be tested on its own.
+ */
+export interface FlowStatusSignals {
+  /** A flow step threw before completing (selector missing, timeout, ...). */
+  stepFailed: boolean;
+  /** Responses at or above 400, plus failed requests, issued to the app itself. */
+  sameOriginFailures: NetworkEvent[];
+  /** Uncaught exceptions raised by the page (`pageerror`), not logged warnings. */
+  uncaughtErrors: string[];
+  /** `console.error` calls, which include framework noise and are not failures. */
+  consoleErrorCount: number;
+  overflowPx: number;
+  seriousAxeCount: number;
+  /** True when every serious axe rule is `color-contrast`. */
+  contrastOnly: boolean;
+  tapTargetViolations: number;
+  /** The page rendered but it is not the app: a stub, an error notice, a blank body. */
+  blankPage: boolean;
+}
+
+/**
+ * Blank means no visible content, not merely a small DOM. A valid minimal page
+ * can have few elements and still present meaningful text or working controls.
+ */
+export function isLikelyBlank(body: { elementCount: number; visibleTextLength: number }): boolean {
+  return body.elementCount < 5 && body.visibleTextLength === 0;
+}
+
+/** A response counts as a failure only when it came back 400+ or never arrived. */
+function isFailure(event: NetworkEvent): boolean {
+  return event.status === 0 || event.status >= 400;
+}
+
+/** The app's own endpoints; a third-party 404 is not a defect in the app. */
+export function isSameOriginRequest(baseUrl: string, requestUrl: string): boolean {
+  try {
+    return new URL(requestUrl).origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Decides a flow verdict from what the browser actually observed.
+ *
+ * The ladder is ordered by how much the signal proves. A failed step, a 4xx/5xx
+ * from the app itself or an uncaught exception mean the flow did not work, so
+ * they outrank visual findings. Everything else is a warning: a logged
+ * `console.error` never proves the flow broke, which is why it cannot be the
+ * only reason a flow fails.
+ *
+ * This exists because a verdict built only from step failures, overflow and axe
+ * reported `OK` for an app that answered every API call with 403 and rendered
+ * an authentication error screen.
+ */
+export function deriveFlowStatus(signals: FlowStatusSignals): {
+  status: FlowStatus;
+  errorType: FlowErrorType;
+} {
+  const hardNetworkFailures = signals.sameOriginFailures.filter(isFailure);
+
+  if (signals.stepFailed) {
+    return {
+      status: "FALLIDO",
+      errorType:
+        hardNetworkFailures.length > 0
+          ? "network_validation"
+          : signals.uncaughtErrors.length > 0
+            ? "runtime_js"
+            : "logic_calculation",
+    };
+  }
+
+  if (hardNetworkFailures.length > 0) {
+    return { status: "FALLIDO", errorType: "network_validation" };
+  }
+
+  if (signals.uncaughtErrors.length > 0) {
+    return { status: "FALLIDO", errorType: "runtime_js" };
+  }
+
+  if (signals.blankPage) {
+    return { status: "FALLIDO", errorType: "render_failure" };
+  }
+
+  if (signals.overflowPx > 0) {
+    return { status: "ADVERTENCIA", errorType: "visual_layout" };
+  }
+
+  if (signals.seriousAxeCount > 0) {
+    return {
+      status: "ADVERTENCIA",
+      errorType: signals.contrastOnly ? "visual_contrast" : "none",
+    };
+  }
+
+  if (signals.tapTargetViolations > 0 || signals.consoleErrorCount > 0) {
+    return { status: "ADVERTENCIA", errorType: "none" };
+  }
+
+  return { status: "OK", errorType: "none" };
+}

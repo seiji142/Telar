@@ -12,6 +12,7 @@ import type {
   VisualEvidence,
 } from "@/db/schema";
 import { resolveSceneMeta } from "@/lib/snapshot-renderer";
+import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 
 /** Upper bound on stable selectors kept per file. */
 const MAX_SELECTORS_PER_FILE = 60;
@@ -348,7 +349,8 @@ export function evaluateFlowDeterministically(
   const calcRepairBudget = (involvedPaths: string[], diagSummary: string) => {
     const filesTokens = involvedPaths.reduce((acc, p) => {
       const file = byPath.get(p);
-      return acc + (file ? file.estimatedTokens : 180);
+      // Mirrors the read window: a large file is never sent whole.
+      return acc + (file ? Math.min(file.estimatedTokens, FILE_WINDOW_TOKENS) : 180);
     }, 0);
     return 420 + estimateTokens(diagSummary) + 140 + filesTokens;
   };

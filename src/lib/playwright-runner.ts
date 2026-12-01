@@ -15,7 +15,11 @@ import type {
   VisualIssue,
 } from "@/db/schema";
 import { resolveBrowser } from "@/lib/browser";
+import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow-status";
+import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
+import { joinRouteUrl } from "@/lib/route-url";
 import { screenFileName, screensDirectory } from "@/lib/screens";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -84,6 +88,12 @@ interface ViewportRun {
   clsScore: number;
   metaViewportOk: boolean;
   failure: { stepIndex: number; message: string } | null;
+  /** 4xx/5xx and failed requests issued to the app itself. */
+  sameOriginFailures: NetworkEvent[];
+  /** Uncaught page exceptions, which are defects rather than logged noise. */
+  uncaughtErrors: string[];
+  /** The page rendered, but it is a stub rather than the app. */
+  blankPage: boolean;
   beforePath: string | null;
   afterPath: string | null;
   durationMs: number;
@@ -106,7 +116,10 @@ async function runViewport(
   const page = await context.newPage();
   const consoleErrors: ConsoleEvent[] = [];
   const networkEvents: NetworkEvent[] = [];
+  const sameOriginFailures: NetworkEvent[] = [];
+  const uncaughtErrors: string[] = [];
   const pending = new Map<string, number>();
+  const base = input.baseUrl.replace(/\/$/, "");
 
   await page.addInitScript(() => {
     (window as unknown as { __qaCls: number }).__qaCls = 0;
@@ -136,6 +149,7 @@ async function runViewport(
   });
 
   page.on("pageerror", (error) => {
+    uncaughtErrors.push(`${error.name}: ${error.message}`.slice(0, 500));
     consoleErrors.push({
       level: "error",
       message: `${error.name}: ${error.message}`.slice(0, 500),
@@ -155,29 +169,38 @@ async function runViewport(
     }
     if (networkEvents.length >= 25) return;
     const started = pending.get(request.url()) ?? Date.now();
-    networkEvents.push({
+    const event: NetworkEvent = {
       method: request.method(),
       url: new URL(response.url()).pathname,
       status: response.status(),
       durationMs: Math.max(1, Date.now() - started),
-    });
+    };
+    if (networkEvents.length < 25) networkEvents.push(event);
+    // The app answering with an error status is a defect, whether or not a flow
+    // step noticed it: an authenticated screen can render perfectly while every
+    // API call returns 403.
+    if (event.status >= 400 && sameOriginFailures.length < 10 && isSameOriginRequest(base, response.url())) {
+      sameOriginFailures.push(event);
+    }
   });
 
   page.on("requestfailed", (request) => {
-    if (networkEvents.length >= 25) return;
-    networkEvents.push({
+    const failedEvent: NetworkEvent = {
       method: request.method(),
       url: new URL(request.url()).pathname,
       status: 0,
       durationMs: 0,
       error: request.failure()?.errorText ?? "request failed",
-    });
+    };
+    if (networkEvents.length < 25) networkEvents.push(failedEvent);
+    if (sameOriginFailures.length < 10 && isSameOriginRequest(base, request.url())) {
+      sameOriginFailures.push(failedEvent);
+    }
   });
 
   const screens = screensDirectory(input.projectId);
   await mkdir(screens, { recursive: true });
 
-  const base = input.baseUrl.replace(/\/$/, "");
   const steps: FlowStep[] = [];
   let failure: { stepIndex: number; message: string } | null = null;
   let beforePath: string | null = null;
@@ -198,7 +221,9 @@ async function runViewport(
 
     try {
       if (step.action === "goto") {
-        const target = step.value?.startsWith("http") ? step.value : `${base}${step.selector || input.flow.route}`;
+        const target = step.value?.startsWith("http")
+          ? step.value
+          : joinRouteUrl(base, step.selector || input.flow.route);
         // Dev servers hold an HMR websocket open, so "networkidle" never fires
         // and every navigation would burn its timeout. "load" plus a settle
         // window is the honest signal here.
@@ -277,6 +302,9 @@ async function runViewport(
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
     failure,
+    sameOriginFailures,
+    uncaughtErrors,
+    blankPage: isLikelyBlank(geometry),
     beforePath,
     afterPath,
     durationMs: Date.now() - startedAt,
@@ -306,6 +334,8 @@ interface GeometryReport {
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
+  elementCount: number;
+  visibleTextLength: number;
 }
 
 /**
@@ -324,19 +354,53 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       const overflowPx = Math.max(0, scrollWidth - expectedWidth);
 
     let offender: { selector: string; widthPx: number; tag: string } | null = null;
+    const describe = (element: HTMLElement, widthPx: number) => {
+      const testId = element.getAttribute("data-testid");
+      // SVG className is an SVGAnimatedString; getAttribute works for both.
+      const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
+      return {
+        selector: testId
+          ? `[data-testid="${testId}"]`
+          : element.id
+            ? `#${element.id}`
+            : className
+              ? `.${className}`
+              : element.tagName.toLowerCase(),
+        widthPx: Math.round(widthPx),
+        tag: element.tagName.toLowerCase(),
+      };
+    };
     if (overflowPx > 0) {
-      let widest = 0;
-      for (const element of Array.from(document.querySelectorAll("body *"))) {
+      // The element that actually widens the document has the same scrollWidth
+      // as documentElement. Inner panels can overflow their own box while
+      // staying clipped, so they must not be diagnosed as the page root.
+      const documentWidth = document.documentElement.scrollWidth;
+      let widestDocumentContainer = 0;
+      for (const element of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
         const rect = element.getBoundingClientRect();
-        if (rect.width > widest && rect.right > expectedWidth + 1) {
-          widest = rect.width;
-          const testId = element.getAttribute("data-testid");
-          const className = typeof element.className === "string" ? element.className.trim().split(/\s+/)[0] : "";
-          offender = {
-            selector: testId ? `[data-testid="${testId}"]` : className ? `.${className}` : element.tagName.toLowerCase(),
-            widthPx: Math.round(rect.width),
-            tag: element.tagName.toLowerCase(),
-          };
+        const elementWidth = element.scrollWidth;
+        if (
+          rect.width === 0 ||
+          elementWidth <= expectedWidth + 1 ||
+          Math.abs(elementWidth - documentWidth) > 1 ||
+          rect.width <= widestDocumentContainer
+        ) {
+          continue;
+        }
+        widestDocumentContainer = rect.width;
+        offender = describe(element, Math.max(rect.width, elementWidth));
+      }
+
+      // No single container spans the document: use the rightmost overflowing
+      // box, which still names a concrete id/class instead of a generic tag.
+      if (!offender) {
+        let rightmost = 0;
+        for (const element of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+          const rect = element.getBoundingClientRect();
+          if (rect.right > rightmost && rect.right > expectedWidth + 1) {
+            rightmost = rect.right;
+            offender = describe(element, rect.width);
+          }
         }
       }
     }
@@ -369,39 +433,12 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       minInputFontPx,
       clsScore: Number((window as unknown as { __qaCls?: number }).__qaCls ?? 0),
       metaViewportOk: /width\s*=\s*device-width/i.test(viewportMeta),
+      elementCount: document.querySelectorAll("body *").length,
+      visibleTextLength: (document.body.innerText ?? "").trim().length,
     };
     },
     { expectedWidth: deviceWidth, minTapTarget: MIN_TAP_TARGET_PX }
   );
-}
-
-/** Maps an overflowing element back to the stylesheet rule that sizes it. */
-function findLayoutRoot(
-  files: ProjectFileRecord[],
-  offender: { selector: string; tag: string } | null
-): { filePath: string; line: number; snippet: string } | null {
-  if (!offender) return null;
-
-  const needle =
-    offender.selector.startsWith(".")
-      ? offender.selector
-      : offender.selector.startsWith("[data-testid=")
-        ? null
-        : offender.tag;
-
-  for (const file of files) {
-    if (file.language !== "css" && file.language !== "scss") continue;
-    const lines = file.content.split("\n");
-    for (const [index, line] of lines.entries()) {
-      const sizes = /(?<![-\w])width:\s*(\d{3,4})px/.test(line);
-      if (!sizes) continue;
-      if (!needle || line.includes(needle) || lines.slice(Math.max(0, index - 6), index).some((l) => l.includes(needle))) {
-        return { filePath: file.filePath, line: index + 1, snippet: line.trim() };
-      }
-    }
-  }
-
-  return null;
 }
 
 export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<PlaywrightRunResult> {
@@ -434,24 +471,19 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
   const contrastOnly =
     seriousAxe.length > 0 && seriousAxe.every((v) => v.ruleId === "color-contrast");
 
-  const status: PlaywrightRunResult["status"] = failed
-    ? "FALLIDO"
-    : overflowPx > 0 || seriousAxe.length > 0 || mobile.tapTargetViolations > 0
-      ? "ADVERTENCIA"
-      : "OK";
-
-  const failedResponse = mobile.networkEvents.find((e) => e.status >= 400 || e.status === 0);
-  const errorType: FlowDiagnostics["errorType"] = failed
-    ? failedResponse
-      ? "network_validation"
-      : mobile.consoleErrors.length > 0
-        ? "runtime_js"
-        : "logic_calculation"
-    : overflowPx > 0
-      ? "visual_layout"
-      : contrastOnly
-        ? "visual_contrast"
-        : "none";
+  const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
+  const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
+  const { status, errorType } = deriveFlowStatus({
+    stepFailed: Boolean(failed),
+    sameOriginFailures,
+    uncaughtErrors,
+    consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
+    overflowPx,
+    seriousAxeCount: seriousAxe.length,
+    contrastOnly: contrastOnly,
+    tapTargetViolations: mobile.tapTargetViolations,
+    blankPage: desktop.blankPage || mobile.blankPage,
+  });
 
   const layoutRoot = findLayoutRoot(input.files, mobile.offender);
   const failingFile = findFailingFileFromStep(failed, input.files, input.flow.steps);
@@ -497,6 +529,10 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     layoutRoot,
     seriousAxe,
     axeViolations,
+    sameOriginFailures,
+    uncaughtErrors,
+    consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
+    blankPage: desktop.blankPage || mobile.blankPage,
     mobileAudit,
     durationMs,
   });
@@ -530,7 +566,9 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
           estimateTokens(summary) +
           input.flow.involvedFiles.reduce((acc, filePath) => {
             const file = input.files.find((candidate) => candidate.filePath === filePath);
-            return acc + (file ? file.estimatedTokens : 180);
+            // A read never sends a whole large file, so the forecast follows the
+            // window budget instead of the file size.
+            return acc + (file ? Math.min(file.estimatedTokens, FILE_WINDOW_TOKENS) : 180);
           }, 0),
     diagnostics: {
       summary,
@@ -661,11 +699,29 @@ function buildSummary(params: {
   layoutRoot: { filePath: string; line: number; snippet: string } | null;
   seriousAxe: AxeViolation[];
   axeViolations: AxeViolation[];
+  sameOriginFailures: NetworkEvent[];
+  uncaughtErrors: string[];
+  consoleErrorCount: number;
+  blankPage: boolean;
   mobileAudit: MobileAuditResult;
   durationMs: number;
 }): string {
-  const { flow, status, failed, overflowPx, offender, layoutRoot, seriousAxe, axeViolations, mobileAudit, durationMs } =
-    params;
+  const {
+    flow,
+    status,
+    failed,
+    overflowPx,
+    offender,
+    layoutRoot,
+    seriousAxe,
+    axeViolations,
+    sameOriginFailures,
+    uncaughtErrors,
+    consoleErrorCount,
+    blankPage,
+    mobileAudit,
+    durationMs,
+  } = params;
 
   if (status === "OK") {
     return `${flow.code} ${flow.route} ejecutado en Chromium real (Desktop 1280×720 + Mobile 375×812): ${flow.steps.length} pasos OK, 0 violaciones axe-core, sin overflow. ${durationMs}ms.`;
@@ -673,6 +729,22 @@ function buildSummary(params: {
 
   if (failed) {
     return `Paso ${failed.stepIndex + 1} de ${flow.code} falló en ${flow.route}: ${failed.message}`;
+  }
+
+  if (sameOriginFailures.length > 0) {
+    const sample = sameOriginFailures
+      .slice(0, 3)
+      .map((event) => `${event.method} ${event.url} → ${event.status || event.error || "sin respuesta"}`)
+      .join(" · ");
+    return `${flow.code} ${flow.route}: la app respondió con error en ${sameOriginFailures.length} pedido(s) propios (${sample}). Ningún paso falló, pero el flujo no funcionó.`;
+  }
+
+  if (uncaughtErrors.length > 0) {
+    return `${flow.code} ${flow.route}: excepción no capturada en el navegador → ${uncaughtErrors[0]}`;
+  }
+
+  if (blankPage) {
+    return `${flow.code} ${flow.route}: la página cargó pero no es la aplicación (cuerpo casi vacío). Ningún paso falló y ningún pedido devolvió error, pero no hay app que auditar.`;
   }
 
   if (overflowPx > 0) {
@@ -688,6 +760,9 @@ function buildSummary(params: {
   }
 
   const failedChecks = mobileAudit.checks.filter((check) => !check.pass);
+  if (failedChecks.length === 0) {
+    return `${flow.code} ${flow.route}: sin errores funcionales; ${consoleErrorCount} mensaje(s) de error en consola.`;
+  }
   const details = failedChecks.map((check) => `${check.label}: ${check.measured}`).join(" · ");
   return `${flow.code} ${flow.route} sin errores funcionales, con ${failedChecks.length} alerta(s) de auditoría móvil${details ? ` → ${details}` : ""}.`;
 }

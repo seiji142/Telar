@@ -51,6 +51,7 @@ export async function GET(
       suggestions,
       contract,
       groqEnvConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
+      groqSecondaryConfigured: Boolean(process.env.GROQ_API_KEY_2?.trim()),
     });
   } catch (error) {
     console.error("GET /api/projects/[id] error:", error);

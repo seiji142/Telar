@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
+import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
   GROQ_MODELS,
   type GroqModelId,
@@ -32,6 +33,7 @@ interface RepairAgentViewProps {
   targetFlowId: number | null;
   onSelectTargetFlow: (id: number) => void;
   groqEnvConfigured: boolean;
+  groqSecondaryConfigured: boolean;
   customGroqKey: string;
   onChangeGroqKey: (val: string) => void;
   selectedModel: GroqModelId;
@@ -49,6 +51,7 @@ export function RepairAgentView({
   targetFlowId,
   onSelectTargetFlow,
   groqEnvConfigured,
+  groqSecondaryConfigured,
   customGroqKey,
   onChangeGroqKey,
   selectedModel,
@@ -177,7 +180,8 @@ export function RepairAgentView({
                   Agente Groq · Tool Calling quirúrgico
                 </h3>
               </div>
-              <button
+              <div className="flex flex-wrap items-center gap-2">
+                <button
                 onClick={() => setShowKeyInput((v) => !v)}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] transition ${
                   groqLive
@@ -192,6 +196,15 @@ export function RepairAgentView({
                     ? "Groq API conectada"
                     : "Modo simulador · Conectar Groq"}
               </button>
+              {groqSecondaryConfigured && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/[0.06] px-2 py-1 font-mono text-[10px] text-emerald-300/90"
+                  title="GROQ_API_KEY_2 configurada: se usa solo si la primera cuenta agotó su límite diario. Un límite por minuto falla también en la segunda."
+                >
+                  2ª clave lista
+                </span>
+              )}
+              </div>
             </div>
 
             {showKeyInput && !groqEnvConfigured && (
@@ -246,8 +259,11 @@ export function RepairAgentView({
                   <span className="font-mono text-xs text-slate-200">
                     Paquete mínimo: {selectedFlow.code} · {selectedFlow.name}
                   </span>
-                  <span className="font-mono text-xs font-medium text-emerald-300 tabular-nums">
-                    {estSavingsPct}% ahorro
+                  <span
+                    className="font-mono text-xs font-medium text-emerald-300 tabular-nums"
+                    title="Previsión contra los archivos indexados. El consumo real lo informa la respuesta de Groq y se muestra en el historial."
+                  >
+                    {estSavingsPct}% menos que lo indexado
                   </span>
                 </div>
 
@@ -263,13 +279,13 @@ export function RepairAgentView({
                   </div>
                   <div className="flex justify-between font-mono text-[11px] text-slate-400 tabular-nums">
                     <span>
-                      Contexto enviado:{" "}
+                      Contexto previsto:{" "}
                       <strong className="text-indigo-300">
                         ~{estimatedTokens.toLocaleString("es-ES")} tok
                       </strong>{" "}
-                      ({selectedFilesDetail.length} de {project.totalFiles} archivos)
+                      ({selectedFilesDetail.length} de {project.totalFiles} archivos indexados)
                     </span>
-                    <span>Repo entero: {repoBaseline.toLocaleString("es-ES")} tok</span>
+                    <span>Indexado total: {repoBaseline.toLocaleString("es-ES")} tok</span>
                   </div>
                 </div>
 
@@ -282,7 +298,14 @@ export function RepairAgentView({
                     >
                       <FileCode2 className="h-3 w-3 text-indigo-400" />
                       {f.filePath}
-                      <span className="text-slate-500">({f.estimatedTokens} tok)</span>
+                      {f.estimatedTokens > FILE_WINDOW_TOKENS ? (
+                        <span className="text-slate-500" title="El archivo completo no entra en una lectura: se pide por tramos.">
+                          ({f.estimatedTokens.toLocaleString("es-ES")} tok →{" "}
+                          {FILE_WINDOW_TOKENS.toLocaleString("es-ES")} por tramo)
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">({f.estimatedTokens} tok)</span>
+                      )}
                     </span>
                   ))}
                 </div>

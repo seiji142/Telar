@@ -331,8 +331,9 @@ export function WorkbenchClient({
   // Create/import new local project
   const handleCreateProject = async (payload: {
     name: string;
-    rootPath: string;
-    baseUrl: string;
+    rootPath?: string;
+    urls?: string[];
+    baseUrl?: string;
     framework: string;
     sampleFileName: string;
     sampleRoute: string;
@@ -706,6 +707,7 @@ export function WorkbenchClient({
             targetFlowId={repairFlowId}
             onSelectTargetFlow={setRepairFlowId}
             groqEnvConfigured={detail.groqEnvConfigured}
+            groqSecondaryConfigured={detail.groqSecondaryConfigured}
             customGroqKey={customGroqKey}
             onChangeGroqKey={setCustomGroqKey}
             selectedModel={selectedModel}

@@ -12,10 +12,13 @@ una tool.
 ## Estado actual
 - Adopcion del Nucelo (`2026.11.27.1`) y del kit gitflow (`2026.11.27`):
   `2026-11-28`.
-- Nombre del producto: **Telar** (paquete `telar`). La carpeta local ya es
-  `telar`; el repo remoto todavia no existe: al publicar, va como `telar`.
+- Nombre del producto: **Telar** (paquete `telar`). Carpeta local `telar`;
+  repo remoto `seiji142/Telar`.
 - Proyecto de prueba conectado: `qa-demo-shop` en `http://localhost:3200`.
 - Servicios: app `http://localhost:3000`, base `127.0.0.1:5432/app_db`.
+- Repo publicado: `https://github.com/seiji142/Telar` (publico, default `main`).
+- `main` protegida: requiere PR + checks `artefactos` y `build`, sin
+  "Require approvals", sin force-push ni borrado, y `enforce_admins` activo.
 
 ## No guardar aqui
 - Credenciales, tokens, API keys ni valores de `.env`.

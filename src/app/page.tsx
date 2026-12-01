@@ -93,6 +93,7 @@ export default async function HomePage() {
     suggestions,
     contract: buildProjectMapContract(activeProject, files, flows, repairs, suggestions),
     groqEnvConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
+    groqSecondaryConfigured: Boolean(process.env.GROQ_API_KEY_2?.trim()),
   };
 
   const initialAudit: AuditPayload = {
