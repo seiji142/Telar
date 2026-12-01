@@ -299,7 +299,7 @@ def _validate_issue(issue):
         if issue.get("test", DASH) == DASH and not RUN_ID_RE.search(issue.get("repro", "")):
             errors.append(
                 f"{who}: arreglado sin test ni corrida medida"
-                " (test: <suite>#<caso> o repro: con el id real-<ts> de la corrida)"
+                " (test: <suite>#<caso> o repro: con el id de la corrida)"
             )
         if issue.get("repro", DASH) == DASH:
             errors.append(f"{who}: arreglado sin repro (el humano no sabría cómo probarlo)")
