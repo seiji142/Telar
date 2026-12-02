@@ -150,8 +150,15 @@ archivo y línea), y deja el recorrido de Tabs como registro. `qa-demo-shop` sig
 **Medido el 2026-12-02.** Fixture: `ADVERTENCIA`, `#buy` tapado por `.overlay`
 (`style.css:24`) y `[data-testid="skipped"]` inalcanzable (`index.html:6`), 8,3 s.
 `qa-demo-shop`: 4/4 `OK`, 0 axe, 24,9 s de reloj contra el techo de ~60 s de C2, con
-3-4 paradas de Tab por flujo. Falta la confirmación humana en el chat, que es lo que
-convierte esto en cerrado.
+3-4 paradas de Tab por flujo.
+
+**Aceptado por el humano el 2026-12-02, "ok"**, sobre su propia revisión del entorno
+fijo: capturas del panel de `teclado-tapado` (las tres filas con offender y archivo),
+del panel de `interacciones` (`style.css:43`, `style.css:75`, `runtime-nav` con su
+motivo, diff real 11,3 %), del recuadro `PROBE RE-MEDIDO` (1149px → 1149px, "sigue
+fallando") y de `qa-demo-shop` con los 4 flujos en `OK`. De esa revisión salieron dos
+correcciones: la etiqueta "pixelmatch" pasó a "diff real" y el control inalcanzable
+dejó de acusarse a sí mismo como offender.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 

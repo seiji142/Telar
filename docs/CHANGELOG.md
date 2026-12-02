@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-02 — Correcciones de la revisión humana
+
+- **Cambió:** un 4xx o una excepción que dispara un probe descubierto ya no hunde el flujo en `FALLIDO`; queda `ADVERTENCIA` en el probe y el flujo sigue su propia escalera. La etiqueta de capturas dice "diff real" y no "pixelmatch". Un control inalcanzable ya no se acusa a sí mismo como offender.
+- **Por qué:** el humano eligió la escalera ("un probe es un experimento, no el recorrido del usuario") y su revisión con capturas mostró las dos etiquetas mintiendo: nombraba una librería que no se usa y un offender que no existe.
+- **Fix:** el runner guarda los contadores justo antes del descubrimiento y el veredicto solo recibe el crecimiento de los pasos declarados; el rechequeo del probe se persiste en `flow.diagnostics` y se muestra en el panel del reparador.
+- **Medido:** fixture `huecos` pasa de `FALLIDO` a `ADVERTENCIA` con `#noisy` todavía `ADVERTENCIA` y su nota; `teclado-tapado` igual; `qa-demo-shop` 4/4 `OK`, 0 axe. 128 tests.
+- **REPLAN:** spec de la etapa 2 aceptado por el humano ("ok") con su revisión registrada en §7.
+
 ### 2026-12-02 — Descubrimiento etapas 3 y 4, y los huecos de la etapa 1
 
 - **Cambió:** el diff de píxeles deja de ser `null` y se calcula sobre las capturas reales; una reparación reporta si el probe que la motivó quedó resuelto; el probe paga sus propias excepciones y 4xx; los toggles se clickean ida y vuelta; la navegación tiene motivo propio.
