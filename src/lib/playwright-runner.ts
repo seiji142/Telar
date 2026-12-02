@@ -744,7 +744,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
-  const { status, errorType: derivedErrorType } = deriveFlowStatus({
+  const { status: derivedStatus, errorType: derivedErrorType } = deriveFlowStatus({
     stepFailed: Boolean(firstFailure),
     sameOriginFailures,
     uncaughtErrors,
@@ -755,6 +755,13 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     tapTargetViolations: mobile.tapTargetViolations,
     blankPage: desktop.blankPage || mobile.blankPage,
   });
+  // Etapa 2 measures do not change the arithmetic above, but they are findings:
+  // an OK next to a covered control would be the false green this project
+  // already fixed twice.
+  const discoveryWarning = [...desktop.steps, ...mobile.steps].some(
+    (step) => step.origin === "discovered" && step.status === "ADVERTENCIA"
+  );
+  const status = discoveryWarning && derivedStatus === "OK" ? "ADVERTENCIA" : derivedStatus;
 
   // A failed assert_visual is a layout verdict, not a calculation bug: the
   // repair agent reads errorType to decide what to fix.
@@ -993,7 +1000,10 @@ function desktopVerdict(run: ViewportRun): "OK" | "ADVERTENCIA" | "FALLIDO" {
   const stepOverflow = run.steps.reduce((max, step) => Math.max(max, step.measurement?.overflowPx ?? 0), 0);
   const stepAxe = run.steps.some((step) => (step.measurement?.seriousAxe ?? 0) > 0);
   if (run.failure || run.assertFailure) return "FALLIDO";
-  if (stepOverflow > 0 || run.overflowPx > 0 || stepAxe) return "ADVERTENCIA";
+  // A covered control or a lost focus does not overflow and does not trip axe,
+  // but it is a measured defect: the verdict cannot call it OK.
+  const discoveryWarning = run.steps.some((step) => step.origin === "discovered" && step.status === "ADVERTENCIA");
+  if (stepOverflow > 0 || run.overflowPx > 0 || stepAxe || discoveryWarning) return "ADVERTENCIA";
   return "OK";
 }
 

@@ -1,6 +1,6 @@
 ---
 titulo: Descubrimiento automático, etapa 2 — teclado y tapado
-estado: borrador
+estado: implementado
 entradas:
   - Etapas 0 y 1 mergeadas en develop (PR #4): marcador `discover`, runtime de probes, censo, delta y política de click.
   - Diseño aprobado en odd/tasks/diseno-descubrimiento-interacciones.md §2, §4, §7 y §8.
@@ -16,7 +16,7 @@ dependencias:
   - src/components/MapperControlView.tsx (panel de descubrimiento)
   - tests/ y tests/fixtures/ (fixture nuevo)
 tablas_impactadas: []
-criterio_aceptacion: El fixture de teclado conectado sin pasos a mano da ADVERTENCIA señalando el control tapado y el foco que no cae en un control, qa-demo-shop sigue 4/4 OK con 0 axe, y el mapa no supera el techo de reloj re-medido.
+criterio_aceptacion: El fixture de teclado conectado sin pasos a mano da ADVERTENCIA señalando el control tapado y el control que Tab nunca alcanza, qa-demo-shop sigue 4/4 OK con 0 axe, y el mapa no supera el techo de reloj re-medido.
 ---
 
 # Descubrimiento automático, etapa 2 — teclado y tapado
@@ -105,9 +105,16 @@ se evalúa y se dice. Solo desktop.
 
 **Recomendación:** por flujo, después de los probes de hover/scroll/click, desde el
 estado que dejó el flujo. Cada `Tab` se registra como paso con el `activeElement`
-resultante. Un `Tab` que deja `activeElement === body` es el hallazgo "foco perdido";
-un `Tab` que no cambia el foco dos veces seguidas corta la serie (se dice, no se
-inventan 8 pasos iguales).
+resultante. Un `Tab` que no cambia el foco dos veces seguidas corta la serie (se
+dice, no se inventan 8 pasos iguales).
+
+**CORREGIDO el 2026-12-02 tras medir sobre `qa-demo-shop`.** El foco que termina en
+`body` **no** es un defecto: es el fin normal del recorrido, y en una app Next con
+`next dev` el overlay (`nextjs-portal`) se lleva un Tab y después lo suelta en
+`body`. Con esa regla, dos flujos sanos del demo pasaron a `ADVERTENCIA`. La serie
+de Tabs queda como **registro del recorrido** (una fila por parada), y el defecto de
+teclado se mide de forma determinista: un control interactivo **visible** con
+`tabindex` negativo no se alcanza nunca con Tab. Eso es lo que se reporta.
 
 ### D5 — ¿El foco se mide tras cada Tab o al final?
 
@@ -136,15 +143,30 @@ recién entonces los Tabs — con el corte reportado.
 ## 7. Criterio de aceptación
 
 El fixture de teclado conectado sin pasos a mano da `ADVERTENCIA`, señala el control
-tapado y el foco que no cae en un control, y nombra el archivo y la línea de la regla
-que lo explica. `qa-demo-shop` sigue 4/4 `OK` con 0 violaciones axe y el mapa no
-supera el techo de reloj re-medido. La UI muestra qué quedó sin probar por
-presupuesto.
+tapado (con el overlay como offender) y el control que Tab nunca alcanza (con su
+archivo y línea), y deja el recorrido de Tabs como registro. `qa-demo-shop` sigue 4/4
+`OK` con 0 violaciones axe y el mapa no supera el techo de reloj re-medido.
 
-**Requiere confirmación humana en el chat antes del PR.**
+**Medido el 2026-12-02.** Fixture: `ADVERTENCIA`, `#buy` tapado por `.overlay`
+(`style.css:24`) y `[data-testid="skipped"]` inalcanzable (`index.html:6`), 8,3 s.
+`qa-demo-shop`: 4/4 `OK`, 0 axe, 24,9 s de reloj contra el techo de ~60 s de C2, con
+3-4 paradas de Tab por flujo. Falta la confirmación humana en el chat, que es lo que
+convierte esto en cerrado.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- Fix aplicado [GENERAL]: un `<details>` cerrado conserva el **ancho** de sus hijos y
+  solo crece en **alto** al abrirse. Cualquier "¿apareció algo?" tiene que mirar la
+  altura del contenedor; el delta por ancho da "sin efecto" sobre una página que sí
+  cambió. Cubierto por `tests/discovery.test.ts#un contenedor que creció en alto`.
+- Fix aplicado [GENERAL]: `page.evaluate` serializa **solo** la función que recibe. Un
+  helper de módulo queda renombrado por el minificador y explota únicamente en el
+  build de producción (`ReferenceError: v is not defined`), no en `next dev`. Las page
+  functions van autocontenidas.
+- Fix aplicado [LOCAL]: el foco que termina en `body` es el fin normal del recorrido,
+  no un defecto — con la regla inversa, dos flujos sanos del demo pasaron a
+  `ADVERTENCIA`. El defecto de teclado se mide sobre el control inalcanzable
+  (`tabindex` negativo), que es determinista. Ver D4 corregido.
+- Qué sección de este spec cambia por el fix: §5 D4 y §7.
+- Test anti-regresión que lo cubre: `tests/discovery.test.ts` (contenedor por altura) y
+  la corrida sobre `qa-demo-shop` como guardia inverso.

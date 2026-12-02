@@ -89,6 +89,7 @@ const ACTION_LABELS: Record<FlowStep["action"], string> = {
   assert_text: "assert",
   assert_network: "net",
   assert_visual: "visual",
+  inspect: "inspect",
   discover: "discover",
 };
 
@@ -99,6 +100,7 @@ const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
   absent: "selector ausente",
   "not-safe": "no seguro",
   touch: "hover en touch",
+  "not-applicable": "no aplica",
 };
 
 /**

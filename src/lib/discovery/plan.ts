@@ -11,8 +11,16 @@ export const DISCOVERY_LIMITS = {
   scrollBox: 1,
   documentScroll: 1,
   clicks: 2,
+  /**
+   * Tabs are not planned probes: they are a series run after the queue, because
+   * each press depends on where the previous one left the focus. Desktop only.
+   */
+  tabs: 8,
   clockMs: 2500,
 } as const;
+
+/** A covered control costs one evaluate per candidate; three is plenty per probe. */
+export const COVERAGE_CHECKS_PER_PROBE = 3;
 
 export type ProbeKind = "hover" | "scroll" | "click";
 export type ProbeSource =

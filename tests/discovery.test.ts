@@ -4,8 +4,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { classifyClick, classifySourceClick, hasDestructiveLexicon } from "../src/lib/discovery/click-policy.ts";
-import { offenderFromDelta } from "../src/lib/discovery/delta.ts";
-import { cutPlanForClock, planProbes } from "../src/lib/discovery/plan.ts";
+import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.ts";
+import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
+import { cutPlanForClock, DISCOVERY_LIMITS, planProbes } from "../src/lib/discovery/plan.ts";
 import { hoverBudgetLabel, hoverSubject, rankHoverCandidates, selectHoverCandidates } from "../src/lib/discovery/ranker.ts";
 import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
 
@@ -141,4 +142,39 @@ test("el módulo de descubrimiento no importa al cliente de Groq", () => {
     const forbidden = imports.filter((line) => /groq|openai|repair-agent|advisor-agent/i.test(line));
     assert.deepEqual(forbidden, [], name);
   }
+});
+
+test("un contenedor que creció en alto es el que abrió el probe", () => {
+  const before = [
+    { selector: "#more", tag: "details", display: "block", width: 1232, height: 24 },
+    { selector: ".panel", tag: "div", display: "block", width: 1232, height: 76 },
+  ];
+  const after = [
+    { selector: "#more", tag: "details", display: "block", width: 1232, height: 100 },
+    { selector: ".panel", tag: "div", display: "block", width: 1232, height: 76 },
+  ];
+
+  // A closed <details> keeps its children's width: the height is the only
+  // signal that something appeared, and only the container grew.
+  assert.deepEqual(
+    openedContainers(before, after).map((node) => node.selector),
+    ["#more"]
+  );
+});
+
+test("sin crecimiento de alto no hay nada que revisar", () => {
+  const before = [{ selector: "#more", tag: "details", display: "block", width: 1232, height: 100 }];
+  const after = [{ selector: "#more", tag: "details", display: "block", width: 1240, height: 102 }];
+  assert.deepEqual(openedContainers(before, after), []);
+});
+
+test("el presupuesto de teclado son ocho Tabs", () => {
+  assert.equal(DISCOVERY_LIMITS.tabs, 8);
+});
+
+test("el foco perdido y la serie cortada se dicen con sus palabras", () => {
+  assert.equal(focusFindingLabel(null), "el foco no cae en un control");
+  assert.equal(focusFindingLabel("body"), "el foco no cae en un control");
+  assert.equal(focusFindingLabel("#buy"), "foco en #buy");
+  assert.match(skipReasonLabel("repeat"), /foco no cambió dos veces/);
 });
