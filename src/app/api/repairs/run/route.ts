@@ -9,6 +9,7 @@ import { verifyFlow } from "@/lib/flow-verifier";
 import { writeProjectFile } from "@/lib/project-writer";
 import { screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
+import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -104,6 +105,9 @@ export async function POST(request: Request) {
             durationMs: verification.durationMs,
           };
         },
+        // The verification persisted the flow again, but the route reads the
+        // fresh steps from `updatedFlow` below: asking the database here would
+        // read the steps from before the repair.
       },
     });
 
@@ -204,12 +208,18 @@ export async function POST(request: Request) {
       })
       .returning();
 
+    // Stage 4: the probe that motivated the repair, measured again on the
+    // persisted flow. Matching is by step id, so a reordered budget does not
+    // break the comparison.
+    const probeRecheck = recheckProbe(targetProbe(flow.steps), updatedFlow.steps);
+
     return NextResponse.json({
       repair: savedRun,
       flow: updatedFlow,
       fallbackNote: result.fallbackNote ?? null,
       verifiedBy: verified.engine,
       verifiedAfter: verified.status,
+      probeRecheck,
       fallbackVerificationReason: verified.fallbackReason ?? null,
     });
   } catch (error) {
