@@ -44,7 +44,7 @@ export interface ClickTarget {
 }
 
 export type ClickDecision =
-  | { click: true }
+  | { click: true; toggle?: boolean }
   | { click: false; reason: "not-safe" | "unclassified" };
 
 function hasWord(value: string, word: string): boolean {
@@ -90,8 +90,9 @@ function isHashAnchor(target: ClickTarget): boolean {
 }
 
 /**
- * Checkbox, radio and switch are allowed only after a second click restores the
- * previous value. This stage does not prove that, so they are not clicked.
+ * Checkbox, radio and switch are allowed only because a second click can put
+ * them back: the runtime verifies the value was restored before keeping the
+ * probe, and reports the control as unsafe when it was not.
  */
 function isToggle(target: ClickTarget): boolean {
   const type = (target.type ?? "").toLowerCase();
@@ -113,7 +114,7 @@ export function classifyClick(target: ClickTarget): ClickDecision {
   if (targetAttr === "_blank" || href.startsWith("mailto:") || href.startsWith("tel:")) {
     return { click: false, reason: "not-safe" };
   }
-  if (isToggle(target)) return { click: false, reason: "not-safe" };
+  if (isToggle(target)) return { click: true, toggle: true };
   if (href && !href.startsWith("#")) return { click: false, reason: "not-safe" };
 
   if (isExplicitButton(target)) return { click: true };

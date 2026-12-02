@@ -48,7 +48,7 @@ export type ProbeSource =
   | "keyboard-tab"
   | "covered-control"
   | "unreachable-control";
-export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable";
+export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable" | "navigation";
 
 export interface ProbeMeta {
   kind: ProbeKind;

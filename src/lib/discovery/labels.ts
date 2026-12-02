@@ -15,6 +15,8 @@ export function skipReasonLabel(reason: SkipReason | undefined): string {
       return "serie cortada: el foco no cambió dos veces seguidas";
     case "not-applicable":
       return "no aplica: la página no tiene controles enfocables";
+    case "navigation":
+      return "navegó fuera de la ruta: el censo quedó invalidado y se volvió";
     default:
       return "omitido";
   }
