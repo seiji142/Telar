@@ -3,7 +3,7 @@
  * Truncation is by priority. Sampling between runs is intentionally absent.
  */
 
-import type { FlowStep } from "@/db/schema";
+import type { DiscoveryItem, FlowStep } from "@/db/schema";
 import type { HoverCandidate } from "@/lib/discovery/ranker";
 
 export const DISCOVERY_LIMITS = {
@@ -21,6 +21,33 @@ export const DISCOVERY_LIMITS = {
 
 /** A covered control costs one evaluate per candidate; three is plenty per probe. */
 export const COVERAGE_CHECKS_PER_PROBE = 3;
+
+/**
+ * What the discovery panel says about a probe.
+ *
+ * A skip reason wins, because it explains why the probe did not run. A finding
+ * beats "no effect": a probe that triggered errors or a 4xx without moving the
+ * geometry did have an effect, it just was not geometric — counting it as
+ * "sin efecto" hid the finding from the panel that exists to show it.
+ */
+export function discoveryOutcome(
+  step: Pick<FlowStep, "status" | "skipReason" | "probeEffect">
+): DiscoveryItem["outcome"] {
+  const skip = step.skipReason;
+  if (
+    skip === "budget" ||
+    skip === "absent" ||
+    skip === "not-safe" ||
+    skip === "touch" ||
+    skip === "not-applicable" ||
+    skip === "navigation" ||
+    skip === "repeat"
+  ) {
+    return skip;
+  }
+  if (step.status === "ADVERTENCIA" || step.status === "FALLIDO") return "tested";
+  return step.probeEffect === "none" ? "no-effect" : "tested";
+}
 
 export type ProbeKind = "hover" | "scroll" | "click";
 export type ProbeSource =

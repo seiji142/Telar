@@ -6,7 +6,7 @@ import path from "node:path";
 import { classifyClick, classifySourceClick, hasDestructiveLexicon } from "../src/lib/discovery/click-policy.ts";
 import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.ts";
 import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
-import { cutPlanForClock, DISCOVERY_LIMITS, planProbes } from "../src/lib/discovery/plan.ts";
+import { cutPlanForClock, DISCOVERY_LIMITS, discoveryOutcome, planProbes } from "../src/lib/discovery/plan.ts";
 import { hoverBudgetLabel, hoverSubject, rankHoverCandidates, selectHoverCandidates } from "../src/lib/discovery/ranker.ts";
 import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
 
@@ -176,6 +176,21 @@ test("el foco perdido y la serie cortada se dicen con sus palabras", () => {
   assert.equal(focusFindingLabel("body"), "el foco no cae en un control");
   assert.equal(focusFindingLabel("#buy"), "foco en #buy");
   assert.match(skipReasonLabel("repeat"), /foco no cambió dos veces/);
+});
+
+test("un hallazgo sin cambio geométrico se cuenta como probado, no como sin efecto", () => {
+  const signalFinding = discoveryOutcome({ status: "ADVERTENCIA", probeEffect: "none" });
+  assert.equal(signalFinding, "tested");
+
+  // A probe that ran, changed nothing and found nothing is the only "no effect".
+  assert.equal(discoveryOutcome({ status: "OK", probeEffect: "none" }), "no-effect");
+  assert.equal(discoveryOutcome({ status: "OK", probeEffect: "changed" }), "tested");
+});
+
+test("el motivo del corte viaja al panel y no se disfraza de sin efecto", () => {
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "navigation", probeEffect: "none" }), "navigation");
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "budget", probeEffect: "none" }), "budget");
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "repeat", probeEffect: "none" }), "repeat");
 });
 
 test("un checkbox se puede clickear porque el segundo click lo devuelve", () => {

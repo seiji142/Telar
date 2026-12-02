@@ -23,6 +23,7 @@ import { describeSignals, signalDelta, type ProbeSignals } from "@/lib/discovery
 import {
   COVERAGE_CHECKS_PER_PROBE,
   DISCOVERY_LIMITS,
+  discoveryOutcome,
   discoveryStepId,
   planProbes,
   priorFindingSelectors,
@@ -704,20 +705,7 @@ function probeLabel(probe: PlannedProbe): string {
 }
 
 function itemFrom(step: FlowStep, viewport: "desktop" | "mobile"): DiscoveryItem {
-  const outcome =
-    step.skipReason === "budget"
-      ? "budget"
-      : step.skipReason === "absent"
-        ? "absent"
-        : step.skipReason === "not-safe"
-          ? "not-safe"
-          : step.skipReason === "touch"
-            ? "touch"
-            : step.skipReason === "not-applicable"
-              ? "not-applicable"
-              : step.probeEffect === "none"
-                ? "no-effect"
-              : "tested";
+  const outcome = discoveryOutcome(step);
   return {
     selector: step.selector,
     kind: step.probe?.kind ?? "hover",

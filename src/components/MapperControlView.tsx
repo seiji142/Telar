@@ -101,6 +101,8 @@ const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
   "not-safe": "no seguro",
   touch: "hover en touch",
   "not-applicable": "no aplica",
+  navigation: "navegó fuera de la ruta",
+  repeat: "serie cortada",
 };
 
 /**

@@ -61,7 +61,16 @@ export interface DiscoveryItem {
   kind: ProbeKind;
   source: ProbeSource;
   viewport: "desktop" | "mobile";
-  outcome: "tested" | "no-effect" | "budget" | "absent" | "not-safe" | "touch" | "not-applicable";
+  outcome:
+    | "tested"
+    | "no-effect"
+    | "budget"
+    | "absent"
+    | "not-safe"
+    | "touch"
+    | "not-applicable"
+    | "navigation"
+    | "repeat";
   note?: string;
   offenderSelector?: string | null;
   filePath?: string | null;
