@@ -575,6 +575,20 @@ export function MapperControlView({
                           {selectedFlow.diagnostics.heuristicNotes}
                         </span>
                       )}
+                      {/* The panel shows the last persisted measurement, which is
+                          the evidence; without its time it is impossible to tell a
+                          fresh run from one from last week. */}
+                      {selectedFlow.updatedAt && (
+                        <span className="font-mono text-[10px] text-slate-500" suppressHydrationWarning>
+                          última corrida{" "}
+                          {new Date(selectedFlow.updatedAt).toLocaleString("es-ES", {
+                            day: "2-digit",
+                            month: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
                     </div>
                   </div>
 
