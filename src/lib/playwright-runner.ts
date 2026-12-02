@@ -34,6 +34,7 @@ import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
 import { screenFileName, screensDirectory } from "@/lib/screens";
+import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
 
@@ -868,6 +869,9 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     mobileOverflowPx: mobile.overflowPx,
   });
   const evidenceRun = evidenceViewport === "desktop" ? desktop : mobile;
+  // Evidence only: the number says how much the page changed between the two
+  // captures. It never moves the verdict — an open tooltip changes pixels too.
+  const pixelDiff = await diffCapturedPngs(evidenceRun.beforePath, evidenceRun.afterPath);
 
   const evidence = {
     sceneKey: `live-${input.flow.code.toLowerCase()}`,
@@ -881,8 +885,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     hasAfterCapture: Boolean(evidenceRun.afterPath),
     beforeCapturedAt: new Date().toISOString(),
     afterCapturedAt: evidenceRun.afterPath ? new Date().toISOString() : null,
-    pixelDiffPercent: null,
-    changedPixels: null,
+    pixelDiffPercent: pixelDiff?.pixelDiffPercent ?? null,
+    changedPixels: pixelDiff?.changedPixels ?? null,
     captionBefore: `Captura real de ${input.flow.route} antes de ejecutar el flujo.`,
     captionAfter: `Captura real de ${input.flow.route} al terminar el flujo.`,
   };
