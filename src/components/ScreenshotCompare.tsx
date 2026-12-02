@@ -55,7 +55,7 @@ export function ScreenshotCompare({
           )}
           {hasAfter && typeof pixelDiffPercent === "number" && (
             <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 tabular-nums">
-              pixelmatch: {pixelDiffPercent}% diff
+              diff real: {pixelDiffPercent}% diff
               {changedPixels ? ` (${changedPixels.toLocaleString("es-ES")} px)` : ""}
             </span>
           )}

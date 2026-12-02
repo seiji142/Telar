@@ -131,6 +131,13 @@ interface ViewportRun {
   sameOriginFailures: NetworkEvent[];
   /** Uncaught page exceptions, which are defects rather than logged noise. */
   uncaughtErrors: string[];
+  /**
+   * Counters captured right before discovery started. A probe is an experiment,
+   * not the user's journey: a 4xx or an exception it triggers is reported on the
+   * probe and must not sink the flow, while the same thing during a declared
+   * step still does.
+   */
+  declared: { failures: number; uncaught: number; console: number };
   /** The page rendered, but it is a stub rather than the app. */
   blankPage: boolean;
   beforePath: string | null;
@@ -251,6 +258,8 @@ async function runViewport(
   let restAxeCaptured = false;
   let restAxeSignatures: string[] = [];
   let discoveryHandled = false;
+  // Counters as they were before discovery: see ViewportRun.declared.
+  let declaredCounters = { failures: 0, uncaught: 0, console: 0 };
   let worstReplay: ProbeReplay | null = null;
   let discoveryReport: DiscoveryReport | null = null;
 
@@ -308,6 +317,14 @@ async function runViewport(
           const rest = steps.find((candidate) => candidate.action === "goto")?.measurement;
           const returnUrl = input.flow.steps.find((candidate) => candidate.action === "goto")?.value
             || joinRouteUrl(base, input.flow.route);
+          // Everything counted up to here came from the declared flow. From this
+          // point on, a failure is the probe's business, not the flow's verdict.
+          const declared = {
+            failures: sameOriginFailures.length,
+            uncaught: uncaughtErrors.length,
+            console: consoleErrors.length,
+          };
+          declaredCounters = declared;
           const expanded = await expandDiscovery({
             page,
             files: input.files,
@@ -558,6 +575,7 @@ async function runViewport(
     afterPath,
     durationMs: Date.now() - startedAt,
     discovery: discoveryReport,
+    declared: declaredCounters,
   };
 }
 
@@ -749,11 +767,25 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
+  // The verdict only counts what the declared flow caused. A probe's 4xx or
+  // exception is reported on the probe (ADVERTENCIA) and would otherwise fail a
+  // flow for an experiment nobody asked the page to survive.
+  const declaredFailures = [
+    ...desktop.sameOriginFailures.slice(0, desktop.declared.failures),
+    ...mobile.sameOriginFailures.slice(0, mobile.declared.failures),
+  ];
+  const declaredUncaught = [
+    ...desktop.uncaughtErrors.slice(0, desktop.declared.uncaught),
+    ...mobile.uncaughtErrors.slice(0, mobile.declared.uncaught),
+  ];
+  const declaredConsoleCount =
+    Math.min(desktop.consoleErrors.length, desktop.declared.console) +
+    Math.min(mobile.consoleErrors.length, mobile.declared.console);
   const { status: derivedStatus, errorType: derivedErrorType } = deriveFlowStatus({
     stepFailed: Boolean(firstFailure),
-    sameOriginFailures,
-    uncaughtErrors,
-    consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
+    sameOriginFailures: declaredFailures,
+    uncaughtErrors: declaredUncaught,
+    consoleErrorCount: declaredConsoleCount,
     overflowPx,
     seriousAxeCount,
     contrastOnly,
