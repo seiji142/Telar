@@ -146,6 +146,17 @@ export function readRevealedCoverage(args: { containers: string[]; cap: number }
   return findings;
 }
 
+/** Checked state of a toggle, or null when the control does not expose one. */
+export function readToggleState(selector: string): boolean | null {
+  const element = document.querySelector(selector) as HTMLElement | null;
+  if (!element) return null;
+  const input = element.closest("input") as HTMLInputElement | null;
+  if (input && (input.type === "checkbox" || input.type === "radio")) return input.checked;
+  const aria = element.getAttribute("aria-checked");
+  if (aria) return aria === "true";
+  return null;
+}
+
 /**
  * Visible controls the keyboard can never reach because their `tabindex` is
  * negative. Deterministic, unlike inferring a defect from where the Tab walk

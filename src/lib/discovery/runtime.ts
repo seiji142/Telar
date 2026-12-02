@@ -13,11 +13,13 @@ import { offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } 
 import {
   readRevealedCoverage,
   readSnap,
+  readToggleState,
   readUnreachableControls,
   type CoverageFinding,
   type GeometrySnap,
 } from "@/lib/discovery/page-probes";
 import { focusFindingLabel, skipReasonLabel } from "@/lib/discovery/labels";
+import { describeSignals, signalDelta, type ProbeSignals } from "@/lib/discovery/signals";
 import {
   COVERAGE_CHECKS_PER_PROBE,
   DISCOVERY_LIMITS,
@@ -65,6 +67,8 @@ export async function expandDiscovery(input: {
   restTapTargets: number;
   restAxeSignatures: string[];
   confirmAxe: () => Promise<{ serious: number; signatures: string[]; skipped: boolean }>;
+  /** Cumulative per-viewport counters; the probe is charged only their growth. */
+  signals?: () => ProbeSignals;
 }): Promise<DiscoveryExpansion> {
   const started = Date.now();
   const left = () => DISCOVERY_LIMITS.clockMs - (Date.now() - started);
@@ -109,6 +113,9 @@ export async function expandDiscovery(input: {
   let confirmTarget: FlowStep | null = null;
   const queue = [...planned];
   const cut: PlannedProbe[] = [];
+  // Why the queue stopped: the clock ran out, or a navigation invalidated the
+  // census. Saying "budget" for both was a lie the report told about itself.
+  let cutReason: SkipReason = "budget";
 
   while (queue.length > 0) {
     if (left() < 200) {
@@ -141,6 +148,7 @@ export async function expandDiscovery(input: {
     }
     if (ran.invalidated) {
       cut.push(...queue);
+      cutReason = "navigation";
       break;
     }
   }
@@ -156,7 +164,7 @@ export async function expandDiscovery(input: {
   }
 
   for (const probe of cut) {
-    const step = omittedStep(probe, input.viewport, "budget", Date.now() - started);
+    const step = omittedStep(probe, input.viewport, cutReason, Date.now() - started);
     step.order = firstOrder + steps.length;
     steps.push(step);
     items.push(itemFrom(step, input.viewport));
@@ -251,6 +259,7 @@ async function runProbe(
     returnUrl: string;
     restOverflowPx: number;
     restTapTargets: number;
+    signals?: () => ProbeSignals;
   },
   probe: PlannedProbe
 ): Promise<{
@@ -282,6 +291,7 @@ async function runProbe(
   // opens lives next to the control that opened it. Only a hover is expected to
   // reveal its own subtree.
   const scope: "self" | "parent" = probe.kind === "hover" ? "self" : "parent";
+  const signalsBefore = input.signals?.();
   const before = await input.page.evaluate(readSnap, {
     selector: probe.selector,
     deviceWidth: input.deviceWidth,
@@ -289,12 +299,24 @@ async function runProbe(
     scope,
   });
 
+  // A toggle is clicked twice: once to see the state it produces, once to put it
+  // back. If it does not come back, the page was left changed and the probe is
+  // not safe to keep.
+  let toggleBefore: boolean | null = null;
   if (probe.kind === "click") {
     const target = await input.page.evaluate(readClickTarget, probe.selector);
     const decision = target ? classifyClick({ ...target, pageOrigin: originOf(input.returnUrl) }) : { click: false as const, reason: "not-safe" as const };
     if (!decision.click) {
       const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
       return { step, item: itemFrom(step, input.viewport), clicked: false, invalidated: false };
+    }
+    if (decision.toggle) {
+      toggleBefore = await input.page.evaluate(readToggleState, probe.selector).catch(() => null);
+      if (toggleBefore === null) {
+        const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
+        step.errorMsg = "no se pudo leer el estado del control: no se clickea";
+        return { step, item: itemFrom(step, input.viewport), clicked: false, invalidated: false };
+      }
     }
   }
 
@@ -315,7 +337,7 @@ async function runProbe(
       } catch {
         invalidated = true;
       }
-      const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
+      const step = omittedStep(probe, input.viewport, "navigation", Date.now() - started);
       step.errorMsg = "navegó fuera de la ruta; se volvió y el censo quedó invalidado";
       return { step, item: itemFrom(step, input.viewport), clicked: true, invalidated };
     }
@@ -331,6 +353,12 @@ async function runProbe(
   const changed = probeChanged(before, after);
   const worsened = after.overflowPx > input.restOverflowPx + 1 || after.overflowPx > before.overflowPx + 1;
   const newTap = after.tapTargets > input.restTapTargets;
+  // A probe that triggers a console error, an uncaught exception or a 4xx from
+  // the app's own origin is a finding: the counters are cumulative, so only the
+  // growth during this probe counts.
+  const signals = signalDelta(signalsBefore, input.signals?.());
+  const signalNote = describeSignals(signals);
+  if (signalNote) matchNote = matchNote ? `${matchNote} · ${signalNote}` : signalNote;
   const offender = delta ?? null;
   // The state is still active here: this is the only moment the covered check
   // can ask `elementFromPoint` about the controls the probe just revealed.
@@ -340,8 +368,18 @@ async function runProbe(
     const note = `${coverage.skipped} control(es) fuera del viewport: no se evaluaron`;
     matchNote = matchNote ? `${matchNote} · ${note}` : note;
   }
+  if (toggleBefore !== null) {
+    await input.page.locator(probe.selector).first().click({ timeout: 4000 }).catch(() => undefined);
+    await input.page.waitForTimeout(SHORT_WAIT_MS);
+    const restored = await input.page.evaluate(readToggleState, probe.selector).catch(() => null);
+    if (restored !== toggleBefore) {
+      const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
+      step.errorMsg = "el segundo click no devolvió el valor anterior: el control quedó cambiado";
+      return { step, item: itemFrom(step, input.viewport), clicked: true, invalidated };
+    }
+  }
   const layout = offender ? findLayoutRoot(input.files, offender) : null;
-  const finding = Boolean(offender) || worsened || newTap;
+  const finding = Boolean(offender) || worsened || newTap || signals.errors > 0 || signals.failures > 0;
   const step: FlowStep = {
     id: discoveryStepId(probe.kind, probe.selector),
     order: 1,
@@ -365,7 +403,9 @@ async function runProbe(
       tapTargetViolations: after.tapTargets,
     },
   };
-  if (step.probeEffect === "none") step.status = "OK";
+  // "Sin efecto" downgrades a geometric finding, but not a probe that triggered
+  // errors or 4xx: that probe did have an effect, it just was not geometric.
+  if (step.probeEffect === "none" && !signalNote) step.status = "OK";
   const item = itemFrom(step, input.viewport);
   if (layout) {
     item.filePath = layout.filePath;
@@ -736,7 +776,15 @@ export function readCensus(args: { viewportHeight: number; cap: number }): Censu
     const style = getComputedStyle(element);
     if (style.display === "none" || style.visibility === "hidden") continue;
     const selector = describeInteraction(element);
-    if ((element.tagName === "BUTTON" || element.getAttribute("role") === "button") && !seen.has(`b:${selector}`)) {
+    // A toggle is a click probe too: the policy allows it because the runtime
+    // clicks twice and keeps it only when the value comes back.
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    const role = (element.getAttribute("role") ?? "").toLowerCase();
+    const toggle =
+      (element.tagName === "INPUT" && (type === "checkbox" || type === "radio")) ||
+      role === "switch" ||
+      role === "checkbox";
+    if ((element.tagName === "BUTTON" || role === "button" || toggle) && !seen.has(`b:${selector}`)) {
       const rect = element.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && !element.hasAttribute("disabled")) {
         seen.add(`b:${selector}`);

@@ -320,6 +320,10 @@ async function runViewport(
             restOverflowPx: rest?.overflowPx ?? 0,
             restTapTargets: rest?.tapTargetViolations ?? 0,
             restAxeSignatures,
+            signals: () => ({
+              errors: consoleErrors.length + uncaughtErrors.length,
+              failures: sameOriginFailures.length,
+            }),
             confirmAxe: async () => {
               if (axeRuns >= MAX_STEP_AXE_RUNS) return { serious: 0, signatures: [], skipped: true };
               axeRuns += 1;

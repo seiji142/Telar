@@ -12,8 +12,7 @@ import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
 
 const fixtureCss = readFileSync(path.join("tests", "fixtures", "interacciones", "style.css"), "utf8");
 
-test("un botón sin type dentro de un form no se clickea", () => {
-  const decision = classifyClick({
+test("un botón sin type dentro de un form no se clickea", () => {  const decision = classifyClick({
     tag: "button",
     type: null,
     inForm: true,
@@ -177,4 +176,19 @@ test("el foco perdido y la serie cortada se dicen con sus palabras", () => {
   assert.equal(focusFindingLabel("body"), "el foco no cae en un control");
   assert.equal(focusFindingLabel("#buy"), "foco en #buy");
   assert.match(skipReasonLabel("repeat"), /foco no cambió dos veces/);
+});
+
+test("un checkbox se puede clickear porque el segundo click lo devuelve", () => {
+  const decision = classifyClick({ tag: "input", type: "checkbox", inForm: false, accessibleName: "Acepto" });
+  assert.equal(decision.click, true);
+  if (decision.click) assert.equal(decision.toggle, true);
+});
+
+test("un checkbox tapado por el léxico destructivo no se clickea igual", () => {
+  const decision = classifyClick({ tag: "input", type: "checkbox", inForm: false, accessibleName: "Eliminar todo" });
+  assert.equal(decision.click, false);
+});
+
+test("la navegación tiene su propio motivo, no se reporta como presupuesto", () => {
+  assert.match(skipReasonLabel("navigation"), /navegó fuera de la ruta/);
 });
