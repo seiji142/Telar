@@ -5,6 +5,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import type {
   AxeViolation,
   ConsoleEvent,
+  DiscoveryReport,
   FlowDiagnostics,
   FlowStep,
   MobileCheckItem,
@@ -16,6 +17,9 @@ import type {
   VisualIssue,
 } from "@/db/schema";
 import { resolveBrowser } from "@/lib/browser";
+import { classifyClick } from "@/lib/discovery/click-policy";
+import { skipReasonLabel } from "@/lib/discovery/labels";
+import { expandDiscovery, replayProbe, readClickTarget, type ProbeReplay } from "@/lib/discovery/runtime";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
   chooseEvidenceViewport,
@@ -131,6 +135,7 @@ interface ViewportRun {
   beforePath: string | null;
   afterPath: string | null;
   durationMs: number;
+  discovery: DiscoveryReport | null;
 }
 
 async function runViewport(
@@ -242,6 +247,11 @@ async function runViewport(
   let afterPath: string | null = null;
   let axeRuns = 0;
   let lastMeasurement: StepMeasurement | undefined;
+  let restAxeCaptured = false;
+  let restAxeSignatures: string[] = [];
+  let discoveryHandled = false;
+  let worstReplay: ProbeReplay | null = null;
+  let discoveryReport: DiscoveryReport | null = null;
 
   /**
    * Snapshot of the page right after a step changed it. The final measurement
@@ -256,9 +266,14 @@ async function runViewport(
       axeRuns += 1;
       try {
         const violations = await runAxe(page, viewport.name);
-        seriousAxe = violations.filter(
+        const serious = violations.filter(
           (violation) => violation.impact === "critical" || violation.impact === "serious"
-        ).length;
+        );
+        seriousAxe = serious.length;
+        if (!restAxeCaptured) {
+          restAxeSignatures = serious.map((violation) => `${violation.ruleId} ${violation.selector}`);
+          restAxeCaptured = true;
+        }
       } catch {
         axeSkipped = true;
       }
@@ -278,6 +293,58 @@ async function runViewport(
 
   for (const [index, step] of input.flow.steps.entries()) {
     const stepStartedAt = Date.now();
+
+    if (step.action === "discover" || step.origin === "discovered") {
+      if (!discoveryHandled) {
+        if (failure) {
+          steps.push({
+            ...step,
+            status: "FALLIDO",
+            errorMsg: "Bloqueado por paso anterior",
+            durationMs: 0,
+          });
+        } else {
+          const rest = steps.find((candidate) => candidate.action === "goto")?.measurement;
+          const returnUrl = input.flow.steps.find((candidate) => candidate.action === "goto")?.value
+            || joinRouteUrl(base, input.flow.route);
+          const expanded = await expandDiscovery({
+            page,
+            files: input.files,
+            priorSteps: input.flow.steps,
+            isMobile: viewport.isMobile,
+            viewport: viewport.name,
+            deviceWidth: viewport.width,
+            viewportHeight: viewport.height,
+            returnUrl,
+            restOverflowPx: rest?.overflowPx ?? 0,
+            restTapTargets: rest?.tapTargetViolations ?? 0,
+            restAxeSignatures,
+            confirmAxe: async () => {
+              if (axeRuns >= MAX_STEP_AXE_RUNS) return { serious: 0, signatures: [], skipped: true };
+              axeRuns += 1;
+              try {
+                const violations = await runAxe(page, viewport.name);
+                const serious = violations.filter(
+                  (violation) => violation.impact === "critical" || violation.impact === "serious"
+                );
+                return {
+                  serious: serious.length,
+                  signatures: serious.map((violation) => `${violation.ruleId} ${violation.selector}`),
+                  skipped: false,
+                };
+              } catch {
+                return { serious: 0, signatures: [], skipped: true };
+              }
+            },
+          });
+          steps.push(...expanded.steps);
+          worstReplay = expanded.worstReplay;
+          discoveryReport = expanded.report;
+        }
+        discoveryHandled = true;
+      }
+      continue;
+    }
 
     if (failure) {
       steps.push({
@@ -331,8 +398,47 @@ async function runViewport(
         if (preferred === undefined) throw new Error("La lista no tiene opciones seleccionables.");
         await element.selectOption(preferred, { timeout: ACTION_TIMEOUT_MS });
       } else if (step.action === "click") {
+        const located = await locatorFor(page, step.selector)
+          .count()
+          .catch(() => 0);
+        if (located === 0) throw new Error(`No se encontró ${step.selector}`);
+        // A selector Playwright accepts (`text=`, `role=`) may not be valid for
+        // querySelector. Unclassifiable is not clickable: the gate refuses and
+        // says so instead of guessing.
+        const target = await page.evaluate(readClickTarget, step.selector).catch(() => null);
+        const decision = target
+          ? classifyClick({ ...target, pageOrigin: new URL(base).origin })
+          : { click: false as const, reason: "unclassified" as const };
+        if (!decision.click) {
+          steps.push({
+            ...step,
+            status: "OMITIDO",
+            skipReason: "not-safe",
+            errorMsg: target
+              ? skipReasonLabel("not-safe")
+              : "no se pudo clasificar el destino; no se clickea",
+            durationMs: Date.now() - stepStartedAt,
+          });
+          continue;
+        }
+        const urlBefore = page.url();
         await locatorFor(page, step.selector).click({ timeout: ACTION_TIMEOUT_MS });
         await settle(page);
+        if (navigatedAway(urlBefore, page.url())) {
+          await page.goto(urlBefore, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
+          steps.push({
+            ...step,
+            status: "OMITIDO",
+            skipReason: "not-safe",
+            errorMsg: "navegó fuera de la ruta; se volvió con goto",
+            durationMs: Date.now() - stepStartedAt,
+          });
+          continue;
+        }
+        // Playwright leaves the pointer on the element it clicked. That residue
+        // opens hover-only states which then get attributed to the click.
+        await page.mouse.move(1, 1).catch(() => undefined);
+        await page.waitForTimeout(120);
         measurement = await measureAfterStep();
       } else if (step.action === "hover") {
         await locatorFor(page, step.selector).hover({ timeout: ACTION_TIMEOUT_MS });
@@ -407,6 +513,7 @@ async function runViewport(
   if (!beforePath) {
     beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
   }
+  if (worstReplay) await replayProbe(page, worstReplay);
   afterPath = await capture(page, screens, input.flow.code, "despues", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
@@ -445,7 +552,18 @@ async function runViewport(
     beforePath,
     afterPath,
     durationMs: Date.now() - startedAt,
+    discovery: discoveryReport,
   };
+}
+
+function navigatedAway(before: string, after: string): boolean {
+  try {
+    const left = new URL(before);
+    const right = new URL(after);
+    return left.origin !== right.origin || left.pathname !== right.pathname;
+  } catch {
+    return false;
+  }
 }
 
 async function capture(
@@ -651,14 +769,20 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
   const stepIsSource = Boolean(
     worstStep?.measurement && stepOverflowPx > 0 && stepOverflowPx >= pageOverflowPx
   );
-  const offender = stepIsSource
-    ? {
-        selector: worstStep!.measurement!.offenderSelector ?? "",
-        tag: worstStep!.measurement!.offenderTag ?? "",
-      }
-    : mobile.offender
-      ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
+  // A step without an owner is not evidence: falling back to the mobile
+  // offender is honest, inventing one from an empty selector is not.
+  const stepOffender =
+    stepIsSource && (worstStep!.measurement!.offenderSelector || worstStep!.measurement!.offenderTag)
+      ? {
+          selector: worstStep!.measurement!.offenderSelector ?? "",
+          tag: worstStep!.measurement!.offenderTag ?? "",
+        }
       : null;
+  const offender =
+    stepOffender ??
+    (mobile.offender
+      ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
+      : null);
 
   const layoutRoot = findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
@@ -777,12 +901,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       rootFile: layoutRoot?.filePath ?? failingFile?.filePath,
       errorLine: layoutRoot?.line ?? failingFile?.line,
       errorSnippet: layoutRoot?.snippet ?? failingFile?.snippet ?? failed?.message,
-      desktopStatus:
-        desktop.failure || desktop.assertFailure
-          ? "FALLIDO"
-          : desktop.overflowPx > 0
-            ? "ADVERTENCIA"
-            : "OK",
+      desktopStatus: desktopVerdict(desktop),
+      discovery: mergeDiscovery(desktop.discovery, mobile.discovery),
       consoleErrors: dedupeConsole([...desktop.consoleErrors, ...mobile.consoleErrors]).slice(0, 8),
       networkEvents: [...mobile.networkEvents].slice(0, 12),
       domMutations: [],
@@ -869,10 +989,37 @@ function buildMobileChecks(run: ViewportRun): MobileCheckItem[] {
   ];
 }
 
+function desktopVerdict(run: ViewportRun): "OK" | "ADVERTENCIA" | "FALLIDO" {
+  const stepOverflow = run.steps.reduce((max, step) => Math.max(max, step.measurement?.overflowPx ?? 0), 0);
+  const stepAxe = run.steps.some((step) => (step.measurement?.seriousAxe ?? 0) > 0);
+  if (run.failure || run.assertFailure) return "FALLIDO";
+  if (stepOverflow > 0 || run.overflowPx > 0 || stepAxe) return "ADVERTENCIA";
+  return "OK";
+}
+
+function mergeDiscovery(
+  desktop: DiscoveryReport | null,
+  mobile: DiscoveryReport | null
+): DiscoveryReport | undefined {
+  const items = [...(desktop?.items ?? []), ...(mobile?.items ?? [])];
+  if (items.length === 0) return undefined;
+  return {
+    tested: items.filter((item) => item.outcome === "tested").length,
+    noEffect: items.filter((item) => item.outcome === "no-effect").length,
+    cut: items.filter((item) => item.outcome === "budget").length,
+    budgetExhausted: Boolean(desktop?.budgetExhausted || mobile?.budgetExhausted),
+    remaining: items.filter((item) => item.outcome === "budget").length,
+    items,
+  };
+}
+
 function mergeSteps(desktop: FlowStep[], mobile: FlowStep[]): FlowStep[] {
-  return desktop.map((step, index) => {
-    const counterpart = mobile[index];
+  const mobileById = new Map(mobile.map((step) => [step.id, step]));
+  const used = new Set<string>();
+  const merged = desktop.map((step) => {
+    const counterpart = mobileById.get(step.id);
     if (!counterpart) return step;
+    used.add(step.id);
     // OMITIDO ranks below OK: a hover that only ran on desktop keeps its
     // desktop result instead of being marked as not applicable everywhere.
     const status = worstStepStatus(step.status, counterpart.status);
@@ -887,10 +1034,17 @@ function mergeSteps(desktop: FlowStep[], mobile: FlowStep[]): FlowStep[] {
       ...step,
       status,
       errorMsg: worst.errorMsg,
+      skipReason: worst.skipReason,
+      probeEffect: worst.probeEffect ?? step.probeEffect,
+      matchNote: worst.matchNote ?? step.matchNote,
       durationMs: Math.max(step.durationMs, counterpart.durationMs),
       ...(measurement ? { measurement } : {}),
     };
   });
+  for (const step of mobile) {
+    if (!used.has(step.id)) merged.push(step);
+  }
+  return merged;
 }
 
 function dedupeConsole(events: ConsoleEvent[]): ConsoleEvent[] {

@@ -17,6 +17,8 @@ import {
   extractStableSelectors,
 } from "@/lib/mapper-engine";
 import { verifyFlow, type VerificationEngine } from "@/lib/flow-verifier";
+import { classifySourceClick } from "@/lib/discovery/click-policy";
+import { ensureDiscoverStep } from "@/lib/discovery/plan";
 import { joinRouteUrl, resolveUrlFlowTarget } from "@/lib/route-url";
 import {
   ScanError,
@@ -517,6 +519,11 @@ export async function POST(request: Request) {
           });
           order += 1;
         } else if (selector.element === "button") {
+          const decision = classifySourceClick(
+            selector.selector,
+            routeFiles.map((file) => file.content)
+          );
+          if (!decision.click) continue;
           steps.push({
             id: `s${order}`,
             order,
@@ -526,12 +533,15 @@ export async function POST(request: Request) {
             label: `Pulsar ${selector.label}`,
             value: "",
             expected: "Mutación DOM sin errores de consola",
+            heuristicRule: "auto:click",
             status: "OK",
             durationMs: 120,
           });
           order += 1;
         }
       }
+
+      const plannedSteps = ensureDiscoverStep(steps);
 
       const flowStub = {
         id: 0,
@@ -544,7 +554,7 @@ export async function POST(request: Request) {
         humanEdited: false,
         businessRule: "",
         durationMs: 390,
-        steps,
+        steps: plannedSteps,
         diagnostics: {
           summary: `Mapeado determinista de ${route}: ${selectors.length} selectores estables extraídos de ${involvedFiles.length} archivo(s) (0 tokens IA).`,
           errorType: "none" as const,
@@ -580,7 +590,7 @@ export async function POST(request: Request) {
           humanEdited: false,
           businessRule: "",
           durationMs: flowStub.durationMs,
-          steps,
+          steps: plannedSteps,
           diagnostics: flowStub.diagnostics,
           involvedFiles,
           estimatedRepairTokens: 0,

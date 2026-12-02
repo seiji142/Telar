@@ -37,6 +37,44 @@ export interface StepMeasurement {
   axeSkipped?: boolean;
 }
 
+export type ProbeKind = "hover" | "scroll" | "click" | "tab";
+export type ProbeSource =
+  | "css-hover"
+  | "source-hover"
+  | "scroll-container"
+  | "disclosure"
+  | "document-scroll"
+  | "residual-button";
+export type SkipReason = "touch" | "absent" | "not-safe" | "budget";
+
+export interface ProbeMeta {
+  kind: ProbeKind;
+  source: ProbeSource;
+}
+
+/** What the discovery pass did and, more importantly, what it left out. */
+export interface DiscoveryItem {
+  selector: string;
+  kind: ProbeKind;
+  source: ProbeSource;
+  viewport: "desktop" | "mobile";
+  outcome: "tested" | "no-effect" | "budget" | "absent" | "not-safe" | "touch";
+  note?: string;
+  offenderSelector?: string | null;
+  filePath?: string | null;
+  line?: number | null;
+  snippet?: string | null;
+}
+
+export interface DiscoveryReport {
+  tested: number;
+  noEffect: number;
+  cut: number;
+  budgetExhausted: boolean;
+  remaining: number;
+  items: DiscoveryItem[];
+}
+
 export interface FlowStep {
   id: string;
   order: number;
@@ -50,7 +88,8 @@ export interface FlowStep {
     | "press"
     | "assert_text"
     | "assert_network"
-    | "assert_visual";
+    | "assert_visual"
+    | "discover";
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
   label: string;
@@ -63,6 +102,13 @@ export interface FlowStep {
   durationMs: number;
   errorMsg?: string;
   measurement?: StepMeasurement;
+  /** Declared steps are the human or mapper contract. Discovered steps must not block the rest. */
+  origin?: "discovered" | "declared";
+  probe?: ProbeMeta;
+  skipReason?: SkipReason;
+  /** A probe that ran but changed nothing is not OK. The UI reads this, not a green pill. */
+  probeEffect?: "changed" | "none";
+  matchNote?: string;
 }
 
 export interface NetworkEvent {
@@ -168,6 +214,7 @@ export interface FlowDiagnostics {
   mobileAudit?: MobileAuditResult;
   visualEvidence?: VisualEvidence;
   heuristicNotes?: string;
+  discovery?: DiscoveryReport;
 }
 
 export interface RepairToolCall {
