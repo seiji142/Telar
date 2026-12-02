@@ -109,6 +109,18 @@ export function WorkbenchClient({
     [notify, refreshProjectsList]
   );
 
+  // `?project=<id>` lets a scripted environment open the right project. It only
+  // changes the initial selection: everything else in the workbench stays as is.
+  // Deferred one task so the first render is not rewritten while it mounts.
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get("project"));
+    if (!Number.isInteger(requested) || requested <= 0) return;
+    if (requested === initialDetail.project.id) return;
+    if (!initialProjects.some((project) => project.id === requested)) return;
+    const timer = window.setTimeout(() => void loadProject(requested, false), 0);
+    return () => window.clearTimeout(timer);
+  }, [initialDetail.project.id, initialProjects, loadProject]);
+
   // Trigger Layer 1 deterministic full project scan (0 AI tokens)
   const handleRunMapper = async (flowId?: number) => {
     setIsMapping(true);

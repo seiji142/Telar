@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+import { resolveBrowser } from "../src/lib/browser.ts";
+import { openedContainers } from "../src/lib/discovery/delta.ts";
+import { readClippedText, readRevealedCoverage, readSnap, readUnreachableControls } from "../src/lib/discovery/page-probes.ts";
+
+const FIXTURE = path.join("tests", "fixtures", "teclado-tapado");
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+};
+
+/** Serves the fixture without starting the app: these probes only need a page. */
+async function serveFixture(): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const relative = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
+    try {
+      const body = await readFile(path.join(FIXTURE, relative));
+      response.writeHead(200, { "content-type": TYPES[path.extname(relative)] ?? "text/plain" });
+      response.end(body);
+    } catch {
+      response.writeHead(404, { "content-type": "text/plain" });
+      response.end("not found");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+// Without a binary the probes cannot run: skip instead of failing, so CI (which
+// has no Chrome) stays honest about what it did not prove.
+const resolution = resolveBrowser();
+const missing = resolution ? false : "sin navegador: resolveBrowser() devolvió null";
+const snapshotArgs = {
+  selector: '[data-testid="more-summary"]',
+  deviceWidth: 1280,
+  cap: 200,
+  scope: "parent" as const,
+};
+
+test("un control revelado y tapado se detecta sobre una página real", { skip: missing }, async () => {
+  const server = await serveFixture();
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.goto(server.url, { waitUntil: "load" });
+
+    const before = await page.evaluate(readSnap, snapshotArgs);
+    await page.locator('[data-testid="more-summary"]').click();
+    await page.waitForTimeout(150);
+    const after = await page.evaluate(readSnap, snapshotArgs);
+
+    // The trap this test exists for: a closed <details> already reports the full
+    // width of its children, so only the height proves that something opened.
+    const beforeMore = before.nodes.find((node) => node.selector === "#more");
+    const afterMore = after.nodes.find((node) => node.selector === "#more");
+    assert.ok(beforeMore && afterMore, "el contenedor #more tiene que estar en el censo");
+    assert.equal(beforeMore.width, afterMore.width, "el ancho no distingue abierto de cerrado");
+    assert.ok((afterMore.height ?? 0) > (beforeMore.height ?? 0) + 8, "la altura tiene que crecer");
+
+    assert.deepEqual(
+      openedContainers(before.nodes, after.nodes).map((node) => node.selector),
+      ["#more"]
+    );
+
+    const findings = await page.evaluate(readRevealedCoverage, { containers: ["#more"], cap: 3 });
+    assert.deepEqual(findings, [{ selector: "#buy", coveredBy: ".overlay", inViewport: true }]);
+
+    // The same container clips a text: measured on the same state, not after it.
+    const clipped = await page.evaluate(readClippedText, { containers: ["#more"], cap: 3 });
+    assert.deepEqual(clipped, [{ selector: ".clipped", excessPx: clipped[0]?.excessPx }]);
+    assert.ok((clipped[0]?.excessPx ?? 0) > 60, "el texto tiene que sobrar de verdad");
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test("el control con tabindex negativo se reporta y el alcanzable no", { skip: missing }, async () => {
+  const server = await serveFixture();
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.goto(server.url, { waitUntil: "load" });
+
+    const unreachable = await page.evaluate(readUnreachableControls, 5);
+    assert.ok(unreachable.includes('[data-testid="skipped"]'), "el control con tabindex=-1 tiene que aparecer");
+    assert.ok(!unreachable.includes("#buy"), "un control alcanzable no se reporta");
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});

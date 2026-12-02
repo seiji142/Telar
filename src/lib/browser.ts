@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
 
@@ -22,14 +22,33 @@ const PATH_CANDIDATES = [
 ];
 
 /**
+ * A directory can carry the binary's name: the Chrome for Testing layout keeps
+ * `chrome-headless-shell.exe` inside a folder called `chrome-headless-shell`.
+ * Accepting the folder hands Playwright a path it cannot spawn, the launch
+ * fails with ENOENT and the run falls back to the static heuristic while still
+ * reporting OK and zero violations, so the failure looks like a clean page.
+ *
+ * `statSync` follows symlinks and throws on a broken one or a permission error:
+ * both mean "not a usable binary", never "assume it is".
+ */
+function isExecutableFile(candidate: string): boolean {
+  try {
+    return statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Finds the Chromium binary without hardcoding a machine-specific path.
  * Order: explicit env var, then PATH, then whatever Playwright bundles.
- * Returns null when nothing usable exists, so callers can fall back.
+ * Only regular files are accepted; returns null when nothing usable exists, so
+ * callers can fall back.
  */
 export function resolveBrowser(): BrowserResolution | null {
   for (const name of ENV_VARIABLES) {
     const candidate = process.env[name]?.trim();
-    if (candidate && existsSync(candidate)) {
+    if (candidate && isExecutableFile(candidate)) {
       return { executablePath: candidate, source: `env:${name}` };
     }
   }
@@ -38,7 +57,7 @@ export function resolveBrowser(): BrowserResolution | null {
   for (const binary of PATH_CANDIDATES) {
     for (const dir of pathDirs) {
       const candidate = path.join(dir, binary);
-      if (existsSync(candidate)) {
+      if (isExecutableFile(candidate)) {
         return { executablePath: candidate, source: "PATH" };
       }
     }
@@ -46,7 +65,7 @@ export function resolveBrowser(): BrowserResolution | null {
 
   try {
     const bundled = chromium.executablePath();
-    if (bundled && existsSync(bundled)) {
+    if (bundled && isExecutableFile(bundled)) {
       return { executablePath: bundled, source: "playwright-bundled" };
     }
   } catch {

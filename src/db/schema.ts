@@ -21,10 +21,89 @@ export interface ExtractedSelector {
   line: number;
 }
 
+/**
+ * What the page looked like right after a step that changed the DOM. Without
+ * it, an overflow that only exists while a tooltip is open is measured after
+ * the tooltip closed and reads as a clean page.
+ */
+export interface StepMeasurement {
+  viewport: "desktop" | "mobile";
+  overflowPx: number;
+  offenderSelector: string | null;
+  offenderTag: string | null;
+  seriousAxe: number;
+  tapTargetViolations: number;
+  /** The per-run axe cap was reached, so this step has no accessibility data. */
+  axeSkipped?: boolean;
+}
+
+export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus" | "text";
+export type ProbeSource =
+  | "css-hover"
+  | "source-hover"
+  | "scroll-container"
+  | "disclosure"
+  | "document-scroll"
+  | "residual-button"
+  | "keyboard-tab"
+  | "covered-control"
+  | "unreachable-control"
+  | "clipped-text";
+export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable" | "navigation";
+
+export interface ProbeMeta {
+  kind: ProbeKind;
+  source: ProbeSource;
+}
+
+/** What the discovery pass did and, more importantly, what it left out. */
+export interface DiscoveryItem {
+  selector: string;
+  kind: ProbeKind;
+  source: ProbeSource;
+  viewport: "desktop" | "mobile";
+  outcome:
+    | "tested"
+    | "no-effect"
+    | "budget"
+    | "absent"
+    | "not-safe"
+    | "touch"
+    | "not-applicable"
+    | "navigation"
+    | "repeat";
+  note?: string;
+  offenderSelector?: string | null;
+  filePath?: string | null;
+  line?: number | null;
+  snippet?: string | null;
+}
+
+export interface DiscoveryReport {
+  tested: number;
+  noEffect: number;
+  cut: number;
+  budgetExhausted: boolean;
+  remaining: number;
+  items: DiscoveryItem[];
+}
+
 export interface FlowStep {
   id: string;
   order: number;
-  action: "goto" | "fill" | "click" | "select" | "assert_text" | "assert_network" | "assert_visual";
+  action:
+    | "goto"
+    | "fill"
+    | "click"
+    | "select"
+    | "hover"
+    | "scroll"
+    | "press"
+    | "assert_text"
+    | "assert_network"
+    | "assert_visual"
+    | "inspect"
+    | "discover";
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
   label: string;
@@ -32,9 +111,18 @@ export interface FlowStep {
   fieldType?: string;
   heuristicRule?: string;
   expected?: string;
-  status: "OK" | "ADVERTENCIA" | "FALLIDO";
+  /** `OMITIDO`: the step does not apply to this viewport (hover on touch). */
+  status: "OK" | "ADVERTENCIA" | "FALLIDO" | "OMITIDO";
   durationMs: number;
   errorMsg?: string;
+  measurement?: StepMeasurement;
+  /** Declared steps are the human or mapper contract. Discovered steps must not block the rest. */
+  origin?: "discovered" | "declared";
+  probe?: ProbeMeta;
+  skipReason?: SkipReason;
+  /** A probe that ran but changed nothing is not OK. The UI reads this, not a green pill. */
+  probeEffect?: "changed" | "none";
+  matchNote?: string;
 }
 
 export interface NetworkEvent {
@@ -140,6 +228,26 @@ export interface FlowDiagnostics {
   mobileAudit?: MobileAuditResult;
   visualEvidence?: VisualEvidence;
   heuristicNotes?: string;
+  discovery?: DiscoveryReport;
+  /**
+   * Stage 4: the probe a repair aimed at, measured again by the verification.
+   * It lives here because `repair_runs` has no free JSON column and because the
+   * panel must survive a refresh, not only the request that produced it.
+   */
+  probeRecheck?: ProbeRecheck | null;
+}
+
+/** The probe that motivated a repair, re-measured on the persisted flow. */
+export interface ProbeRecheck {
+  stepId: string;
+  selector: string;
+  kind: string;
+  beforeStatus: FlowStep["status"];
+  afterStatus: FlowStep["status"] | "absent";
+  beforeOverflowPx: number;
+  afterOverflowPx: number;
+  /** False when the probe disappeared: a missing probe proves nothing. */
+  resolved: boolean;
 }
 
 export interface RepairToolCall {

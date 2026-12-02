@@ -7,8 +7,82 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 | Fecha | Lección | Etiqueta | Destino |
 |-------|---------|----------|---------|
-| _(vacío)_ | | | |
+| 2026-12-01 | Verificar la URL efectiva guardada, medir el viewport CSS real y no tapar overflow con `overflow: hidden`. | REPLAN | Próximo spec / `.ai/context.md` |
+| 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | Próximo spec / `.ai/context.md` |
+| 2026-12-02 | Un test que no falla contra el código viejo no prueba nada: restaurá el bug, mirá el rojo y volvé. | REPLAN | Próximo spec |
+| 2026-12-02 | El puntero de Playwright queda sobre lo último que clickeaste: parkealo antes de medir o el hover residual enmascara o atribuye el efecto. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | Un `<details>` cerrado conserva el ancho de sus hijos: "¿apareció algo?" se mide en alto, no en ancho. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | `page.evaluate` serializa solo la función: un helper de módulo muere en el build de producción y no en `next dev`. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | La evidencia visual se mide con un número pero no decide: un tooltip correcto también cambia píxeles. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | El veredicto del flujo no prueba el probe: re-medí el mismo `id` antes de decir que un parche sirvió. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
 
 ## Entradas
 
-_(sin merges registrados aún)_
+### 2026-12-02 — Texto recortado: la tercera medida de la etapa 2
+
+- **Cambió:** el descubrimiento reporta texto que no entra en su caja (`scrollWidth > clientWidth`) dentro de los contenedores que el probe abrió, con el exceso en píxeles y la regla que lo causa.
+- **Por qué:** §2 del diseño la pedía como medida de experiencia de la etapa 2 y nunca se había implementado; el spec de la etapa 2 la listaba en alcance. Era la última promesa del documento sin código.
+- **Fix:** `readClippedText` en las page functions; solo nodos con texto propio, solo visibles, y se excluye `overflow-x: auto|scroll` porque eso es una región scrolleable y no un texto recortado. Se busca solo en los contenedores que abrió el probe: el recorte que ya estaba no lo causó este probe.
+- **Medido:** fixture `teclado-tapado` → `.clipped` en `style.css:47`, en desktop y mobile, con el flujo en `ADVERTENCIA`; `qa-demo-shop` sigue 4/4 `OK` con 0 axe (la medida no marca apps sanas). 128 tests.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` — §1 (toggles), §2 (las tres medidas y la que se rechazó), §4 (tabs), §6 (contrato del probe), §7 (diff implementado) y el conteo de tests.
+- **REPLAN:** el documento y el código dicen lo mismo. Nada pendiente del plan.
+
+### 2026-12-02 — Correcciones de la revisión humana
+
+- **Cambió:** un 4xx o una excepción que dispara un probe descubierto ya no hunde el flujo en `FALLIDO`; queda `ADVERTENCIA` en el probe y el flujo sigue su propia escalera. La etiqueta de capturas dice "diff real" y no "pixelmatch". Un control inalcanzable ya no se acusa a sí mismo como offender.
+- **Por qué:** el humano eligió la escalera ("un probe es un experimento, no el recorrido del usuario") y su revisión con capturas mostró las dos etiquetas mintiendo: nombraba una librería que no se usa y un offender que no existe.
+- **Fix:** el runner guarda los contadores justo antes del descubrimiento y el veredicto solo recibe el crecimiento de los pasos declarados; el rechequeo del probe se persiste en `flow.diagnostics` y se muestra en el panel del reparador.
+- **Medido:** fixture `huecos` pasa de `FALLIDO` a `ADVERTENCIA` con `#noisy` todavía `ADVERTENCIA` y su nota; `teclado-tapado` igual; `qa-demo-shop` 4/4 `OK`, 0 axe. 128 tests.
+- **REPLAN:** spec de la etapa 2 aceptado por el humano ("ok") con su revisión registrada en §7.
+
+### 2026-12-02 — Descubrimiento etapas 3 y 4, y los huecos de la etapa 1
+
+- **Cambió:** el diff de píxeles deja de ser `null` y se calcula sobre las capturas reales; una reparación reporta si el probe que la motivó quedó resuelto; el probe paga sus propias excepciones y 4xx; los toggles se clickean ida y vuelta; la navegación tiene motivo propio.
+- **Por qué:** la UI mostraba un par de PNG sin decir si diferían, el veredicto del flujo podía declarar éxito con el probe original intacto, y tres comportamientos del diseño (§2, §3, C6) seguían sin medir.
+- **Fix:** `diffCapturedPngs` con `sharp` sobre los archivos; `targetProbe`/`recheckProbe` emparejan por id de paso; `signalDelta` carga al probe solo el crecimiento de los contadores; el censo incluye toggles y la política los permite con verificación de vuelta; `SkipReason: "navigation"`.
+- **Medido:** fixture `huecos` → `.accept` clickeado y devuelto, `#noisy` en `ADVERTENCIA` con "2 errores · 1 request 4xx" propios; fixture `interacciones` → `runtime-nav` `OMITIDO navigation` y diff real 8,5 %; reparación real → probe de 1149 px a 0 con `resolved: true`; `qa-demo-shop` 4/4 `OK`, 0 axe, diffs 0-3,7 %. `npm run test` 126/126.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` §Estado de implementación.
+- **REPLAN:** spec vigente y completo. Próxima tarea pendiente de spec: el entorno de verificación (borrador en `docs/specs/entorno-de-verificacion.md`).
+
+### 2026-12-02 — Descubrimiento etapa 2: teclado y tapado
+
+- **Cambió:** el descubrimiento suma una serie de 8 Tabs por flujo (solo desktop), la detección de controles tapados por un overlay y la de controles visibles que Tab nunca alcanza. Los tres hallazgos entran al veredicto como `ADVERTENCIA`, nunca `FALLIDO`.
+- **Por qué:** un control que existe, no desborda y no se puede alcanzar ni ver daba verde. Era el hueco que el diseño reservaba para la etapa 2 ("recién acá la experiencia tiene una medida que no es overflow").
+- **Fix:** `readRevealedCoverage` hit-testea el centro de los controles dentro de los contenedores que crecieron de alto; `readUnreachableControls` marca los `tabindex` negativos visibles; `openedContainers` reemplaza al delta por ancho, que no ve un `<details>` abrirse. Toda page function quedó autocontenida.
+- **Medido:** fixture `ADVERTENCIA` con `#buy` tapado por `.overlay` (`style.css:24`) e `[data-testid="skipped"]` inalcanzable (`index.html:6`), 8,3 s; `qa-demo-shop` 4/4 `OK`, 0 axe, 24,9 s de reloj contra el techo de ~60 s de C2, con 3-4 paradas de Tab por flujo. `npm run test` 110/110.
+- **Spec actualizado:** `docs/specs/descubrimiento-teclado-tapado.md` — §5 D4 corregido por medición, §7 con el criterio medido y §8 con las tres lecciones.
+- **REPLAN:** spec vigente. Quedan las etapas 3 y 4, más los tres huecos de la 0-1. El criterio de §7 espera confirmación humana en el chat.
+
+### 2026-12-02 — Descubrimiento automático de interacciones (etapas 0-1) y arreglo de I-4
+
+- **Cambió:** el mapeador deja de depender de pasos declarados. Una política pura filtra los clicks y un marcador `discover` se expande en la corrida a probes de hover, scroll y click residual, con censo en runtime, presupuesto de 2,5 s por viewport y la lista de qué no se probó. `resolveBrowser` pasa a exigir un archivo.
+- **Por qué:** sin política, cada `button` mapeado se clickeaba sin filtro (§3 del diseño: el riesgo vivo corría antes de que existiera el descubrimiento), y un defecto que solo existe con un hover o un scroll activo era invisible al motor. I-4 hacía que un directorio del `PATH` se tomara como navegador y el mapa mintiera `OK` en 390 ms.
+- **Fix:** `src/lib/discovery/` (click-policy, ranker, delta, plan, runtime, labels) más la integración en `playwright-runner.ts`; el offender sale del delta del censo y no de `main`, y el puntero se aparca antes de cada snapshot. `isExecutableFile` con `statSync` en las tres fuentes del binario.
+- **Medido:** fixture de interacciones → `ADVERTENCIA` con hover `.row` → `.tooltip` (`style.css:43`) y scroll → `.late` (`style.css:75`), `unsafe-submit` `OMITIDO not-safe` en ambos viewports, 12,3 s; `qa-demo-shop` 4/4 `OK`, 0 axe, 23,7–24,4 s contra el techo de ~60 s de C2; `npm run test` 106/106. Sin `QA_BROWSER_PATH`: 6,1 s de Chromium real en vez de 390 ms de heurística.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` — numeración de etapas corregida, tabs del presupuesto marcados como etapa 2, y §Estado de implementación con los huecos.
+- **REPLAN:** spec vigente. Quedan las etapas 2, 3 y 4, más tres huecos dentro de 0-1 (§2 excepciones y 4xx por probe, §3 toggles, C6 sin corrida medida). Próxima tarea: etapa 2 (teclado y tapado), spec en §8 y §7 del mismo documento.
+
+### 2026-12-01 — Verificación honesta en la UI
+
+- **Cambió:** "Guardar y verificar" corre el flujo en Chromium como "Probar" (antes llamaba al evaluador determinista y fabricaba `OK`); la pestaña de capturas muestra el par del viewport donde se midió el defecto (antes siempre mobile).
+- **Por qué:** I-2 e I-3. El botón prometía verificación sin ejecutar nada, y con un defecto solo-desktop las dos capturas mobile eran idénticas frente a un veredicto `FALLIDO`.
+- **Fix:** `PATCH /api/flows/:id` con `rerun` llama a `verifyFlow` y, si cae a la heurística, lo dice en el resumen; el runner elige el viewport de la evidencia con `chooseEvidenceViewport` y la UI pide `?viewport=`.
+- **Medido:** flujo 46 → PATCH 5.9 s y `FALLIDO` con evidencia desktop; snapshots desktop 10.024/11.849 bytes contra 25.866 mobile; `qa-demo-shop` 4/4 `OK`. `npm run test` 91/91.
+- **REPLAN:** ninguna lección nueva; la regla "medir el viewport donde ocurrió el defecto" ya está en el índice.
+
+### 2026-12-01 — Interacciones declaradas y aserciones reales
+
+- **Cambió:** `hover`, `scroll` y `press` se ejecutan de verdad; cada paso que muta el DOM deja una medición (overflow, offender, axe, tap targets) y el diagnóstico apunta al paso que la produjo. `assert_text`, `assert_network` y `assert_visual` ahora comparan de verdad y fallan cerrado ante una expresión que no entienden.
+- **Por qué:** los flujos pasivos solo veían lo que aparece al cargar, y tres acciones decían "verificar" y devolvían `OK` sin comparar nada (I-1).
+- **Fix:** el paso es la fuente del overflow cuando empata con la medición final (el puntero queda sobre el elemento); un `assert_visual` fallido reporta `visual_layout` en vez de `logic_calculation`.
+- **Spec actualizado:** `docs/specs/interacciones-declaradas.md` §8 (lecciones) y §9 (log L4-L7).
+- **REPLAN:** spec vigente. Próxima tarea pendiente de spec: decidir si la reparación corre sobre la carpeta real o una copia.
+
+### 2026-12-01 — Reparación Groq y diagnóstico de overflow
+
+- **Cambió:** reparación con Groq más resistente a límites, uso real por turno, ventanas de archivo acotadas y diagnóstico de overflow que apunta a la regla CSS responsable.
+- **Por qué:** las reparaciones abortaban o adivinaban la causa; el flujo real quedó `OK` con 0 overflow, 0 axe y 0 tap targets.
+- **Fix:** reintentos 429 con headers, selector de contenedor por ancho del documento, layout móvil real de `mini-agent` y verificación en Chromium.
+- **Spec actualizado:** `odd/tasks/traspaso-reparacion-mini-agent.md` (§Corrida real #18–#20 y §Diagnóstico de `rootFile`).
+- **REPLAN:** spec vigente válido. Próxima tarea pendiente de spec: definir acciones declaradas vs flujos pasivos y si la reparación corre sobre la carpeta real o una copia.

@@ -13,6 +13,7 @@ import type {
   RepairToolCall,
   VisualEvidence,
 } from "@/db/schema";
+import type { ProbeRecheck } from "@/lib/discovery/recheck";
 import type {
   AuditFinding,
   ImprovementTimingStage,

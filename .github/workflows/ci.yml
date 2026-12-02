@@ -36,5 +36,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      # `npm test` se agrega cuando exista suite (ver .ai/rules.md §4).
+      # The browser-driven cases skip themselves when no binary resolves, so the
+      # suite runs here without installing Chrome.
+      - run: npm run test
       - run: npm run build

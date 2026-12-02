@@ -5,6 +5,7 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import type {
   AxeViolation,
   ConsoleEvent,
+  DiscoveryReport,
   FlowDiagnostics,
   FlowStep,
   MobileCheckItem,
@@ -12,15 +13,28 @@ import type {
   NetworkEvent,
   ProjectFileRecord,
   QaFlowRecord,
+  StepMeasurement,
   VisualIssue,
 } from "@/db/schema";
 import { resolveBrowser } from "@/lib/browser";
+import { classifyClick } from "@/lib/discovery/click-policy";
+import { skipReasonLabel } from "@/lib/discovery/labels";
+import { expandDiscovery, replayProbe, readClickTarget, type ProbeReplay } from "@/lib/discovery/runtime";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import {
+  chooseEvidenceViewport,
+  evaluateAssertNetwork,
+  evaluateAssertText,
+  evaluateAssertVisual,
+  parseScrollValue,
+  worstStepStatus,
+} from "@/lib/flow-actions";
 import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
 import { screenFileName, screensDirectory } from "@/lib/screens";
+import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
 
@@ -35,6 +49,12 @@ const SETTLE_MS = 350;
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 /** WCAG 2.5.8 (AA) minimum target size; 44px is the AAA 2.5.5 figure. */
 const MIN_TAP_TARGET_PX = 24;
+/**
+ * axe is the expensive part of a per-step measurement (~0.3-0.6s each). The cap
+ * keeps a long flow bounded, and a capped step says so (`axeSkipped`) instead of
+ * reporting zero violations it never looked for.
+ */
+const MAX_STEP_AXE_RUNS = 8;
 
 export interface PlaywrightRunInput {
   flow: QaFlowRecord;
@@ -75,6 +95,20 @@ async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);
 }
 
+async function runAxe(page: Page, viewport: "desktop" | "mobile"): Promise<AxeViolation[]> {
+  const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  return analysis.violations.map((violation) => ({
+    ruleId: violation.id,
+    impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
+    wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
+    selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
+    viewport,
+    description: violation.help,
+    failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
+    helpUrl: violation.helpUrl,
+  }));
+}
+
 interface ViewportRun {
   viewport: "desktop" | "mobile";
   steps: FlowStep[];
@@ -88,15 +122,28 @@ interface ViewportRun {
   clsScore: number;
   metaViewportOk: boolean;
   failure: { stepIndex: number; message: string } | null;
+  /**
+   * A failed assertion does not block the flow: the page still works, so the
+   * remaining interactions deserve their own verdict.
+   */
+  assertFailure: { stepIndex: number; message: string } | null;
   /** 4xx/5xx and failed requests issued to the app itself. */
   sameOriginFailures: NetworkEvent[];
   /** Uncaught page exceptions, which are defects rather than logged noise. */
   uncaughtErrors: string[];
+  /**
+   * Counters captured right before discovery started. A probe is an experiment,
+   * not the user's journey: a 4xx or an exception it triggers is reported on the
+   * probe and must not sink the flow, while the same thing during a declared
+   * step still does.
+   */
+  declared: { failures: number; uncaught: number; console: number };
   /** The page rendered, but it is a stub rather than the app. */
   blankPage: boolean;
   beforePath: string | null;
   afterPath: string | null;
   durationMs: number;
+  discovery: DiscoveryReport | null;
 }
 
 async function runViewport(
@@ -203,11 +250,123 @@ async function runViewport(
 
   const steps: FlowStep[] = [];
   let failure: { stepIndex: number; message: string } | null = null;
+  let assertFailure: { stepIndex: number; message: string } | null = null;
   let beforePath: string | null = null;
   let afterPath: string | null = null;
+  let axeRuns = 0;
+  let lastMeasurement: StepMeasurement | undefined;
+  let restAxeCaptured = false;
+  let restAxeSignatures: string[] = [];
+  let discoveryHandled = false;
+  // Counters as they were before discovery: see ViewportRun.declared.
+  let declaredCounters = { failures: 0, uncaught: 0, console: 0 };
+  let worstReplay: ProbeReplay | null = null;
+  let discoveryReport: DiscoveryReport | null = null;
+
+  /**
+   * Snapshot of the page right after a step changed it. The final measurement
+   * runs once the flow is over, so an overflow that exists only while a tooltip
+   * is open would otherwise be invisible.
+   */
+  const measureAfterStep = async (): Promise<StepMeasurement> => {
+    const geometry = await measureGeometry(page, viewport.width);
+    let seriousAxe = 0;
+    let axeSkipped = false;
+    if (axeRuns < MAX_STEP_AXE_RUNS) {
+      axeRuns += 1;
+      try {
+        const violations = await runAxe(page, viewport.name);
+        const serious = violations.filter(
+          (violation) => violation.impact === "critical" || violation.impact === "serious"
+        );
+        seriousAxe = serious.length;
+        if (!restAxeCaptured) {
+          restAxeSignatures = serious.map((violation) => `${violation.ruleId} ${violation.selector}`);
+          restAxeCaptured = true;
+        }
+      } catch {
+        axeSkipped = true;
+      }
+    } else {
+      axeSkipped = true;
+    }
+    return {
+      viewport: viewport.name,
+      overflowPx: geometry.overflowPx,
+      offenderSelector: geometry.offender?.selector ?? null,
+      offenderTag: geometry.offender?.tag ?? null,
+      seriousAxe,
+      tapTargetViolations: geometry.tapTargetViolations,
+      ...(axeSkipped ? { axeSkipped: true } : {}),
+    };
+  };
 
   for (const [index, step] of input.flow.steps.entries()) {
     const stepStartedAt = Date.now();
+
+    if (step.action === "discover" || step.origin === "discovered") {
+      if (!discoveryHandled) {
+        if (failure) {
+          steps.push({
+            ...step,
+            status: "FALLIDO",
+            errorMsg: "Bloqueado por paso anterior",
+            durationMs: 0,
+          });
+        } else {
+          const rest = steps.find((candidate) => candidate.action === "goto")?.measurement;
+          const returnUrl = input.flow.steps.find((candidate) => candidate.action === "goto")?.value
+            || joinRouteUrl(base, input.flow.route);
+          // Everything counted up to here came from the declared flow. From this
+          // point on, a failure is the probe's business, not the flow's verdict.
+          const declared = {
+            failures: sameOriginFailures.length,
+            uncaught: uncaughtErrors.length,
+            console: consoleErrors.length,
+          };
+          declaredCounters = declared;
+          const expanded = await expandDiscovery({
+            page,
+            files: input.files,
+            priorSteps: input.flow.steps,
+            isMobile: viewport.isMobile,
+            viewport: viewport.name,
+            deviceWidth: viewport.width,
+            viewportHeight: viewport.height,
+            returnUrl,
+            restOverflowPx: rest?.overflowPx ?? 0,
+            restTapTargets: rest?.tapTargetViolations ?? 0,
+            restAxeSignatures,
+            signals: () => ({
+              errors: consoleErrors.length + uncaughtErrors.length,
+              failures: sameOriginFailures.length,
+            }),
+            confirmAxe: async () => {
+              if (axeRuns >= MAX_STEP_AXE_RUNS) return { serious: 0, signatures: [], skipped: true };
+              axeRuns += 1;
+              try {
+                const violations = await runAxe(page, viewport.name);
+                const serious = violations.filter(
+                  (violation) => violation.impact === "critical" || violation.impact === "serious"
+                );
+                return {
+                  serious: serious.length,
+                  signatures: serious.map((violation) => `${violation.ruleId} ${violation.selector}`),
+                  skipped: false,
+                };
+              } catch {
+                return { serious: 0, signatures: [], skipped: true };
+              }
+            },
+          });
+          steps.push(...expanded.steps);
+          worstReplay = expanded.worstReplay;
+          discoveryReport = expanded.report;
+        }
+        discoveryHandled = true;
+      }
+      continue;
+    }
 
     if (failure) {
       steps.push({
@@ -218,6 +377,20 @@ async function runViewport(
       });
       continue;
     }
+
+    // A hover is not part of the experience on a touch device. Reporting it OK
+    // would claim a check that never ran, which is the defect this feature kills.
+    if (step.action === "hover" && viewport.isMobile) {
+      steps.push({
+        ...step,
+        status: "OMITIDO",
+        errorMsg: undefined,
+        durationMs: Date.now() - stepStartedAt,
+      });
+      continue;
+    }
+
+    let measurement: StepMeasurement | undefined;
 
     try {
       if (step.action === "goto") {
@@ -230,6 +403,7 @@ async function runViewport(
         await page.goto(target, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
         await settle(page);
         beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+        measurement = await measureAfterStep();
       } else if (step.action === "fill") {
         await locatorFor(page, step.selector).fill(step.value ?? "", { timeout: ACTION_TIMEOUT_MS });
       } else if (step.action === "select") {
@@ -246,14 +420,114 @@ async function runViewport(
         if (preferred === undefined) throw new Error("La lista no tiene opciones seleccionables.");
         await element.selectOption(preferred, { timeout: ACTION_TIMEOUT_MS });
       } else if (step.action === "click") {
+        const located = await locatorFor(page, step.selector)
+          .count()
+          .catch(() => 0);
+        if (located === 0) throw new Error(`No se encontró ${step.selector}`);
+        // A selector Playwright accepts (`text=`, `role=`) may not be valid for
+        // querySelector. Unclassifiable is not clickable: the gate refuses and
+        // says so instead of guessing.
+        const target = await page.evaluate(readClickTarget, step.selector).catch(() => null);
+        const decision = target
+          ? classifyClick({ ...target, pageOrigin: new URL(base).origin })
+          : { click: false as const, reason: "unclassified" as const };
+        if (!decision.click) {
+          steps.push({
+            ...step,
+            status: "OMITIDO",
+            skipReason: "not-safe",
+            errorMsg: target
+              ? skipReasonLabel("not-safe")
+              : "no se pudo clasificar el destino; no se clickea",
+            durationMs: Date.now() - stepStartedAt,
+          });
+          continue;
+        }
+        const urlBefore = page.url();
         await locatorFor(page, step.selector).click({ timeout: ACTION_TIMEOUT_MS });
         await settle(page);
+        if (navigatedAway(urlBefore, page.url())) {
+          await page.goto(urlBefore, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
+          steps.push({
+            ...step,
+            status: "OMITIDO",
+            skipReason: "not-safe",
+            errorMsg: "navegó fuera de la ruta; se volvió con goto",
+            durationMs: Date.now() - stepStartedAt,
+          });
+          continue;
+        }
+        // Playwright leaves the pointer on the element it clicked. That residue
+        // opens hover-only states which then get attributed to the click.
+        await page.mouse.move(1, 1).catch(() => undefined);
+        await page.waitForTimeout(120);
+        measurement = await measureAfterStep();
+      } else if (step.action === "hover") {
+        await locatorFor(page, step.selector).hover({ timeout: ACTION_TIMEOUT_MS });
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "scroll") {
+        const plan = parseScrollValue(step.value);
+        if (!plan.ok) throw new Error(plan.reason);
+        const offset = plan.offset;
+        if (step.selector) {
+          await locatorFor(page, step.selector).evaluate((node, top) => {
+            const element = node as HTMLElement;
+            if (top === "bottom") element.scrollTop = element.scrollHeight;
+            else if (top === "top") element.scrollTop = 0;
+            else element.scrollTop = top;
+          }, offset);
+        } else {
+          await page.evaluate((top) => {
+            if (top === "bottom") window.scrollTo(0, document.body.scrollHeight);
+            else if (top === "top") window.scrollTo(0, 0);
+            else window.scrollTo(0, top);
+          }, offset);
+        }
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "press") {
+        const key = (step.value ?? "").trim();
+        if (!key) throw new Error("press necesita la tecla en `value` (ej. Escape, Enter, Tab).");
+        if (step.selector) {
+          await locatorFor(page, step.selector).press(key, { timeout: ACTION_TIMEOUT_MS });
+        } else {
+          await page.keyboard.press(key);
+        }
+        await settle(page);
+        measurement = await measureAfterStep();
+      } else if (step.action === "assert_text") {
+        const actual = await locatorFor(page, step.selector).innerText({ timeout: ACTION_TIMEOUT_MS });
+        const result = evaluateAssertText(actual, step.expected ?? step.value);
+        if (!result.pass) throw new Error(result.reason);
+      } else if (step.action === "assert_network") {
+        const result = evaluateAssertNetwork(
+          { events: networkEvents, failures: sameOriginFailures },
+          step.expected ?? step.value
+        );
+        if (!result.pass) throw new Error(result.reason);
+      } else if (step.action === "assert_visual") {
+        const result = evaluateAssertVisual(lastMeasurement, step.expected ?? step.value);
+        if (!result.pass) throw new Error(result.reason);
       }
 
-      steps.push({ ...step, status: "OK", errorMsg: undefined, durationMs: Date.now() - stepStartedAt });
+      if (measurement) lastMeasurement = measurement;
+      steps.push({
+        ...step,
+        status: "OK",
+        errorMsg: undefined,
+        durationMs: Date.now() - stepStartedAt,
+        ...(measurement ? { measurement } : {}),
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
-      failure = { stepIndex: index, message };
+      // A failed assertion is a finding, not a broken flow: the page still
+      // works, so the next interaction can be checked in the same run.
+      if (step.action.startsWith("assert_")) {
+        assertFailure ??= { stepIndex: index, message };
+      } else {
+        failure = { stepIndex: index, message };
+      }
       steps.push({ ...step, status: "FALLIDO", errorMsg: message, durationMs: Date.now() - stepStartedAt });
     }
   }
@@ -261,23 +535,14 @@ async function runViewport(
   if (!beforePath) {
     beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
   }
+  if (worstReplay) await replayProbe(page, worstReplay);
   afterPath = await capture(page, screens, input.flow.code, "despues", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
 
   let axe: AxeViolation[] = [];
   try {
-    const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-    axe = analysis.violations.map((violation) => ({
-      ruleId: violation.id,
-      impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
-      wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
-      selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
-      viewport: viewport.name,
-      description: violation.help,
-      failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
-      helpUrl: violation.helpUrl,
-    }));
+    axe = await runAxe(page, viewport.name);
   } catch (error) {
     consoleErrors.push({
       level: "error",
@@ -302,13 +567,26 @@ async function runViewport(
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
     failure,
+    assertFailure,
     sameOriginFailures,
     uncaughtErrors,
     blankPage: isLikelyBlank(geometry),
     beforePath,
     afterPath,
     durationMs: Date.now() - startedAt,
+    discovery: discoveryReport,
+    declared: declaredCounters,
   };
+}
+
+function navigatedAway(before: string, after: string): boolean {
+  try {
+    const left = new URL(before);
+    const right = new URL(after);
+    return left.origin !== right.origin || left.pathname !== right.pathname;
+  } catch {
+    return false;
+  }
 }
 
 async function capture(
@@ -465,39 +743,110 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const durationMs = Date.now() - startedAt;
   const failed = mobile.failure ?? desktop.failure;
-  const overflowPx = Math.max(desktop.overflowPx, mobile.overflowPx);
+  const assertFailed = mobile.assertFailure ?? desktop.assertFailure;
+  // The flow verdict follows the first failure of either kind.
+  const firstFailure = failed ?? assertFailed;
   const axeViolations = [...desktop.axe, ...mobile.axe];
   const seriousAxe = axeViolations.filter((v) => v.impact === "critical" || v.impact === "serious");
+
+  // A defect that exists only while an interaction is active is gone by the
+  // time the flow ends. The per-step snapshots are the only place it survives.
+  const measuredSteps = [...desktop.steps, ...mobile.steps].filter((step) => step.measurement);
+  const worstStep = measuredSteps.reduce<FlowStep | null>((worst, step) => {
+    if (!worst) return step;
+    return step.measurement!.overflowPx > worst.measurement!.overflowPx ? step : worst;
+  }, null);
+  const stepOverflowPx = worstStep?.measurement?.overflowPx ?? 0;
+  const stepSeriousAxe = measuredSteps.reduce((max, step) => Math.max(max, step.measurement!.seriousAxe), 0);
+
+  const pageOverflowPx = Math.max(desktop.overflowPx, mobile.overflowPx);
+  const overflowPx = Math.max(pageOverflowPx, stepOverflowPx);
+  const seriousAxeCount = Math.max(seriousAxe.length, stepSeriousAxe);
   const contrastOnly =
-    seriousAxe.length > 0 && seriousAxe.every((v) => v.ruleId === "color-contrast");
+    seriousAxeCount > 0 && seriousAxe.length > 0 && seriousAxe.every((v) => v.ruleId === "color-contrast");
 
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
-  const { status, errorType } = deriveFlowStatus({
-    stepFailed: Boolean(failed),
-    sameOriginFailures,
-    uncaughtErrors,
-    consoleErrorCount: desktop.consoleErrors.length + mobile.consoleErrors.length,
+  // The verdict only counts what the declared flow caused. A probe's 4xx or
+  // exception is reported on the probe (ADVERTENCIA) and would otherwise fail a
+  // flow for an experiment nobody asked the page to survive.
+  const declaredFailures = [
+    ...desktop.sameOriginFailures.slice(0, desktop.declared.failures),
+    ...mobile.sameOriginFailures.slice(0, mobile.declared.failures),
+  ];
+  const declaredUncaught = [
+    ...desktop.uncaughtErrors.slice(0, desktop.declared.uncaught),
+    ...mobile.uncaughtErrors.slice(0, mobile.declared.uncaught),
+  ];
+  const declaredConsoleCount =
+    Math.min(desktop.consoleErrors.length, desktop.declared.console) +
+    Math.min(mobile.consoleErrors.length, mobile.declared.console);
+  const { status: derivedStatus, errorType: derivedErrorType } = deriveFlowStatus({
+    stepFailed: Boolean(firstFailure),
+    sameOriginFailures: declaredFailures,
+    uncaughtErrors: declaredUncaught,
+    consoleErrorCount: declaredConsoleCount,
     overflowPx,
-    seriousAxeCount: seriousAxe.length,
-    contrastOnly: contrastOnly,
+    seriousAxeCount,
+    contrastOnly,
     tapTargetViolations: mobile.tapTargetViolations,
     blankPage: desktop.blankPage || mobile.blankPage,
   });
+  // Etapa 2 measures do not change the arithmetic above, but they are findings:
+  // an OK next to a covered control would be the false green this project
+  // already fixed twice.
+  const discoveryWarning = [...desktop.steps, ...mobile.steps].some(
+    (step) => step.origin === "discovered" && step.status === "ADVERTENCIA"
+  );
+  const status = discoveryWarning && derivedStatus === "OK" ? "ADVERTENCIA" : derivedStatus;
 
-  const layoutRoot = findLayoutRoot(input.files, mobile.offender);
-  const failingFile = findFailingFileFromStep(failed, input.files, input.flow.steps);
+  // A failed assert_visual is a layout verdict, not a calculation bug: the
+  // repair agent reads errorType to decide what to fix.
+  const failedAction = firstFailure
+    ? input.flow.steps[firstFailure.stepIndex]?.action
+    : undefined;
+  const errorType = failedAction === "assert_visual" && overflowPx > 0 ? "visual_layout" : derivedErrorType;
 
-  const visualIssue: VisualIssue | null =
-    overflowPx > 0 && mobile.offender
+  // The interaction snapshot wins when it is at least as large as the resting
+  // page: it carries the selector that produced it. When the pointer stays over
+  // the element, the final measurement sees the same overflow with no owner.
+  const stepIsSource = Boolean(
+    worstStep?.measurement && stepOverflowPx > 0 && stepOverflowPx >= pageOverflowPx
+  );
+  // A step without an owner is not evidence: falling back to the mobile
+  // offender is honest, inventing one from an empty selector is not.
+  const stepOffender =
+    stepIsSource && (worstStep!.measurement!.offenderSelector || worstStep!.measurement!.offenderTag)
       ? {
-          viewport: "375×812 (Mobile Chromium)",
+          selector: worstStep!.measurement!.offenderSelector ?? "",
+          tag: worstStep!.measurement!.offenderTag ?? "",
+        }
+      : null;
+  const offender =
+    stepOffender ??
+    (mobile.offender
+      ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
+      : null);
+
+  const layoutRoot = findLayoutRoot(input.files, offender);
+  const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
+
+  const overflowViewportWidth =
+    stepIsSource && worstStep?.measurement?.viewport === "desktop" ? 1280 : 375;
+  const visualIssue: VisualIssue | null =
+    overflowPx > 0 && offender
+      ? {
+          viewport: stepIsSource
+            ? `${worstStep!.measurement!.viewport} · paso ${worstStep!.order} (${worstStep!.action})`
+            : "375×812 (Mobile Chromium)",
           kind: "overflow",
-          selector: mobile.offender.selector,
+          selector: offender.selector,
           metric: "documentElement.scrollWidth",
-          expected: "≤ 375px",
-          measured: `${375 + overflowPx}px (+${overflowPx}px)`,
-          details: `${mobile.offender.tag} mide ${mobile.offender.widthPx}px y excede el viewport móvil.`,
+          expected: `≤ ${overflowViewportWidth}px`,
+          measured: `${overflowViewportWidth + overflowPx}px (+${overflowPx}px)`,
+          details: stepIsSource
+            ? `${offender.tag || offender.selector} excede el viewport en el estado que deja el paso ${worstStep!.order} (${worstStep!.label}).`
+            : `${offender.tag} mide ${mobile.offender?.widthPx ?? "?"}px y excede el viewport móvil.`,
         }
       : null;
 
@@ -523,11 +872,21 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
   const summary = buildSummary({
     flow: input.flow,
     status,
-    failed,
+    failed: firstFailure,
     overflowPx,
-    offender: mobile.offender,
+    offender,
     layoutRoot,
     seriousAxe,
+    seriousAxeCount,
+    stepContext:
+      stepIsSource && worstStep
+        ? {
+            order: worstStep.order,
+            label: worstStep.label,
+            action: worstStep.action,
+            viewport: worstStep.measurement!.viewport,
+          }
+        : null,
     axeViolations,
     sameOriginFailures,
     uncaughtErrors,
@@ -537,20 +896,33 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     durationMs,
   });
 
+  // The evidence pair must show the viewport where the defect was measured.
+  // A hover-only overflow is invisible in the mobile pair: the interaction does
+  // not exist on touch, so both frames are the same resting page.
+  const evidenceViewport = chooseEvidenceViewport({
+    stepViewport: stepIsSource ? worstStep!.measurement!.viewport : null,
+    desktopOverflowPx: desktop.overflowPx,
+    mobileOverflowPx: mobile.overflowPx,
+  });
+  const evidenceRun = evidenceViewport === "desktop" ? desktop : mobile;
+  // Evidence only: the number says how much the page changed between the two
+  // captures. It never moves the verdict — an open tooltip changes pixels too.
+  const pixelDiff = await diffCapturedPngs(evidenceRun.beforePath, evidenceRun.afterPath);
+
   const evidence = {
     sceneKey: `live-${input.flow.code.toLowerCase()}`,
-    viewport: "mobile" as const,
-    dimensions: "375×812",
+    viewport: evidenceViewport,
+    dimensions: evidenceViewport === "desktop" ? "1280×720" : "375×812",
     // The UI consumes these through /api/snapshots, which serves the real file
     // from disk and falls back to the synthesized PNG when missing.
     beforePath: input.flow.id > 0 ? `/api/snapshots/${input.flow.id}/before.png` : "",
-    afterPath: input.flow.id > 0 && mobile.afterPath ? `/api/snapshots/${input.flow.id}/after.png` : null,
-    hasBeforeCapture: Boolean(mobile.beforePath),
-    hasAfterCapture: Boolean(mobile.afterPath),
+    afterPath: input.flow.id > 0 && evidenceRun.afterPath ? `/api/snapshots/${input.flow.id}/after.png` : null,
+    hasBeforeCapture: Boolean(evidenceRun.beforePath),
+    hasAfterCapture: Boolean(evidenceRun.afterPath),
     beforeCapturedAt: new Date().toISOString(),
-    afterCapturedAt: mobile.afterPath ? new Date().toISOString() : null,
-    pixelDiffPercent: null,
-    changedPixels: null,
+    afterCapturedAt: evidenceRun.afterPath ? new Date().toISOString() : null,
+    pixelDiffPercent: pixelDiff?.pixelDiffPercent ?? null,
+    changedPixels: pixelDiff?.changedPixels ?? null,
     captionBefore: `Captura real de ${input.flow.route} antes de ejecutar el flujo.`,
     captionAfter: `Captura real de ${input.flow.route} al terminar el flujo.`,
   };
@@ -576,7 +948,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       rootFile: layoutRoot?.filePath ?? failingFile?.filePath,
       errorLine: layoutRoot?.line ?? failingFile?.line,
       errorSnippet: layoutRoot?.snippet ?? failingFile?.snippet ?? failed?.message,
-      desktopStatus: desktop.failure ? "FALLIDO" : desktop.overflowPx > 0 ? "ADVERTENCIA" : "OK",
+      desktopStatus: desktopVerdict(desktop),
+      discovery: mergeDiscovery(desktop.discovery, mobile.discovery),
       consoleErrors: dedupeConsole([...desktop.consoleErrors, ...mobile.consoleErrors]).slice(0, 8),
       networkEvents: [...mobile.networkEvents].slice(0, 12),
       domMutations: [],
@@ -663,19 +1036,65 @@ function buildMobileChecks(run: ViewportRun): MobileCheckItem[] {
   ];
 }
 
+function desktopVerdict(run: ViewportRun): "OK" | "ADVERTENCIA" | "FALLIDO" {
+  const stepOverflow = run.steps.reduce((max, step) => Math.max(max, step.measurement?.overflowPx ?? 0), 0);
+  const stepAxe = run.steps.some((step) => (step.measurement?.seriousAxe ?? 0) > 0);
+  if (run.failure || run.assertFailure) return "FALLIDO";
+  // A covered control or a lost focus does not overflow and does not trip axe,
+  // but it is a measured defect: the verdict cannot call it OK.
+  const discoveryWarning = run.steps.some((step) => step.origin === "discovered" && step.status === "ADVERTENCIA");
+  if (stepOverflow > 0 || run.overflowPx > 0 || stepAxe || discoveryWarning) return "ADVERTENCIA";
+  return "OK";
+}
+
+function mergeDiscovery(
+  desktop: DiscoveryReport | null,
+  mobile: DiscoveryReport | null
+): DiscoveryReport | undefined {
+  const items = [...(desktop?.items ?? []), ...(mobile?.items ?? [])];
+  if (items.length === 0) return undefined;
+  return {
+    tested: items.filter((item) => item.outcome === "tested").length,
+    noEffect: items.filter((item) => item.outcome === "no-effect").length,
+    cut: items.filter((item) => item.outcome === "budget").length,
+    budgetExhausted: Boolean(desktop?.budgetExhausted || mobile?.budgetExhausted),
+    remaining: items.filter((item) => item.outcome === "budget").length,
+    items,
+  };
+}
+
 function mergeSteps(desktop: FlowStep[], mobile: FlowStep[]): FlowStep[] {
-  const rank = { OK: 0, ADVERTENCIA: 1, FALLIDO: 2 } as const;
-  return desktop.map((step, index) => {
-    const counterpart = mobile[index];
+  const mobileById = new Map(mobile.map((step) => [step.id, step]));
+  const used = new Set<string>();
+  const merged = desktop.map((step) => {
+    const counterpart = mobileById.get(step.id);
     if (!counterpart) return step;
-    const worst = rank[counterpart.status] > rank[step.status] ? counterpart : step;
+    used.add(step.id);
+    // OMITIDO ranks below OK: a hover that only ran on desktop keeps its
+    // desktop result instead of being marked as not applicable everywhere.
+    const status = worstStepStatus(step.status, counterpart.status);
+    const worst = status !== step.status ? counterpart : step;
+    // Keep the measurement that found the most: a mobile-only overflow must not
+    // be hidden by a clean desktop run of the same step.
+    const measurement =
+      (counterpart.measurement?.overflowPx ?? -1) > (step.measurement?.overflowPx ?? -1)
+        ? counterpart.measurement
+        : step.measurement;
     return {
       ...step,
-      status: worst.status,
+      status,
       errorMsg: worst.errorMsg,
+      skipReason: worst.skipReason,
+      probeEffect: worst.probeEffect ?? step.probeEffect,
+      matchNote: worst.matchNote ?? step.matchNote,
       durationMs: Math.max(step.durationMs, counterpart.durationMs),
+      ...(measurement ? { measurement } : {}),
     };
   });
+  for (const step of mobile) {
+    if (!used.has(step.id)) merged.push(step);
+  }
+  return merged;
 }
 
 function dedupeConsole(events: ConsoleEvent[]): ConsoleEvent[] {
@@ -695,9 +1114,11 @@ function buildSummary(params: {
   status: PlaywrightRunResult["status"];
   failed: { stepIndex: number; message: string } | null;
   overflowPx: number;
-  offender: { selector: string; widthPx: number } | null;
+  offender: { selector: string; tag?: string; widthPx?: number } | null;
   layoutRoot: { filePath: string; line: number; snippet: string } | null;
   seriousAxe: AxeViolation[];
+  seriousAxeCount: number;
+  stepContext: { order: number; label: string; action: string; viewport: string } | null;
   axeViolations: AxeViolation[];
   sameOriginFailures: NetworkEvent[];
   uncaughtErrors: string[];
@@ -714,6 +1135,8 @@ function buildSummary(params: {
     offender,
     layoutRoot,
     seriousAxe,
+    seriousAxeCount,
+    stepContext,
     axeViolations,
     sameOriginFailures,
     uncaughtErrors,
@@ -751,12 +1174,17 @@ function buildSummary(params: {
     const origin = layoutRoot
       ? ` Origen: ${layoutRoot.filePath}:${layoutRoot.line} → ${layoutRoot.snippet}`
       : "";
-    return `Overflow horizontal móvil de ${overflowPx}px en ${flow.route} (${offender?.selector ?? "elemento sin identificar"} mide ${offender?.widthPx ?? "?"}px y el viewport es 375px).${origin}`;
+    const when = stepContext
+      ? ` al terminar el paso ${stepContext.order} (${stepContext.action}: ${stepContext.label}) en ${stepContext.viewport}`
+      : "";
+    const width = stepContext?.viewport === "desktop" ? 1280 : 375;
+    const size = offender?.widthPx ? ` mide ${offender.widthPx}px` : "";
+    return `Overflow horizontal de ${overflowPx}px en ${flow.route}${when} (${offender?.selector ?? "elemento sin identificar"}${size} y el viewport es ${width}px).${origin}`;
   }
 
-  if (seriousAxe.length > 0) {
+  if (seriousAxeCount > 0) {
     const rules = [...new Set(seriousAxe.map((violation) => violation.ruleId))].join(", ");
-    return `${flow.code} ${flow.route}: ${axeViolations.length} violaciones axe-core (${rules}).`;
+    return `${flow.code} ${flow.route}: ${axeViolations.length} violaciones axe-core (${rules || "detectadas en un paso"}).`;
   }
 
   const failedChecks = mobileAudit.checks.filter((check) => !check.pass);

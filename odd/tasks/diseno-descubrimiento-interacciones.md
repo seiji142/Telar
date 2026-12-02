@@ -1,0 +1,366 @@
+# Diseño — descubrimiento automático de interacciones
+
+Origen: informe de GPT-6 Luna (2026-12-01) sobre la consulta de
+`odd/tasks/consulta-descubrimiento-interacciones.md`, revisado contra el código y
+enmendado. Estado: **las cinco etapas implementadas y mergeadas** (2026-12-02,
+PRs #4-#8). Ver §Estado de implementación.
+
+Regla del documento: cada afirmación viene marcada como **MEDIDO**,
+**DERIVADO** o **SUPUESTO**. Lo que no dice MEDIDO se verifica antes de usarlo.
+
+---
+
+## Resumen de la decisión
+
+El motor deja de depender de que un humano declare cada paso. Un **ranker
+estático** propone los blancos, el **runtime confirma y mide**, y el veredicto
+aplica un invariante: *la interacción no puede empeorar la página*. Ningún modelo
+participa del descubrimiento.
+
+Se rechaza el enfoque anterior —4 blancos arbitrarios por flujo, con axe por
+blanco— porque cuesta más que duplicar la corrida y no prueba la experiencia.
+
+---
+
+## 1. Qué interactuar
+
+**Mixto: lo estático rankea, el runtime confirma y mide.** Ni uno ni el otro solo.
+
+**MEDIDO.** En reposo el fixture no desborda. El tooltip sale de
+`.row:hover .tooltip` (`style.css:54`), no del botón. El panel sale de `#list`
+(`overflow-y: auto`, `scrollHeight` mayor que la caja) más un
+`IntersectionObserver`. Un scan estático no ve el overflow; un hover a todo
+`button` o `[data-testid]` agarra este fixture de casualidad, porque el botón está
+adentro de `.row`, y se pierde un `:hover` en un contenedor sin botón.
+
+**Ranking, 0 tokens, determinista.** Misma página, mismo orden. Desempate por
+orden del documento, nunca por muestreo.
+
+Candidatos, en este orden:
+
+1. **Sujetos de `:hover` en el CSS ya indexado.** Solo selector de clase, id o
+   atributo. Un `button:hover` pelado se descarta: matchea todo.
+2. **En el fuente:** clases `hover:` y `onMouseEnter` / `onPointerEnter`. Sin esto,
+   un proyecto Tailwind no existe para el motor.
+3. **Censo en runtime**, un `page.evaluate` después del `goto`: cajas con
+   `scrollHeight > clientHeight + 8` y `overflow-y: auto|scroll`, priorizadas por
+   cuánto sobra, no por cuántas hay.
+4. Si sobra presupuesto: `summary`, `[aria-expanded]`, `[aria-haspopup]`,
+   `[popovertarget]`.
+5. **Scroll del documento**, solo si `scrollHeight` pasa el alto del viewport.
+6. **Botones residuales**, al final, y solo si no son descendientes de un
+   candidato ya probado.
+
+**Fuera:** `textarea`, `select` y los `input` que no son toggles (el mapeador ya los
+llena y un `fill` no cambia el layout), ocultos, `disabled`, tamaño cero, iframes de
+otro origen. **Excepción medida (2026-12-02):** `checkbox`, `radio` y `switch` sí son
+probes, porque se clickean dos veces y solo se conservan si el valor vuelve.
+
+**Límites por flujo:** 3 hover (solo desktop), 1 caja con scroll, 1 scroll de
+documento. Si hay 20 reglas `:hover`, se prueban 3 y la UI dice **"3 de 20"**.
+Varias coincidencias del mismo selector: la primera en el DOM, y se dice.
+
+**Inferencia sobre la atribución.** El offender de hoy es `main`: `measureGeometry`
+se queda con el primer elemento cuyo `scrollWidth` iguala al del documento, y
+`main` aparece antes. Por eso `rootFile` cae en `style.css:12` y no en
+`.tooltip`, y el reparador parchearía `main`. El probe tiene que **diffear contra
+el censo**: el nodo que pasó de ancho 0 o `display: none` a exceder el viewport.
+
+## 2. Qué afirmar
+
+**El invariante alcanza para un veredicto. No alcanza para llamarlo experiencia.**
+
+**MEDIDO.** La escalera ya existe: overflow o axe serious es `ADVERTENCIA`, no
+`FALLIDO`. El `FALLIDO` del fixture vino de un `assert_visual` declarado
+(`stepFailed`). Sin ese assert, el mismo overflow de 144px es advertencia.
+Subirlo a `FALLIDO` para que "se vea igual" falsifica el veredicto. `console.error`
+solo tampoco falla un flujo: el código lo dice, porque mete ruido de framework.
+
+**Lo que se afirma, y nada más** — contra el censo en reposo, no contra un cero
+imaginario:
+
+- overflow nuevo, o un offender distinto que de verdad excede el ancho del
+  dispositivo;
+- una violación axe serious que no estaba (mismo `ruleId` + selector);
+- excepción no capturada nueva;
+- 4xx/5xx del propio origen que el probe disparó;
+- tap target nuevo bajo 24px.
+
+**Un probe que no cambia DOM, visibilidad ni geometría no es `OK`: es "sin
+efecto".** Si no, la UI dice que probamos un tooltip que nunca se abrió. Es el
+mismo defecto que I-1, con otro nombre.
+
+**Experiencia medible que NO entra en el veredicto de esta etapa** (etapa 2):
+foco que no cae en `body`; el centro de un control recién visible no está tapado
+(`elementFromPoint`); texto recién visible con `scrollWidth > clientWidth`.
+
+**MEDIDO (2026-12-02).** De las tres, dos se implementaron tal cual —control revelado
+tapado por `elementFromPoint`, y texto recortado dentro del contenedor que el probe
+abrió— y la tercera se **rechazó tras medirla**: un `Tab` que termina en `body` es el
+fin normal del recorrido (y el overlay de `next dev` lo provoca), así que marcaba
+flujos sanos. En su lugar se mide un defecto determinista: un control interactivo
+visible con `tabindex` negativo, que Tab nunca alcanza.
+
+**SUPUESTO.** "La experiencia funciona" no tiene medida local. No se afirma.
+
+## 3. Click
+
+**El click automático no es el descubrimiento: ya está, y está peligroso.**
+
+**MEDIDO.** El mapeador genera `click` para cada `button`
+(`src/app/api/projects/route.ts:519`), sin política. Un `button` sin `type`
+adentro de un `form` es submit. Un probe que falla bloquea el resto del flujo; un
+probe descubierto no puede usar esa regla, o un selector ausente mata la página.
+
+**Se puede clickear** (tope 2 por flujo, sin bloquear):
+
+- `type="button"` que no está en un form, o que está y es explícitamente `button`;
+- `summary`;
+- disclosures (`aria-expanded`, `aria-haspopup`, `popovertarget`);
+- anclas con `href` que empieza con `#`;
+- checkbox, radio o switch **solo si un segundo click vuelve al valor anterior**.
+
+**No se clickea:** `submit`, `reset`, `button` sin `type` dentro de un form,
+`formaction` a otro origen, `input[type=file]`, cualquier navegación que deje el
+origen o la ruta (`target=_blank`, `mailto:`, `tel:`). Si igual navega, se vuelve
+con `goto` a la ruta y el probe queda `OMITIDO` con motivo: no sabemos si la
+navegación era correcta.
+
+**Léxico destructivo**, en el nombre accesible, el `id` y el `testid`: borrar,
+eliminar, delete, remove, drop, pagar, comprar, buy, pay, checkout, confirmar,
+enviar, submit, logout, unsubscribe. ES y EN, con límite de palabra.
+
+**SUPUESTO.** Un botón de borrar que solo tiene un ícono no entra en el léxico. Por
+eso el léxico es un filtro, no un permiso. Lo que no clasifica, no se clickea.
+
+## 4. Costo
+
+**Geometría primero. Axe solo para confirmar el peor probe. Reloj que corta.**
+
+**MEDIDO.** `SETTLE_MS` es 350. El tope de axe es 8 por viewport y un paso capado
+se marca `axeSkipped` en vez de mentir un cero.
+
+**Por probe:** hover o scroll, espera corta (un frame, o 100 ms si no hay
+transición), **solo geometría**. Si nada cambió, no hay axe. **Un solo axe de
+confirmación por viewport**, para el peor probe que sí cambió, y descontado del
+tope de 8. Si el tope ya se gastó, `axeSkipped`. Si el candidato o un hijo tiene
+`transition` o `animation`, se usa el settle de 350 que ya existe.
+
+**Presupuesto duro:** 3 hover + 1 scroll de caja + 1 de documento + 2 clicks
+seguros + 8 Tabs. Reloj: 2,5 s extra por viewport. Al cortar se guarda
+`budget_exhausted` y cuántos candidatos quedaron afuera.
+
+**MEDIDO (2026-12-02).** Implementados los seis topes: `hover: 3`, `scrollBox: 1`,
+`documentScroll: 1`, `clicks: 2`, `tabs: 8` y `clockMs: 2500`. Los Tabs corren como
+serie después de la cola, solo en desktop, porque cada uno depende de dónde dejó el
+foco el anterior; no son probes planificados.
+
+**Sin muestreo entre corridas.** Truncar por prioridad es determinista. Muestrear
+no.
+
+## 5. Modelo
+
+**En el descubrimiento, en ningún lado.**
+
+No rankea blancos, no elige el probe, no escribe `OK` ni `FALLIDO`. El módulo de
+descubrimiento **no importa al cliente de Groq**, y eso se puede testear por el
+grafo de imports.
+
+**Dónde sí entra, y ya entra hoy:** después de un hallazgo medido, el reparador
+propone un parche y se re-mide. Más adelante, y solo si se pide, puede hipotetizar
+un `expected` semántico ("el tooltip no debería decir X"), guardado como hipótesis
+pendiente. No es un paso, no nace en `OK`, y no corre hasta que una medición real
+lo evalúe.
+
+## 6. Datos
+
+**Pasos generados. No un `Discovery[]` adentro de un paso, y no una tabla nueva.**
+
+**MEDIDO.** `qa_flows.steps` es jsonb. El veredicto ya toma
+`max(overflow de la página, overflow del paso)`. `findLayoutRoot` y el reparador
+leen `visualIssue` y `rootFile` del paso que midió. Un blob de N hallazgos con un
+solo `measurement` no se puede re-medir ni reparar. `humanEdited` ya existe: un
+flujo editado a mano no se reescribe.
+
+El mapeador agrega un marcador `discover` al flujo automático, al lado del `goto`.
+El runner lo **expande en la corrida** a pasos concretos con:
+
+```ts
+origin: "discovered" | "declared";
+probe: { kind: "hover" | "scroll" | "click" | "tab" | "focus" | "text";
+         source: "css-hover" | "source-hover" | "scroll-container" | "disclosure"
+               | "document-scroll" | "residual-button" | "keyboard-tab"
+               | "covered-control" | "unreachable-control" | "clipped-text" };
+```
+
+Esos pasos **se persisten**. La próxima corrida rejuega primero los que ya
+tuvieron hallazgo; el censo solo llena el presupuesto que sobra. Un selector que
+ya no está pasa a `OMITIDO` ("ausente"), no se borra: borrarlo esconde una
+regresión.
+
+Un paso descubierto que falla **no bloquea** a los siguientes. Uno declarado sí.
+Son contratos distintos.
+
+**Dos cosas a alinear en la primera entrega:**
+
+- `desktopStatus` hoy mira el overflow final de la página, no el del paso.
+- La captura **"después"** tiene que tomarse **con el probe peor todavía activo**.
+  Si se toma al final, las dos imágenes son la página en reposo.
+
+## 7. Herramientas
+
+**No se suma ninguna dependencia.**
+
+- **Diff de capturas reales: sí, como evidencia, no como veredicto.** `sharp` ya
+  diffea píxeles en `computeSnapshotPixelDiff` (`src/lib/snapshot-renderer.ts:441`),
+  pero sobre PNG sintéticos. **MEDIDO (2026-12-02):** `diffCapturedPngs` diffea ahora
+  los dos PNG reales de `storage/qa-screens/` y `pixelDiffPercent` dejó de ser
+  `null`. No puede fallar un flujo: un tooltip correcto también cambia píxeles, y el
+  diff no apunta a un archivo.
+- **Contraste casero: no.** Axe ya corre `color-contrast` en los tags WCAG que
+  usamos, y la escalera ya separa `contrastOnly`.
+- **Foco y teclado: sí, en la etapa 2, sin librería.** `Tab` (tope 8),
+  `document.activeElement`, `elementFromPoint`. Solo desktop.
+- **Descartado:** Lighthouse (pesado, solapa axe y la geometría), Pa11y (es axe
+  con otro proceso), el tag `best-practice` de axe (ruido de landmarks que
+  pintaría de advertencia páginas sanas), `web-vitals` (el CLS ya lo mide un
+  observer propio), `page.clock` por defecto (solo si dos lecturas seguidas de
+  geometría no coinciden).
+
+## 8. Orden de implementación
+
+Cada etapa se ve en la UI. Ninguna espera al sistema completo.
+
+**Etapa 0 — política de click (antes que nada).** El mapeador ya clickea botones
+sin filtro en cada proyecto mapeado; la política es un arreglo de seguridad, no
+una feature. Aplicar el léxico y las reglas de §3 a los clicks que el mapeador ya
+genera y a los descubiertos.
+
+**Etapa 1 — descubrimiento sin pasos a mano.** Ranker puro, testeable sin
+navegador; censo, 3 hover y 1 scroll, solo geometría, un axe de confirmación;
+pasos expandidos; overflow del paso al veredicto; captura con el probe abierto;
+offender por delta de ancho, no `main`. Lista de **qué no se probó** (probados,
+sin efecto, cortados por presupuesto).
+
+**Etapa 2 — teclado y tapado.** Recién acá "experiencia" tiene una medida que no
+es overflow.
+
+**Etapa 3 — diff real con `sharp`, solo evidencia.** No cambia el veredicto.
+
+**Etapa 4 — reparar y re-medir el mismo probe.** No hace falta entidad nueva:
+`rootFile` y el paso ya son lo que el reparador lee.
+
+**El modelo no está en ninguna etapa.**
+
+---
+
+## Estado de implementación
+
+Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
+
+| Etapa | Estado | Con qué se comprobó |
+|---|---|---|
+| 0 · política de click | Mergeada | criterio 5: `catalog-search-submit`, `checkout-submit`, `login-submit` y `cart-remove-*` quedan `OMITIDO`; el único click real del demo fue `coupon-apply-btn` (`type="button"`) |
+| 1 · descubrimiento | Mergeada | criterios 1-4 y 6 medidos sobre el fixture y sobre `qa-demo-shop`; 106 tests |
+| 2 · teclado y tapado | Mergeada (PR #5) | fixture `teclado-tapado`: `#buy` tapado por `.overlay` (`style.css:24`) y `[data-testid="skipped"]` inalcanzable (`index.html:6`); `qa-demo-shop` 4/4 `OK`, 0 axe |
+| 3 · diff real con `sharp` | Mergeada (PR #6) | `pixelDiffPercent` real: 8,5 % en el fixture y 0-3,7 % en el demo, sin mover el veredicto |
+| 4 · reparar y re-medir el probe | Mergeada (PR #7) | `probeRecheck`: el parche del motor local llevó el probe de 1149 px a 0 con `resolved: true` |
+
+**Huecos de la 0-1, cerrados (PR #8).**
+
+1. **§2, excepciones y 4xx.** El probe paga solo el crecimiento de los contadores del
+   viewport, no el total. Medido en el fixture `huecos`: `#noisy` queda `ADVERTENCIA`
+   con "2 errores en consola o sin capturar · 1 request del propio origen con
+   4xx/5xx" atribuidos a ese probe y a ningún otro.
+2. **§3, checkbox/radio/switch.** El censo los incluye y la política los permite con un
+   click de ida y vuelta; si el segundo click no devuelve el valor, el paso queda
+   `OMITIDO` y lo dice. Medido: `.accept` se clickea y vuelve a su valor.
+3. **C6, navegación.** Un click que sale de la ruta tiene motivo propio (`navigation`),
+   igual que la cola que corta. Medido: `[data-testid="runtime-nav"]` → `OMITIDO`.
+
+**Etapa 2, tercera medida agregada después de la aceptación.** §2 pedía también "texto
+recién visible con `scrollWidth > clientWidth`" y no existía. Implementada como
+`clipped-text`: solo dentro de los contenedores que el probe abrió, solo nodos que
+renderizan texto propio, y se excluye `overflow-x: auto|scroll` (eso es una región
+scrolleable, no un texto recortado). Medido en `teclado-tapado`: `.clipped` →
+`style.css:47` en ambos viewports.
+
+**Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
+separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,
+no en la rama del PR. Las etapas 2-4 y los huecos sí llevan su evidencia en el commit.
+
+---
+
+## Correcciones de la revisión (2026-12-01)
+
+Seis cambios sobre el informe original. Cada uno con el motivo verificado.
+
+**C1 — La etapa 0 va primero (reordena §8).** Los clicks sin política ya corren
+hoy en cada proyecto mapeado (`route.ts:519`); el descubrimiento todavía no
+existe. Arreglar el riesgo vivo antes de agregar cobertura.
+
+**C2 — El presupuesto está subestimado (ajusta §4).** 2,5 s por viewport son
+**5 s por flujo**, no los ~2 s que insinúa el informe. Si los 4 flujos del demo
+tienen scroll de documento, el mapa pasa de ~40 s a ~60 s. El criterio de
+aceptación incluye un **techo de reloj medido con cronómetro**, no estimado. Si
+se pasa: se recorta primero el scroll de documento, después los hover.
+
+**C3 — El diff contra el censo necesita tope (ajusta §1).** Saber qué nodo pasó de
+`display:none` a desbordar exige un snapshot previo. Sobre una app real son
+cientos de nodos. Se snapshotea **solo el subárbol del candidato** (máx. ~200
+nodos) más el ancho del documento. Sin ese tope, el arreglo de atribución
+introduce un agujero de performance nuevo.
+
+**C4 — `OMITIDO` necesita motivo (ajusta §6).** Hoy la etiqueta dice "no aplica en
+este viewport (hover en touch)". Un selector ausente merece otro texto o el
+usuario lee una mentira nueva. Agregar `skipReason: "touch" | "absent" |
+"not-safe" | "budget"` y que la UI muestre el motivo que corresponde.
+
+**C5 — No persistir `rank` (ajusta §6).** El censo lo recalcula en cada corrida;
+guardarlo crea contradicción cuando el CSS cambia. Persistir `source` y nada más.
+
+**C6 — Una navegación invalida el censo (agrega a §1 y §3).** Si un probe clickea
+algo que navega, la vuelta con `goto` deja el DOM distinto y los baselines de los
+siguientes probes son falsos. Después de una navegación se re-censa; si no se
+puede, se corta la pasada y se dice.
+
+---
+
+## Estado del repo al empezar
+
+- `develop` limpio. Última entrega verificada: interacciones declaradas
+  (`hover`/`scroll`/`press`, medición por paso, aserciones reales, aserción que no
+  bloquea), "Guardar y verificar" con navegador real, evidencia que sigue al
+  viewport del defecto.
+- Intento incompleto de la acción `discover` en `git stash` (`stash@{0}: wip:
+  discover interactivo (incompleto)`). Sirve como referencia; no como base.
+- Issues abiertos: **I-2** e **I-3** en verificación (esperan confirmación humana).
+- Fixtures: `tests/fixtures/interacciones/` (hover + scroll en la misma página),
+  `hover-overflow`, `scroll-overflow`. Servir con
+  `node tests/fixtures/serve.mjs interacciones 3314`.
+
+## Verificación obligatoria
+
+```bash
+npm run test          # 128 casos hoy
+npm run typecheck
+npm run lint          # 0 errores; los 5 warnings de ScreenshotCompare son previos
+npm run build
+node tests/fixtures/serve.mjs interacciones 3314   # y una corrida real
+```
+
+Sin una corrida medida no se declara nada `OK`.
+
+## Criterio de aceptación — etapas 0 y 1
+
+1. El fixture `tests/fixtures/interacciones` conectado **sin pasos a mano** da
+   `ADVERTENCIA`, no `FALLIDO`, con el hover señalado en desktop, el scroll en
+   mobile, el selector del probe y el archivo correcto (`.tooltip` / su regla, no
+   `main`).
+2. La UI muestra **qué no se probó**: probados, sin efecto, cortados por
+   presupuesto.
+3. `qa-demo-shop` sigue **4/4 OK** con 0 violaciones axe.
+4. El mapa del demo no supera el techo de reloj acordado (C2).
+5. Un `button` sin `type` dentro de un `form` no se clickea nunca (etapa 0),
+   auditado sobre `qa-demo-shop` y sobre el fixture.
+6. Ningún archivo del módulo de descubrimiento importa el cliente de Groq.

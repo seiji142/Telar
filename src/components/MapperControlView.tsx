@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { StatusPill } from "@/components/StatusPill";
+import { skipReasonLabel } from "@/lib/discovery/labels";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import type {
   FlowStep,
@@ -82,10 +83,69 @@ const ACTION_LABELS: Record<FlowStep["action"], string> = {
   fill: "fill",
   click: "click",
   select: "select",
+  hover: "hover",
+  scroll: "scroll",
+  press: "press",
   assert_text: "assert",
   assert_network: "net",
   assert_visual: "visual",
+  inspect: "inspect",
+  discover: "discover",
 };
+
+const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
+  tested: "probado",
+  "no-effect": "sin efecto",
+  budget: "cortado por presupuesto",
+  absent: "selector ausente",
+  "not-safe": "no seguro",
+  touch: "hover en touch",
+  "not-applicable": "no aplica",
+  navigation: "navegó fuera de la ruta",
+  repeat: "serie cortada",
+};
+
+/**
+ * The UI must say what was NOT probed. A count of three hovers means nothing
+ * when the CSS declares twenty.
+ */
+function DiscoveryPanel({
+  report,
+}: {
+  report: NonNullable<QaFlowRecord["diagnostics"]["discovery"]>;
+}) {
+  const groups = [
+    { key: "tested", label: "Probados" },
+    { key: "no-effect", label: "Sin efecto" },
+    { key: "budget", label: "Cortados por presupuesto" },
+  ];
+  return (
+    <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/[0.04] px-4 py-3">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="text-xs font-medium text-indigo-200">Descubrimiento automático</span>
+        {groups.map((group) => (
+          <span key={group.key} className="font-mono text-[11px] text-slate-400">
+            {group.label}: {report.items.filter((item) => item.outcome === group.key).length}
+          </span>
+        ))}
+        {report.budgetExhausted && (
+          <span className="font-mono text-[11px] text-amber-300">reloj agotado</span>
+        )}
+      </div>
+      <ul className="space-y-1">
+        {report.items.map((item, index) => (
+          <li key={`${item.selector}-${item.viewport}-${index}`} className="font-mono text-[11px] text-slate-400">
+            <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
+            <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
+            {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
+            {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
+            {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   happy_path: "Happy Path",
@@ -297,6 +357,12 @@ export function MapperControlView({
             100
         ).toFixed(1)
       : null;
+
+  // The evidence pair follows the viewport where the defect was measured. A
+  // hover-only overflow has identical mobile frames, so mobile would show two
+  // clean pictures next to a FALLIDO verdict.
+  const evidenceViewport =
+    selectedFlow?.diagnostics.visualEvidence?.viewport === "desktop" ? "desktop" : "mobile";
 
   return (
     <div className="space-y-4">
@@ -548,7 +614,7 @@ export function MapperControlView({
                           : "text-slate-400 hover:text-slate-200"
                       }`}
                     >
-                      UI · Mobile · PNG
+                      UI · PNG
                       {(selectedFlow.diagnostics.axeViolations?.length ?? 0) > 0 && (
                         <span className="rounded bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-300 tabular-nums">
                           {selectedFlow.diagnostics.axeViolations!.length}
@@ -682,6 +748,10 @@ export function MapperControlView({
                       )
                     )}
 
+                    {selectedFlow.diagnostics?.discovery && !editing && (
+                      <DiscoveryPanel report={selectedFlow.diagnostics.discovery} />
+                    )}
+
                     {/* Step List / Editable Step Rows */}
                     <div className="space-y-2">
                       {(editing ? draftSteps : selectedFlow.steps).map((step, idx) => (
@@ -743,6 +813,9 @@ export function MapperControlView({
                                   <option value="fill">fill</option>
                                   <option value="click">click</option>
                                   <option value="select">select</option>
+                                  <option value="hover">hover</option>
+                                  <option value="scroll">scroll</option>
+                                  <option value="press">press</option>
                                   <option value="assert_text">assert_text</option>
                                   <option value="assert_network">assert_network</option>
                                   <option value="assert_visual">assert_visual</option>
@@ -776,7 +849,9 @@ export function MapperControlView({
                                       ? "bg-red-500/20 text-red-300"
                                       : step.status === "ADVERTENCIA"
                                         ? "bg-amber-500/20 text-amber-300"
-                                        : "bg-emerald-500/15 text-emerald-300"
+                                        : step.status === "OMITIDO" || step.probeEffect === "none"
+                                          ? "bg-slate-500/20 text-slate-400"
+                                          : "bg-emerald-500/15 text-emerald-300"
                                   }`}
                                 >
                                   {idx + 1}
@@ -806,6 +881,40 @@ export function MapperControlView({
                                       {step.errorMsg}
                                     </p>
                                   )}
+                                  {step.status === "OMITIDO" && !step.errorMsg && (
+                                    <p className="font-mono text-[11px] text-slate-500">
+                                      {skipReasonLabel(step.skipReason)}
+                                    </p>
+                                  )}
+                                  {step.probeEffect === "none" && step.status !== "OMITIDO" && (
+                                    <p className="font-mono text-[11px] text-slate-400">sin efecto</p>
+                                  )}
+                                  {step.matchNote && (
+                                    <p className="font-mono text-[11px] text-slate-500">{step.matchNote}</p>
+                                  )}
+                                  {step.probe && (
+                                    <p className="font-mono text-[11px] text-slate-500">
+                                      probe {step.probe.kind} · {step.probe.source}
+                                      {step.measurement?.offenderSelector
+                                        ? ` · offender ${step.measurement.offenderSelector}`
+                                        : ""}
+                                    </p>
+                                  )}
+                                  {step.measurement &&
+                                    (step.measurement.overflowPx > 0 ||
+                                      step.measurement.seriousAxe > 0) && (
+                                      <p className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-amber-300/90">
+                                        {step.measurement.overflowPx > 0 && (
+                                          <span>+{step.measurement.overflowPx}px overflow</span>
+                                        )}
+                                        {step.measurement.seriousAxe > 0 && (
+                                          <span>axe:{step.measurement.seriousAxe}</span>
+                                        )}
+                                        <span className="text-slate-500">
+                                          medido tras el paso · {step.measurement.viewport}
+                                        </span>
+                                      </p>
+                                    )}
                                 </div>
                               </div>
                               <span className="shrink-0 font-mono text-[11px] text-slate-500 tabular-nums">
@@ -863,10 +972,10 @@ export function MapperControlView({
                   <div className="space-y-5">
                     <ScreenshotCompare
                       flowCode={selectedFlow.code}
-                      beforeUrl={`/api/snapshots/${selectedFlow.id}/before.png`}
+                      beforeUrl={`/api/snapshots/${selectedFlow.id}/before.png?viewport=${evidenceViewport}`}
                       afterUrl={
                         selectedFlow.diagnostics.visualEvidence?.hasAfterCapture
-                          ? `/api/snapshots/${selectedFlow.id}/after.png`
+                          ? `/api/snapshots/${selectedFlow.id}/after.png?viewport=${evidenceViewport}`
                           : null
                       }
                       viewportLabel={selectedFlow.diagnostics.visualEvidence?.dimensions ?? "1280×720"}

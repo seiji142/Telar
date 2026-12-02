@@ -1,0 +1,53 @@
+/* The panel is a positioning context so the overlay can cover the control. */
+body {
+  font-family: system-ui, sans-serif;
+  margin: 24px;
+  line-height: 1.5;
+}
+
+.lede {
+  color: #444;
+}
+
+.case {
+  margin: 24px 0;
+}
+
+.panel {
+  position: relative;
+  display: block;
+  padding: 16px;
+  border: 1px solid #ccc;
+}
+
+/* Sits on top of the control: the pointer reaches the layer, not the button. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+#buy,
+#skipped {
+  position: relative;
+  display: inline-block;
+  padding: 8px 12px;
+  border: 1px solid #333;
+  cursor: pointer;
+}
+
+#safe {
+  margin-left: 12px;
+}
+
+/* The text does not fit its own box and nothing says so: the case the clipped
+   text probe measures. overflow hidden (not auto) is what makes it a defect
+   instead of a designed scroll region. */
+.clipped {
+  width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 4px;
+  border: 1px solid #999;
+}

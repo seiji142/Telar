@@ -1,16 +1,39 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { projectFiles, qaFlows } from "@/db/schema";
-import { evaluateFlowDeterministically } from "@/lib/mapper-engine";
+import { projectFiles, projects, qaFlows } from "@/db/schema";
+import { verifyFlow } from "@/lib/flow-verifier";
+import { isFixtureProject } from "@/lib/mapper-engine";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
+const stepMeasurementSchema = z.object({
+  viewport: z.enum(["desktop", "mobile"]),
+  overflowPx: z.number().int(),
+  offenderSelector: z.string().nullable(),
+  offenderTag: z.string().nullable(),
+  seriousAxe: z.number().int(),
+  tapTargetViolations: z.number().int(),
+  axeSkipped: z.boolean().optional(),
+});
+
 const stepSchema = z.object({
   id: z.string().min(1),
   order: z.number().int().min(1),
-  action: z.enum(["goto", "fill", "click", "select", "assert_text", "assert_network", "assert_visual"]),
+  action: z.enum([
+    "goto",
+    "fill",
+    "click",
+    "select",
+    "hover",
+    "scroll",
+    "press",
+    "assert_text",
+    "assert_network",
+    "assert_visual",
+    "discover",
+  ]),
   selector: z.string().min(1),
   selectorStrategy: z.enum(["data-testid", "id", "name", "aria-label", "role", "url", "css"]).default("data-testid"),
   label: z.string().min(1),
@@ -18,9 +41,27 @@ const stepSchema = z.object({
   fieldType: z.string().optional(),
   heuristicRule: z.string().optional(),
   expected: z.string().optional(),
-  status: z.enum(["OK", "ADVERTENCIA", "FALLIDO"]).default("OK"),
+  status: z.enum(["OK", "ADVERTENCIA", "FALLIDO", "OMITIDO"]).default("OK"),
   durationMs: z.number().int().min(1).default(120),
   errorMsg: z.string().optional(),
+  measurement: stepMeasurementSchema.optional(),
+  origin: z.enum(["discovered", "declared"]).optional(),
+  probe: z
+    .object({
+      kind: z.enum(["hover", "scroll", "click", "tab"]),
+      source: z.enum([
+        "css-hover",
+        "source-hover",
+        "scroll-container",
+        "disclosure",
+        "document-scroll",
+        "residual-button",
+      ]),
+    })
+    .optional(),
+  skipReason: z.enum(["touch", "absent", "not-safe", "budget"]).optional(),
+  probeEffect: z.enum(["changed", "none"]).optional(),
+  matchNote: z.string().optional(),
 });
 
 const patchFlowSchema = z.object({
@@ -85,12 +126,33 @@ export async function PATCH(
         .select()
         .from(projectFiles)
         .where(eq(projectFiles.projectId, existing.projectId));
-      const res = evaluateFlowDeterministically(merged, files);
-      nextStatus = res.status;
-      nextDiagnostics = res.diagnostics;
-      nextSteps = res.steps;
-      nextDuration = res.durationMs;
-      nextEstimate = res.estimatedRepairTokens;
+      const [project] = await db.select().from(projects).where(eq(projects.id, existing.projectId));
+      if (!project) {
+        return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
+      }
+
+      // "Guardar y verificar" has to mean the same thing as "Probar": a real
+      // run in Chromium. The deterministic evaluator fabricates an OK for any
+      // flow it has no rule for, which is worse than no answer.
+      const result = await verifyFlow({
+        flow: merged,
+        files,
+        projectId: existing.projectId,
+        baseUrl: project.baseUrl,
+        useFixtureRules: isFixtureProject(project.slug),
+      });
+
+      nextStatus = result.status;
+      nextDiagnostics = result.fallbackReason
+        ? {
+            ...result.diagnostics,
+            summary: `Sin ejecución real: ${result.fallbackReason} ${result.diagnostics.summary}`,
+            heuristicNotes: `Heurística estática · ${result.fallbackReason}`,
+          }
+        : result.diagnostics;
+      nextSteps = result.steps;
+      nextDuration = result.durationMs;
+      nextEstimate = result.estimatedRepairTokens;
     }
 
     const [updated] = await db

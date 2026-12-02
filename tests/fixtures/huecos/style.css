@@ -1,0 +1,19 @@
+/* Nothing here overflows at rest: the only findings come from what the probes do. */
+body {
+  font-family: system-ui, sans-serif;
+  margin: 24px;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 640px;
+}
+
+label {
+  display: block;
+  margin: 16px 0;
+}
+
+button {
+  margin-right: 8px;
+}

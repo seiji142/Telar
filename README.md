@@ -3,7 +3,7 @@
 Mapea un proyecto local, ejecuta sus flujos en un Chromium real, los repara con
 IA cuando fallan y guarda el historial de cada cambio.
 
-- Núcleo del framework: `FRAMEWORK_VERSION: 2026.11.27.1`
+- Núcleo del framework: `FRAMEWORK_VERSION: 2026.12.01.2`
 - Kit gitflow: `2026.11.27`
 - Adopcion: `2026-11-28`
 

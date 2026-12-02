@@ -1,0 +1,42 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #ffffff;
+  color: #111111;
+}
+
+main {
+  padding: 24px;
+}
+
+.scroller {
+  height: 240px;
+  overflow-y: auto;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+}
+
+.row {
+  padding: 12px 16px;
+  border-bottom: 1px solid #e4e4e7;
+  font-size: 16px;
+}
+
+/* 1500px is wider than the desktop viewport: it only overflows once the panel
+   is revealed by scrolling. At rest it is `display: none`, so the page is
+   clean and nothing can be measured without the interaction. */
+.late {
+  display: none;
+  width: 1500px;
+  padding: 16px;
+  background: #fee2e2;
+  border: 1px solid #ef4444;
+}
+
+.late.visible {
+  display: block;
+}

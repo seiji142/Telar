@@ -7,10 +7,32 @@ import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
+const stepMeasurementSchema = z.object({
+  viewport: z.enum(["desktop", "mobile"]),
+  overflowPx: z.number().int(),
+  offenderSelector: z.string().nullable(),
+  offenderTag: z.string().nullable(),
+  seriousAxe: z.number().int(),
+  tapTargetViolations: z.number().int(),
+  axeSkipped: z.boolean().optional(),
+});
+
 const stepSchema = z.object({
   id: z.string().min(1),
   order: z.number().int().min(1),
-  action: z.enum(["goto", "fill", "click", "select", "assert_text", "assert_network", "assert_visual"]),
+  action: z.enum([
+    "goto",
+    "fill",
+    "click",
+    "select",
+    "hover",
+    "scroll",
+    "press",
+    "assert_text",
+    "assert_network",
+    "assert_visual",
+    "discover",
+  ]),
   selector: z.string().min(1),
   selectorStrategy: z.enum(["data-testid", "id", "name", "aria-label", "role", "url", "css"]).default("data-testid"),
   label: z.string().min(1),
@@ -18,9 +40,27 @@ const stepSchema = z.object({
   fieldType: z.string().optional(),
   heuristicRule: z.string().optional(),
   expected: z.string().optional(),
-  status: z.enum(["OK", "ADVERTENCIA", "FALLIDO"]).default("OK"),
+  status: z.enum(["OK", "ADVERTENCIA", "FALLIDO", "OMITIDO"]).default("OK"),
   durationMs: z.number().int().min(1).default(120),
   errorMsg: z.string().optional(),
+  measurement: stepMeasurementSchema.optional(),
+  origin: z.enum(["discovered", "declared"]).optional(),
+  probe: z
+    .object({
+      kind: z.enum(["hover", "scroll", "click", "tab"]),
+      source: z.enum([
+        "css-hover",
+        "source-hover",
+        "scroll-container",
+        "disclosure",
+        "document-scroll",
+        "residual-button",
+      ]),
+    })
+    .optional(),
+  skipReason: z.enum(["touch", "absent", "not-safe", "budget"]).optional(),
+  probeEffect: z.enum(["changed", "none"]).optional(),
+  matchNote: z.string().optional(),
 });
 
 const createFlowSchema = z.object({

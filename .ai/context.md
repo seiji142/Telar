@@ -78,6 +78,16 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   Chromium ensancha el layout viewport. Se mide contra el ancho del dispositivo.
 - Los proyectos demo sembrados apuntan a rutas ficticias: en ellos el mapeo cae
   a la heuristica estatica, y el log lo dice.
+- Playwright deja el puntero sobre lo ultimo que clickeo: antes de medir un
+  estado, parkealo en `(1, 1)` o el hover residual enmascara el probe o le
+  atribuye su propio overflow.
+- Un `<details>` cerrado conserva el ancho de sus hijos: "¿aparecio algo?" se
+  mide en alto.
+- `page.evaluate` serializa solo la funcion que recibe: un helper de modulo
+  queda renombrado por el minificador y falla unicamente en el build de
+  produccion. Las page functions van autocontenidas.
+- El veredicto del flujo no prueba el probe: para decir que un parche sirvio,
+  re-medi el mismo `id` de paso.
 
 ## Ramas del Proyecto
 

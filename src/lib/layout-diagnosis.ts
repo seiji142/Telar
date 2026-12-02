@@ -50,6 +50,9 @@ export function findLayoutRoot(files: LayoutFile[], offender: LayoutOffender | n
   const needle = offender.selector.startsWith(".") || offender.selector.startsWith("#") || offender.selector.startsWith("[")
     ? offender.selector
     : offender.tag;
+  // An empty needle matches the first rule in any stylesheet: better no root
+  // than a rule that has nothing to do with the overflow.
+  if (!needle) return null;
 
   // A matching CSS selector is stronger evidence than an unrelated fixed width.
   for (const file of files) {
