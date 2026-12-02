@@ -21,7 +21,10 @@ param(
   [switch]$Status,
   [switch]$Rebuild,
   [switch]$NoMap,
-  [switch]$SkipDemo
+  [switch]$SkipDemo,
+  # No crea ni mapea los proyectos de fixture: la app y los servidores quedan
+  # arriba y el humano conecta la carpeta como en un uso real.
+  [switch]$NoProjects
 )
 
 # Native commands (node, npm) write progress to stderr: with "Stop" PowerShell
@@ -162,6 +165,18 @@ if (-not (Wait-Health "http://127.0.0.1:$appPort/api/health" 60)) {
 Write-Host "App lista." -ForegroundColor Green
 
 # --- Proyectos de fixture ------------------------------------------------
+if ($NoProjects) {
+  Write-Host ""
+  Write-Host "Entorno listo sin proyectos precargados. Conectá la carpeta en la app:" -ForegroundColor Green
+  Write-Host "  http://127.0.0.1:$appPort"
+  foreach ($fixture in $fixtures) {
+    Write-Host ("  {0,-18} carpeta {1}  ·  baseUrl http://127.0.0.1:{2}" -f $fixture.name, (Join-Path $root "tests\fixtures\$($fixture.name)"), $fixture.port)
+  }
+  Write-Host ""
+  Write-Host "Para bajar todo: .\scripts\qa-env.ps1 -Stop" -ForegroundColor DarkGray
+  return
+}
+
 function Find-ProjectId([string]$name) {
   $projects = (Invoke-RestMethod -Uri "http://127.0.0.1:$appPort/api/projects" -TimeoutSec 30).projects
   $match = $projects | Where-Object { $_.name -eq $name } | Select-Object -First 1

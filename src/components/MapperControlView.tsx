@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Check,
   Eye,
+  Cpu,
   FileCode2,
   ExternalLink,
   Globe,
@@ -565,6 +566,15 @@ export function MapperControlView({
                         <Smartphone className="h-3 w-3" />
                         Mobile: {selectedFlow.diagnostics.mobileAudit?.status ?? "OK"}
                       </span>
+                      {/* Which engine actually ran. Without this line the only
+                          place that answered "real run or heuristic?" was the
+                          API response. */}
+                      {selectedFlow.diagnostics.heuristicNotes && (
+                        <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-500">
+                          <Cpu className="h-3 w-3" />
+                          {selectedFlow.diagnostics.heuristicNotes}
+                        </span>
+                      )}
                     </div>
                   </div>
 
