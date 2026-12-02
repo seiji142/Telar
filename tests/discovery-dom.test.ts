@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 
 import { resolveBrowser } from "../src/lib/browser.ts";
 import { openedContainers } from "../src/lib/discovery/delta.ts";
-import { readRevealedCoverage, readSnap, readUnreachableControls } from "../src/lib/discovery/page-probes.ts";
+import { readClippedText, readRevealedCoverage, readSnap, readUnreachableControls } from "../src/lib/discovery/page-probes.ts";
 
 const FIXTURE = path.join("tests", "fixtures", "teclado-tapado");
 const TYPES: Record<string, string> = {
@@ -76,6 +76,11 @@ test("un control revelado y tapado se detecta sobre una página real", { skip: m
 
     const findings = await page.evaluate(readRevealedCoverage, { containers: ["#more"], cap: 3 });
     assert.deepEqual(findings, [{ selector: "#buy", coveredBy: ".overlay", inViewport: true }]);
+
+    // The same container clips a text: measured on the same state, not after it.
+    const clipped = await page.evaluate(readClippedText, { containers: ["#more"], cap: 3 });
+    assert.deepEqual(clipped, [{ selector: ".clipped", excessPx: clipped[0]?.excessPx }]);
+    assert.ok((clipped[0]?.excessPx ?? 0) > 60, "el texto tiene que sobrar de verdad");
   } finally {
     await browser.close();
     await server.close();

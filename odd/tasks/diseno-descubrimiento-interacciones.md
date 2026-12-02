@@ -51,8 +51,10 @@ Candidatos, en este orden:
 6. **Botones residuales**, al final, y solo si no son descendientes de un
    candidato ya probado.
 
-**Fuera:** `input`, `textarea`, `select` (el mapeador ya los llena y un `fill` no
-cambia el layout), ocultos, `disabled`, tamaño cero, iframes de otro origen.
+**Fuera:** `textarea`, `select` y los `input` que no son toggles (el mapeador ya los
+llena y un `fill` no cambia el layout), ocultos, `disabled`, tamaño cero, iframes de
+otro origen. **Excepción medida (2026-12-02):** `checkbox`, `radio` y `switch` sí son
+probes, porque se clickean dos veces y solo se conservan si el valor vuelve.
 
 **Límites por flujo:** 3 hover (solo desktop), 1 caja con scroll, 1 scroll de
 documento. Si hay 20 reglas `:hover`, se prueban 3 y la UI dice **"3 de 20"**.
@@ -91,6 +93,13 @@ mismo defecto que I-1, con otro nombre.
 **Experiencia medible que NO entra en el veredicto de esta etapa** (etapa 2):
 foco que no cae en `body`; el centro de un control recién visible no está tapado
 (`elementFromPoint`); texto recién visible con `scrollWidth > clientWidth`.
+
+**MEDIDO (2026-12-02).** De las tres, dos se implementaron tal cual —control revelado
+tapado por `elementFromPoint`, y texto recortado dentro del contenedor que el probe
+abrió— y la tercera se **rechazó tras medirla**: un `Tab` que termina en `body` es el
+fin normal del recorrido (y el overlay de `next dev` lo provoca), así que marcaba
+flujos sanos. En su lugar se mide un defecto determinista: un control interactivo
+visible con `tabindex` negativo, que Tab nunca alcanza.
 
 **SUPUESTO.** "La experiencia funciona" no tiene medida local. No se afirma.
 
@@ -141,10 +150,10 @@ tope de 8. Si el tope ya se gastó, `axeSkipped`. Si el candidato o un hijo tien
 seguros + 8 Tabs. Reloj: 2,5 s extra por viewport. Al cortar se guarda
 `budget_exhausted` y cuántos candidatos quedaron afuera.
 
-**MEDIDO (2026-12-02).** Lo implementado en la etapa 1 son los cinco primeros
-topes: `hover: 3`, `scrollBox: 1`, `documentScroll: 1`, `clicks: 2`,
-`clockMs: 2500`. Los **8 Tabs son etapa 2** — `ProbeKind` ya incluye `"tab"` pero
-ningún probe lo genera todavía, así que no consumen presupuesto.
+**MEDIDO (2026-12-02).** Implementados los seis topes: `hover: 3`, `scrollBox: 1`,
+`documentScroll: 1`, `clicks: 2`, `tabs: 8` y `clockMs: 2500`. Los Tabs corren como
+serie después de la cola, solo en desktop, porque cada uno depende de dónde dejó el
+foco el anterior; no son probes planificados.
 
 **Sin muestreo entre corridas.** Truncar por prioridad es determinista. Muestrear
 no.
@@ -178,8 +187,10 @@ El runner lo **expande en la corrida** a pasos concretos con:
 
 ```ts
 origin: "discovered" | "declared";
-probe: { kind: "hover" | "scroll" | "click" | "tab"; source: "css-hover" | "scroll-container"
-       | "disclosure" | "document-scroll" | "residual-button" };
+probe: { kind: "hover" | "scroll" | "click" | "tab" | "focus" | "text";
+         source: "css-hover" | "source-hover" | "scroll-container" | "disclosure"
+               | "document-scroll" | "residual-button" | "keyboard-tab"
+               | "covered-control" | "unreachable-control" | "clipped-text" };
 ```
 
 Esos pasos **se persisten**. La próxima corrida rejuega primero los que ya
@@ -202,10 +213,10 @@ Son contratos distintos.
 
 - **Diff de capturas reales: sí, como evidencia, no como veredicto.** `sharp` ya
   diffea píxeles en `computeSnapshotPixelDiff` (`src/lib/snapshot-renderer.ts:441`),
-  pero sobre PNG sintéticos; el runner guarda `pixelDiffPercent: null`. Conectar
-  esa cuenta a los PNG de `storage/qa-screens/` reemplaza el `null` y vuelve
-  innecesarios `pixelmatch` y `pngjs`. No puede fallar un flujo: un tooltip
-  correcto también cambia píxeles, y el diff no apunta a un archivo.
+  pero sobre PNG sintéticos. **MEDIDO (2026-12-02):** `diffCapturedPngs` diffea ahora
+  los dos PNG reales de `storage/qa-screens/` y `pixelDiffPercent` dejó de ser
+  `null`. No puede fallar un flujo: un tooltip correcto también cambia píxeles, y el
+  diff no apunta a un archivo.
 - **Contraste casero: no.** Axe ya corre `color-contrast` en los tags WCAG que
   usamos, y la escalera ya separa `contrastOnly`.
 - **Foco y teclado: sí, en la etapa 2, sin librería.** `Tab` (tope 8),
@@ -267,6 +278,13 @@ Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
 3. **C6, navegación.** Un click que sale de la ruta tiene motivo propio (`navigation`),
    igual que la cola que corta. Medido: `[data-testid="runtime-nav"]` → `OMITIDO`.
 
+**Etapa 2, tercera medida agregada después de la aceptación.** §2 pedía también "texto
+recién visible con `scrollWidth > clientWidth`" y no existía. Implementada como
+`clipped-text`: solo dentro de los contenedores que el probe abrió, solo nodos que
+renderizan texto propio, y se excluye `overflow-x: auto|scroll` (eso es una región
+scrolleable, no un texto recortado). Medido en `teclado-tapado`: `.clipped` →
+`style.css:47` en ambos viewports.
+
 **Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
 separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,
 no en la rama del PR. Las etapas 2-4 y los huecos sí llevan su evidencia en el commit.
@@ -324,7 +342,7 @@ puede, se corta la pasada y se dice.
 ## Verificación obligatoria
 
 ```bash
-npm run test          # 91 casos hoy
+npm run test          # 128 casos hoy
 npm run typecheck
 npm run lint          # 0 errores; los 5 warnings de ScreenshotCompare son previos
 npm run build

@@ -40,3 +40,14 @@ body {
 #safe {
   margin-left: 12px;
 }
+
+/* The text does not fit its own box and nothing says so: the case the clipped
+   text probe measures. overflow hidden (not auto) is what makes it a defect
+   instead of a designed scroll region. */
+.clipped {
+  width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 4px;
+  border: 1px solid #999;
+}

@@ -146,6 +146,57 @@ export function readRevealedCoverage(args: { containers: string[]; cap: number }
   return findings;
 }
 
+/** Clipped text inside a container the probe just opened. */
+export interface ClippedText {
+  selector: string;
+  excessPx: number;
+}
+
+/**
+ * Text that does not fit its own box: `scrollWidth` beyond `clientWidth` on a
+ * node that renders text itself.
+ *
+ * Designed truncation is not a defect, so an `overflow-x` of auto or scroll is
+ * skipped (that is a scroll region, and its own probe covers it), and so is a node
+ * with no direct text. Like the covered check it only looks inside the containers
+ * the probe opened: pre-existing truncation was not caused by this probe.
+ */
+export function readClippedText(args: { containers: string[]; cap: number }): ClippedText[] {
+  const describe = (element: Element) => {
+    const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
+    if (className) return `.${className}`;
+    if (element.id) return `#${element.id}`;
+    const testId = element.getAttribute("data-testid");
+    if (testId) return `[data-testid="${testId}"]`;
+    return element.tagName.toLowerCase();
+  };
+  const findings: ClippedText[] = [];
+  const seen = new Set<string>();
+  for (const container of args.containers) {
+    const root = document.querySelector(container);
+    if (!root) continue;
+    for (const element of Array.from(root.querySelectorAll("*"))) {
+      if (findings.length >= args.cap) return findings;
+      const rendersText = Array.from(element.childNodes).some(
+        (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim().length > 0
+      );
+      if (!rendersText) continue;
+      const style = getComputedStyle(element);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (style.overflowX === "auto" || style.overflowX === "scroll") continue;
+      const excess = element.scrollWidth - element.clientWidth;
+      if (excess <= 1) continue;
+      const rect = (element as HTMLElement).getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const selector = describe(element);
+      if (seen.has(selector)) continue;
+      seen.add(selector);
+      findings.push({ selector, excessPx: excess });
+    }
+  }
+  return findings;
+}
+
 /** Checked state of a toggle, or null when the control does not expose one. */
 export function readToggleState(selector: string): boolean | null {
   const element = document.querySelector(selector) as HTMLElement | null;

@@ -11,10 +11,12 @@ import type { DiscoveryItem, DiscoveryReport, FlowStep, ProjectFileRecord, SkipR
 import { classifyClick, type ClickTarget } from "@/lib/discovery/click-policy";
 import { offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } from "@/lib/discovery/delta";
 import {
+  readClippedText,
   readRevealedCoverage,
   readSnap,
   readToggleState,
   readUnreachableControls,
+  type ClippedText,
   type CoverageFinding,
   type GeometrySnap,
 } from "@/lib/discovery/page-probes";
@@ -365,6 +367,7 @@ async function runProbe(
   // can ask `elementFromPoint` about the controls the probe just revealed.
   const containers = openedContainers(before.nodes, after.nodes).map((node) => node.selector);
   const coverage = await checkCoverage(input, containers, started);
+  const clipped = await checkClippedText(input, containers, started);
   if (coverage.skipped > 0) {
     const note = `${coverage.skipped} control(es) fuera del viewport: no se evaluaron`;
     matchNote = matchNote ? `${matchNote} · ${note}` : note;
@@ -413,7 +416,7 @@ async function runProbe(
     item.line = layout.line;
     item.snippet = layout.snippet;
   }
-  return { step, item, clicked: probe.kind === "click", invalidated, extras: coverage.extras };
+  return { step, item, clicked: probe.kind === "click", invalidated, extras: [...coverage.extras, ...clipped] };
 }
 
 interface CoverageResult {
@@ -479,6 +482,54 @@ async function checkCoverage(
 }
 
 const FOCUS_WAIT_MS = 60;
+
+/**
+ * Text that does not fit its own box, inside the containers the probe opened.
+ * Same timing rule as the covered check: the state has to still be there.
+ */
+async function checkClippedText(
+  input: { page: Page; files: ProjectFileRecord[]; viewport: "desktop" | "mobile" },
+  containers: string[],
+  started: number
+): Promise<Array<{ step: FlowStep; item: DiscoveryItem }>> {
+  if (containers.length === 0) return [];
+  const findings = await input.page
+    .evaluate(readClippedText, { containers: containers.slice(0, 3), cap: COVERAGE_CHECKS_PER_PROBE })
+    .catch((): ClippedText[] => []);
+  return findings.map((finding) => {
+    const step: FlowStep = {
+      id: `${discoveryStepId("text", finding.selector)}-clip`,
+      order: 1,
+      action: "inspect",
+      selector: finding.selector,
+      selectorStrategy: "css",
+      label: `Texto recortado: ${finding.selector}`,
+      value: `+${finding.excessPx}px`,
+      status: "ADVERTENCIA",
+      durationMs: Math.max(1, Date.now() - started),
+      origin: "discovered",
+      probe: { kind: "text", source: "clipped-text" },
+      probeEffect: "changed",
+      errorMsg: `el texto no entra en su caja: +${finding.excessPx}px de ancho`,
+      measurement: {
+        viewport: input.viewport,
+        overflowPx: 0,
+        offenderSelector: finding.selector,
+        offenderTag: null,
+        seriousAxe: 0,
+        tapTargetViolations: 0,
+      },
+    };
+    const item = itemFrom(step, input.viewport);
+    const layout = findLayoutRoot(input.files, { selector: finding.selector, tag: "" });
+    if (layout) {
+      item.filePath = layout.filePath;
+      item.line = layout.line;
+      item.snippet = layout.snippet;
+    }
+    return { step, item };
+  });
+}
 
 /**
  * Eight presses, one row each, desktop only. The focus is read after every

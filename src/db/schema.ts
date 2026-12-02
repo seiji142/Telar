@@ -37,7 +37,7 @@ export interface StepMeasurement {
   axeSkipped?: boolean;
 }
 
-export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus";
+export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus" | "text";
 export type ProbeSource =
   | "css-hover"
   | "source-hover"
@@ -47,7 +47,8 @@ export type ProbeSource =
   | "residual-button"
   | "keyboard-tab"
   | "covered-control"
-  | "unreachable-control";
+  | "unreachable-control"
+  | "clipped-text";
 export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable" | "navigation";
 
 export interface ProbeMeta {

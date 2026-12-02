@@ -19,6 +19,15 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-02 — Texto recortado: la tercera medida de la etapa 2
+
+- **Cambió:** el descubrimiento reporta texto que no entra en su caja (`scrollWidth > clientWidth`) dentro de los contenedores que el probe abrió, con el exceso en píxeles y la regla que lo causa.
+- **Por qué:** §2 del diseño la pedía como medida de experiencia de la etapa 2 y nunca se había implementado; el spec de la etapa 2 la listaba en alcance. Era la última promesa del documento sin código.
+- **Fix:** `readClippedText` en las page functions; solo nodos con texto propio, solo visibles, y se excluye `overflow-x: auto|scroll` porque eso es una región scrolleable y no un texto recortado. Se busca solo en los contenedores que abrió el probe: el recorte que ya estaba no lo causó este probe.
+- **Medido:** fixture `teclado-tapado` → `.clipped` en `style.css:47`, en desktop y mobile, con el flujo en `ADVERTENCIA`; `qa-demo-shop` sigue 4/4 `OK` con 0 axe (la medida no marca apps sanas). 128 tests.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` — §1 (toggles), §2 (las tres medidas y la que se rechazó), §4 (tabs), §6 (contrato del probe), §7 (diff implementado) y el conteo de tests.
+- **REPLAN:** el documento y el código dicen lo mismo. Nada pendiente del plan.
+
 ### 2026-12-02 — Correcciones de la revisión humana
 
 - **Cambió:** un 4xx o una excepción que dispara un probe descubierto ya no hunde el flujo en `FALLIDO`; queda `ADVERTENCIA` en el probe y el flujo sigue su propia escalera. La etiqueta de capturas dice "diff real" y no "pixelmatch". Un control inalcanzable ya no se acusa a sí mismo como offender.
