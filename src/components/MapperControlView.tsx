@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -77,6 +77,33 @@ interface FlowDraft {
   rule: string;
   steps: FlowStep[];
   editing: boolean;
+}
+
+/**
+ * The date is formatted on the client only. The server renders in its own
+ * timezone (UTC), so formatting during SSR showed a time three hours in the past
+ * and `suppressHydrationWarning` froze it there: the reviewer read "17:34" for a
+ * run made at 20:34 and concluded nothing had run.
+ *
+ * `useSyncExternalStore` is the hydration-safe way to ask "are we on the client?":
+ * the server snapshot is false, the client snapshot true, and React re-renders
+ * after mount instead of warning about mismatched HTML.
+ */
+const subscribeToNothing = () => () => {};
+function LastRunAt({ value }: { value: Date | string }) {
+  const hydrated = useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false
+  );
+  if (!hydrated) return null;
+  const text = new Date(value).toLocaleString("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return <span className="font-mono text-[10px] text-slate-500">última corrida {text}</span>;
 }
 
 const ACTION_LABELS: Record<FlowStep["action"], string> = {
@@ -579,15 +606,7 @@ export function MapperControlView({
                           the evidence; without its time it is impossible to tell a
                           fresh run from one from last week. */}
                       {selectedFlow.updatedAt && (
-                        <span className="font-mono text-[10px] text-slate-500" suppressHydrationWarning>
-                          última corrida{" "}
-                          {new Date(selectedFlow.updatedAt).toLocaleString("es-ES", {
-                            day: "2-digit",
-                            month: "2-digit",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
+                        <LastRunAt value={selectedFlow.updatedAt} />
                       )}
                     </div>
                   </div>
