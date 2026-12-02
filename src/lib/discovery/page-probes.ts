@@ -1,0 +1,183 @@
+/**
+ * Page functions: everything that runs inside the browser through
+ * `page.evaluate`.
+ *
+ * This module has no runtime imports on purpose, for two reasons:
+ *
+ * 1. Playwright serializes only the function it receives. A helper that lives at
+ *    module scope gets renamed by the minifier and becomes undefined in the page,
+ *    so it throws `ReferenceError: v is not defined` — and only in a production
+ *    build, which is the worst place to find out. Each function carries its own
+ *    helpers.
+ * 2. With no runtime imports it can be loaded by `node --test` (which does not
+ *    resolve the `@/` alias), so the probes can be exercised against a real page
+ *    without starting the app.
+ */
+
+import type { NodeSnap } from "@/lib/discovery/delta";
+
+export interface GeometrySnap {
+  overflowPx: number;
+  scrollWidth: number;
+  tapTargets: number;
+  nodes: NodeSnap[];
+}
+
+export function readSnap(args: { selector: string; deviceWidth: number; cap: number; scope?: "self" | "parent" }): GeometrySnap {
+  const found = args.selector === "document" ? document.body : document.querySelector(args.selector);
+  // A scroll inside a container usually reveals a sibling, not a child: the
+  // panel that overflows lives next to the scroller. Snapshoting only the
+  // scroller would leave the offender without an owner.
+  const root =
+    args.scope === "parent" && found && args.selector !== "document" && found.parentElement
+      ? found.parentElement
+      : found;
+  const describe = (element: Element) => {
+    const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
+    if (className) return { selector: `.${className}`, tag: element.tagName.toLowerCase() };
+    if (element.id) return { selector: `#${element.id}`, tag: element.tagName.toLowerCase() };
+    const testId = element.getAttribute("data-testid");
+    if (testId) return { selector: `[data-testid="${testId}"]`, tag: element.tagName.toLowerCase() };
+    return { selector: element.tagName.toLowerCase(), tag: element.tagName.toLowerCase() };
+  };
+  const interactive = (element: Element) => {
+    const tag = element.tagName.toLowerCase();
+    if (tag === "button" || tag === "a" || tag === "input" || tag === "select" || tag === "textarea" || tag === "summary") {
+      return true;
+    }
+    const role = (element.getAttribute("role") ?? "").toLowerCase();
+    return role === "button" || role === "link" || role === "checkbox" || role === "tab" || role === "switch";
+  };
+  const nodes: NodeSnap[] = [];
+  const push = (element: Element) => {
+    if (nodes.length >= args.cap) return;
+    const described = describe(element);
+    const style = getComputedStyle(element);
+    const rect = (element as HTMLElement).getBoundingClientRect();
+    const width = Math.round(Math.max(element.scrollWidth, rect.width));
+    nodes.push({
+      selector: described.selector,
+      tag: described.tag,
+      display: style.display,
+      width,
+      height: Math.round(rect.height),
+      interactive: interactive(element),
+      centerX: Math.round(rect.left + rect.width / 2),
+      centerY: Math.round(rect.top + rect.height / 2),
+    });
+  };
+  if (root) {
+    push(root);
+    for (const child of Array.from(root.querySelectorAll("*"))) push(child);
+  }
+  if (nodes.length < args.cap) {
+    for (const element of Array.from(document.body.querySelectorAll("*"))) {
+      if (nodes.length >= args.cap) break;
+      const style = getComputedStyle(element);
+      const width = (element as HTMLElement).getBoundingClientRect().width;
+      if (style.display === "none" || width <= 1) push(element);
+    }
+  }
+  let tapTargets = 0;
+  for (const element of Array.from(document.querySelectorAll("button, a, input, select, textarea, [role=button]"))) {
+    if (element.tagName === "A" && getComputedStyle(element).display === "inline") continue;
+    const rect = (element as HTMLElement).getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (rect.width < 24 || rect.height < 24) tapTargets += 1;
+  }
+  return {
+    overflowPx: Math.max(0, document.documentElement.scrollWidth - args.deviceWidth),
+    scrollWidth: document.documentElement.scrollWidth,
+    tapTargets,
+    nodes,
+  };
+}
+
+export interface CoverageFinding {
+  selector: string;
+  /** Null means the control could not be evaluated (off-viewport or gone). */
+  coveredBy: string | null;
+  inViewport: boolean;
+}
+
+/**
+ * `elementFromPoint` at the centre of every interactive control inside a
+ * container the probe just opened. Runs while that state is active: after the
+ * next probe the control is gone and the answer would be about a different
+ * page. Reachable controls produce no finding — a row per control would bury
+ * the real defects.
+ */
+export function readRevealedCoverage(args: { containers: string[]; cap: number }): CoverageFinding[] {
+  const describe = (element: Element) => {
+    const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
+    if (className) return `.${className}`;
+    if (element.id) return `#${element.id}`;
+    const testId = element.getAttribute("data-testid");
+    if (testId) return `[data-testid="${testId}"]`;
+    return element.tagName.toLowerCase();
+  };
+  const controls =
+    "button, a, input, select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=switch]";
+  const findings: CoverageFinding[] = [];
+  const seen = new Set<string>();
+  for (const container of args.containers) {
+    const root = document.querySelector(container);
+    if (!root) continue;
+    for (const element of Array.from(root.querySelectorAll(controls))) {
+      if (findings.length >= args.cap) return findings;
+      const selector = describe(element);
+      if (seen.has(selector)) continue;
+      seen.add(selector);
+      const rect = (element as HTMLElement).getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const x = Math.round(rect.left + rect.width / 2);
+      const y = Math.round(rect.top + rect.height / 2);
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) {
+        findings.push({ selector, coveredBy: null, inViewport: false });
+        continue;
+      }
+      const hit = document.elementFromPoint(x, y);
+      // A descendant means the point lands inside the control: reachable. An
+      // ancestor or a stranger means something sits on top of it.
+      if (!hit || hit === element || element.contains(hit)) continue;
+      findings.push({ selector, coveredBy: describe(hit), inViewport: true });
+    }
+  }
+  return findings;
+}
+
+/**
+ * Visible controls the keyboard can never reach because their `tabindex` is
+ * negative. Deterministic, unlike inferring a defect from where the Tab walk
+ * ended: a focus that lands on `body` is the normal end of the cycle.
+ */
+export function readUnreachableControls(cap: number): string[] {
+  const controls =
+    "button, a[href], input, select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=switch]";
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const element of Array.from(document.querySelectorAll(controls))) {
+    if (out.length >= cap) break;
+    // The Next dev overlay is tooling, not the page under test.
+    if (element.closest("nextjs-portal")) continue;
+    if ((element as HTMLElement).tabIndex >= 0) continue;
+    if ((element as HTMLElement).hasAttribute("disabled")) continue;
+    if (element.getAttribute("aria-hidden") === "true") continue;
+    const rect = (element as HTMLElement).getBoundingClientRect();
+    const style = getComputedStyle(element);
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const testId = element.getAttribute("data-testid");
+    const selector = testId
+      ? `[data-testid="${testId}"]`
+      : element.id
+        ? `#${element.id}`
+        : (element.getAttribute("class") ?? "").trim().split(/\s+/)[0]
+          ? `.${(element.getAttribute("class") ?? "").trim().split(/\s+/)[0]}`
+          : element.tagName.toLowerCase();
+    if (seen.has(selector)) continue;
+    seen.add(selector);
+    out.push(selector);
+  }
+  return out;
+}
