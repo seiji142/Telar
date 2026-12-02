@@ -455,19 +455,62 @@ export async function computeSnapshotPixelDiff(
   ]);
 
   const totalPixels = a.info.width * a.info.height;
-  const ch = a.info.channels;
-  let changed = 0;
-  for (let i = 0; i < totalPixels; i++) {
-    const o = i * ch;
-    const dr = Math.abs(a.data[o] - b.data[o]);
-    const dg = Math.abs(a.data[o + 1] - b.data[o + 1]);
-    const db = Math.abs(a.data[o + 2] - b.data[o + 2]);
-    if (dr + dg + db > 36) changed++;
-  }
+  const changedPixels = countChangedPixels(a, b);
   const result = {
-    changedPixels: changed,
-    pixelDiffPercent: Number(((changed / Math.max(1, totalPixels)) * 100).toFixed(1)),
+    changedPixels,
+    pixelDiffPercent: percentOf(changedPixels, totalPixels),
   };
   diffCache.set(meta.sceneKey, result);
   return result;
+}
+
+interface RawImage {
+  data: Buffer;
+  info: { width: number; height: number; channels: number };
+}
+
+/** One threshold for both callers: a channel sum over 36 is a visible change. */
+function countChangedPixels(a: RawImage, b: RawImage): number {
+  const totalPixels = a.info.width * a.info.height;
+  const channels = a.info.channels;
+  let changed = 0;
+  for (let i = 0; i < totalPixels; i++) {
+    const offset = i * channels;
+    const dr = Math.abs(a.data[offset] - b.data[offset]);
+    const dg = Math.abs(a.data[offset + 1] - b.data[offset + 1]);
+    const db = Math.abs(a.data[offset + 2] - b.data[offset + 2]);
+    if (dr + dg + db > 36) changed += 1;
+  }
+  return changed;
+}
+
+function percentOf(changed: number, totalPixels: number): number {
+  return Number(((changed / Math.max(1, totalPixels)) * 100).toFixed(1));
+}
+
+/**
+ * Pixel diff between the two captures the runner wrote to disk.
+ *
+ * Evidence only: a tooltip that opens correctly also changes pixels, so this
+ * number never moves the verdict and never names a file by itself. Returns null
+ * when a capture is missing or the sizes differ — an incomparable pair is not a
+ * zero, it is an answer nobody measured.
+ */
+export async function diffCapturedPngs(
+  beforePath: string | null,
+  afterPath: string | null
+): Promise<{ pixelDiffPercent: number; changedPixels: number } | null> {
+  if (!beforePath || !afterPath) return null;
+  try {
+    const [a, b] = await Promise.all([
+      sharp(beforePath).raw().toBuffer({ resolveWithObject: true }),
+      sharp(afterPath).raw().toBuffer({ resolveWithObject: true }),
+    ]);
+    if (a.info.width !== b.info.width || a.info.height !== b.info.height) return null;
+    const changed = countChangedPixels(a, b);
+    return { changedPixels: changed, pixelDiffPercent: percentOf(changed, a.info.width * a.info.height) };
+  } catch {
+    // A missing or unreadable file is not a measurement.
+    return null;
+  }
 }
