@@ -336,11 +336,11 @@ export const projects = pgTable("projects", {
     .default("chrome-headless-shell 134 · Playwright + @axe-core"),
   totalFiles: integer("total_files").notNull().default(0),
   totalRepoTokens: integer("total_repo_tokens").notNull().default(0),
-  lastMappedAt: timestamp("last_mapped_at").notNull().defaultNow(),
+  lastMappedAt: timestamp("last_mapped_at", { withTimezone: true }).notNull().defaultNow(),
   mapDurationMs: integer("map_duration_ms").notNull().default(0),
   mapperTokensUsed: integer("mapper_tokens_used").notNull().default(0),
   status: text("status").notNull().default("needs_repair"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const projectFiles = pgTable("project_files", {
@@ -360,7 +360,7 @@ export const projectFiles = pgTable("project_files", {
     .notNull()
     .default([]),
   isPatched: boolean("is_patched").notNull().default(false),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const qaFlows = pgTable("qa_flows", {
@@ -380,8 +380,8 @@ export const qaFlows = pgTable("qa_flows", {
   diagnostics: jsonb("diagnostics").$type<FlowDiagnostics>().notNull(),
   involvedFiles: jsonb("involved_files").$type<string[]>().notNull().default([]),
   estimatedRepairTokens: integer("estimated_repair_tokens").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const repairRuns = pgTable("repair_runs", {
@@ -412,7 +412,7 @@ export const repairRuns = pgTable("repair_runs", {
   beforeSnapshotUrl: text("before_snapshot_url"),
   afterSnapshotUrl: text("after_snapshot_url"),
   pixelDiffPercent: real("pixel_diff_percent"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const improvementSuggestions = pgTable("improvement_suggestions", {
@@ -436,8 +436,8 @@ export const improvementSuggestions = pgTable("improvement_suggestions", {
   provider: text("provider").notNull().default("groq-advisor-local"),
   model: text("model").notNull().default("llama-3.3-70b-versatile"),
   tokensUsed: integer("tokens_used").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const auditTasks = pgTable("audit_tasks", {
@@ -452,7 +452,7 @@ export const auditTasks = pgTable("audit_tasks", {
   effort: text("effort").notNull().default("2 días"),
   completed: boolean("completed").notNull().default(false),
   notes: text("notes").notNull().default(""),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type ProjectRecord = typeof projects.$inferSelect;
