@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fixture de teclado y tapado</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Fixture de teclado y tapado</h1>
+      <p class="lede">Dos defectos que la geometría sola no ve: un control tapado y un foco que se pierde.</p>
+
+      <section class="case">
+        <h2>Control tapado</h2>
+        <p>El control existe, se revela al abrir el detalle y queda debajo de una capa.</p>
+        <details id="more">
+          <summary data-testid="more-summary">Ver compra</summary>
+          <div class="panel">
+            <div class="overlay" data-testid="overlay" aria-hidden="true"></div>
+            <div role="button" tabindex="0" id="buy" data-testid="buy">Comprar</div>
+          </div>
+        </details>
+      </section>
+
+      <section class="case">
+        <h2>Control inalcanzable</h2>
+        <p>Es un control visible al que Tab nunca llega: tiene tabindex negativo.</p>
+        <div id="skipped" role="button" tabindex="-1" data-testid="skipped">Acción secundaria</div>
+        <button id="safe" type="button">Botón sano</button>
+      </section>
+    </main>
+  </body>
+</html>

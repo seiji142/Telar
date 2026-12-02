@@ -11,7 +11,17 @@ export function skipReasonLabel(reason: SkipReason | undefined): string {
       return "no se clickea: no es un click seguro";
     case "budget":
       return "cortado por presupuesto";
+    case "repeat":
+      return "serie cortada: el foco no cambió dos veces seguidas";
+    case "not-applicable":
+      return "no aplica: la página no tiene controles enfocables";
     default:
       return "omitido";
   }
+}
+
+/** What the Tab series found, in the words the step list already uses. */
+export function focusFindingLabel(activeSelector: string | null): string {
+  if (!activeSelector || activeSelector === "body") return "el foco no cae en un control";
+  return `foco en ${activeSelector}`;
 }

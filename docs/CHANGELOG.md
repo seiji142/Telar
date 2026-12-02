@@ -11,8 +11,19 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | Próximo spec / `.ai/context.md` |
 | 2026-12-02 | Un test que no falla contra el código viejo no prueba nada: restaurá el bug, mirá el rojo y volvé. | REPLAN | Próximo spec |
 | 2026-12-02 | El puntero de Playwright queda sobre lo último que clickeaste: parkealo antes de medir o el hover residual enmascara o atribuye el efecto. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | Un `<details>` cerrado conserva el ancho de sus hijos: "¿apareció algo?" se mide en alto, no en ancho. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | `page.evaluate` serializa solo la función: un helper de módulo muere en el build de producción y no en `next dev`. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-02 — Descubrimiento etapa 2: teclado y tapado
+
+- **Cambió:** el descubrimiento suma una serie de 8 Tabs por flujo (solo desktop), la detección de controles tapados por un overlay y la de controles visibles que Tab nunca alcanza. Los tres hallazgos entran al veredicto como `ADVERTENCIA`, nunca `FALLIDO`.
+- **Por qué:** un control que existe, no desborda y no se puede alcanzar ni ver daba verde. Era el hueco que el diseño reservaba para la etapa 2 ("recién acá la experiencia tiene una medida que no es overflow").
+- **Fix:** `readRevealedCoverage` hit-testea el centro de los controles dentro de los contenedores que crecieron de alto; `readUnreachableControls` marca los `tabindex` negativos visibles; `openedContainers` reemplaza al delta por ancho, que no ve un `<details>` abrirse. Toda page function quedó autocontenida.
+- **Medido:** fixture `ADVERTENCIA` con `#buy` tapado por `.overlay` (`style.css:24`) e `[data-testid="skipped"]` inalcanzable (`index.html:6`), 8,3 s; `qa-demo-shop` 4/4 `OK`, 0 axe, 24,9 s de reloj contra el techo de ~60 s de C2, con 3-4 paradas de Tab por flujo. `npm run test` 110/110.
+- **Spec actualizado:** `docs/specs/descubrimiento-teclado-tapado.md` — §5 D4 corregido por medición, §7 con el criterio medido y §8 con las tres lecciones.
+- **REPLAN:** spec vigente. Quedan las etapas 3 y 4, más los tres huecos de la 0-1. El criterio de §7 espera confirmación humana en el chat.
 
 ### 2026-12-02 — Descubrimiento automático de interacciones (etapas 0-1) y arreglo de I-4
 

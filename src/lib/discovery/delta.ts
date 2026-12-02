@@ -14,6 +14,13 @@ export interface NodeSnap {
   tag: string;
   display: string;
   width: number;
+  /** A closed <details> keeps its children's width; only the height proves it opened. */
+  height?: number;
+  /** Set by the runtime census: the node can take focus or a click. */
+  interactive?: boolean;
+  /** Centre in CSS pixels, read by the covered-control check while the state is active. */
+  centerX?: number;
+  centerY?: number;
 }
 
 export function offenderFromDelta(
@@ -36,4 +43,18 @@ export function offenderFromDelta(
   }
 
   return best ? { selector: best.selector, tag: best.tag } : null;
+}
+
+/**
+ * Containers the probe made taller. Width is useless here: a closed `<details>`
+ * still reports the full width of its children and only grows in height when it
+ * opens, so "did something appear?" has to be asked in the height axis.
+ */
+export function openedContainers(before: NodeSnap[], after: NodeSnap[], minGrowth = 8): NodeSnap[] {
+  const prior = new Map(before.slice(0, SUBTREE_NODE_CAP).map((node) => [node.selector, node]));
+  return after.slice(0, SUBTREE_NODE_CAP).filter((node) => {
+    const previous = prior.get(node.selector);
+    if (!previous) return (node.height ?? 0) > minGrowth;
+    return (node.height ?? 0) > (previous.height ?? 0) + minGrowth;
+  });
 }

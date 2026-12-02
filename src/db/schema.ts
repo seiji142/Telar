@@ -37,15 +37,18 @@ export interface StepMeasurement {
   axeSkipped?: boolean;
 }
 
-export type ProbeKind = "hover" | "scroll" | "click" | "tab";
+export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus";
 export type ProbeSource =
   | "css-hover"
   | "source-hover"
   | "scroll-container"
   | "disclosure"
   | "document-scroll"
-  | "residual-button";
-export type SkipReason = "touch" | "absent" | "not-safe" | "budget";
+  | "residual-button"
+  | "keyboard-tab"
+  | "covered-control"
+  | "unreachable-control";
+export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable";
 
 export interface ProbeMeta {
   kind: ProbeKind;
@@ -58,7 +61,7 @@ export interface DiscoveryItem {
   kind: ProbeKind;
   source: ProbeSource;
   viewport: "desktop" | "mobile";
-  outcome: "tested" | "no-effect" | "budget" | "absent" | "not-safe" | "touch";
+  outcome: "tested" | "no-effect" | "budget" | "absent" | "not-safe" | "touch" | "not-applicable";
   note?: string;
   offenderSelector?: string | null;
   filePath?: string | null;
@@ -89,6 +92,7 @@ export interface FlowStep {
     | "assert_text"
     | "assert_network"
     | "assert_visual"
+    | "inspect"
     | "discover";
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
