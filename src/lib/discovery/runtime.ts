@@ -530,7 +530,9 @@ async function runFocusSeries(
       measurement: {
         viewport: input.viewport,
         overflowPx: 0,
-        offenderSelector: selector,
+        // The control is not covered by anything: it is simply out of the tab
+        // order. Naming itself as the offender read as "tapado por sí mismo".
+        offenderSelector: null,
         offenderTag: null,
         seriousAxe: 0,
         tapTargetViolations: 0,
