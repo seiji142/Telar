@@ -13,8 +13,20 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | El puntero de Playwright queda sobre lo último que clickeaste: parkealo antes de medir o el hover residual enmascara o atribuye el efecto. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | Un `<details>` cerrado conserva el ancho de sus hijos: "¿apareció algo?" se mide en alto, no en ancho. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | `page.evaluate` serializa solo la función: un helper de módulo muere en el build de producción y no en `next dev`. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | La evidencia visual se mide con un número pero no decide: un tooltip correcto también cambia píxeles. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | El veredicto del flujo no prueba el probe: re-medí el mismo `id` antes de decir que un parche sirvió. | GENERAL | `.ai/context.md` |
+| 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
 
 ## Entradas
+
+### 2026-12-02 — Descubrimiento etapas 3 y 4, y los huecos de la etapa 1
+
+- **Cambió:** el diff de píxeles deja de ser `null` y se calcula sobre las capturas reales; una reparación reporta si el probe que la motivó quedó resuelto; el probe paga sus propias excepciones y 4xx; los toggles se clickean ida y vuelta; la navegación tiene motivo propio.
+- **Por qué:** la UI mostraba un par de PNG sin decir si diferían, el veredicto del flujo podía declarar éxito con el probe original intacto, y tres comportamientos del diseño (§2, §3, C6) seguían sin medir.
+- **Fix:** `diffCapturedPngs` con `sharp` sobre los archivos; `targetProbe`/`recheckProbe` emparejan por id de paso; `signalDelta` carga al probe solo el crecimiento de los contadores; el censo incluye toggles y la política los permite con verificación de vuelta; `SkipReason: "navigation"`.
+- **Medido:** fixture `huecos` → `.accept` clickeado y devuelto, `#noisy` en `ADVERTENCIA` con "2 errores · 1 request 4xx" propios; fixture `interacciones` → `runtime-nav` `OMITIDO navigation` y diff real 8,5 %; reparación real → probe de 1149 px a 0 con `resolved: true`; `qa-demo-shop` 4/4 `OK`, 0 axe, diffs 0-3,7 %. `npm run test` 126/126.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` §Estado de implementación.
+- **REPLAN:** spec vigente y completo. Próxima tarea pendiente de spec: el entorno de verificación (borrador en `docs/specs/entorno-de-verificacion.md`).
 
 ### 2026-12-02 — Descubrimiento etapa 2: teclado y tapado
 

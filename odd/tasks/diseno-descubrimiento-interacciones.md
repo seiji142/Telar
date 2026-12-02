@@ -2,8 +2,8 @@
 
 Origen: informe de GPT-6 Luna (2026-12-01) sobre la consulta de
 `odd/tasks/consulta-descubrimiento-interacciones.md`, revisado contra el código y
-enmendado. Estado: **etapas 0 y 1 implementadas y mergeadas** (2026-12-02,
-PR #4); etapas 2, 3 y 4 pendientes. Ver §Estado de implementación.
+enmendado. Estado: **las cinco etapas implementadas y mergeadas** (2026-12-02,
+PRs #4-#8). Ver §Estado de implementación.
 
 Regla del documento: cada afirmación viene marcada como **MEDIDO**,
 **DERIVADO** o **SUPUESTO**. Lo que no dice MEDIDO se verifica antes de usarlo.
@@ -251,27 +251,25 @@ Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
 |---|---|---|
 | 0 · política de click | Mergeada | criterio 5: `catalog-search-submit`, `checkout-submit`, `login-submit` y `cart-remove-*` quedan `OMITIDO`; el único click real del demo fue `coupon-apply-btn` (`type="button"`) |
 | 1 · descubrimiento | Mergeada | criterios 1-4 y 6 medidos sobre el fixture y sobre `qa-demo-shop`; 106 tests |
-| 2 · teclado y tapado | Pendiente | — |
-| 3 · diff real con `sharp` | Pendiente | `playwright-runner.ts` sigue guardando `pixelDiffPercent: null` |
-| 4 · reparar y re-medir el probe | Pendiente | — |
+| 2 · teclado y tapado | Mergeada (PR #5) | fixture `teclado-tapado`: `#buy` tapado por `.overlay` (`style.css:24`) y `[data-testid="skipped"]` inalcanzable (`index.html:6`); `qa-demo-shop` 4/4 `OK`, 0 axe |
+| 3 · diff real con `sharp` | Mergeada (PR #6) | `pixelDiffPercent` real: 8,5 % en el fixture y 0-3,7 % en el demo, sin mover el veredicto |
+| 4 · reparar y re-medir el probe | Mergeada (PR #7) | `probeRecheck`: el parche del motor local llevó el probe de 1149 px a 0 con `resolved: true` |
 
-**Huecos dentro de 0-1.** Verificados en el código; el criterio de aceptación no los
-cubre, pero están en el diseño:
+**Huecos de la 0-1, cerrados (PR #8).**
 
-1. **§2, excepciones y 4xx.** El veredicto de un probe sale de `offender` + overflow
-   empeorado + tap target nuevo. Una excepción no capturada o un 4xx/5xx que el probe
-   dispare no cambia su veredicto: el runner los ve por flujo (`consoleErrors`,
-   `networkEvents`), no por probe. Se sub-reporta, nunca se inventa.
-2. **§3, checkbox/radio/switch.** La política los rechaza siempre (`isToggle`). El doc
-   los admite con un segundo click que devuelva el valor anterior; esa comprobación no
-   está escrita.
-3. **C6, navegación.** Implementado: un click que navega corta la cola del censo. Dos
-   deudas: ninguna corrida medida lo ejercitó, y los probes cortados se reportan como
-   `budget` porque el vocabulario de C4 no tiene un motivo "navegación".
+1. **§2, excepciones y 4xx.** El probe paga solo el crecimiento de los contadores del
+   viewport, no el total. Medido en el fixture `huecos`: `#noisy` queda `ADVERTENCIA`
+   con "2 errores en consola o sin capturar · 1 request del propio origen con
+   4xx/5xx" atribuidos a ese probe y a ningún otro.
+2. **§3, checkbox/radio/switch.** El censo los incluye y la política los permite con un
+   click de ida y vuelta; si el segundo click no devuelve el valor, el paso queda
+   `OMITIDO` y lo dice. Medido: `.accept` se clickea y vuelve a su valor.
+3. **C6, navegación.** Un click que sale de la ruta tiene motivo propio (`navigation`),
+   igual que la cola que corta. Medido: `[data-testid="runtime-nav"]` → `OMITIDO`.
 
 **Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
 separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,
-no en la rama del PR.
+no en la rama del PR. Las etapas 2-4 y los huecos sí llevan su evidencia en el commit.
 
 ---
 
