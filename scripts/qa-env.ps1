@@ -13,6 +13,8 @@
     - -Stop mata solo los PIDs que levantó, nunca por puerto: matar por puerto puede
       bajarse el :3000 de otra sesión.
     - No instala dependencias ni migra nada.
+    - El demo de qa-demo-shop se levanta solo si QA_DEMO_ROOT apunta a su carpeta.
+      Sin esa variable los cuatro links de los fixtures funcionan igual.
 #>
 param(
   [switch]$Stop,
@@ -35,7 +37,10 @@ $fixtures = @(
   @{ name = "teclado-tapado"; port = 3316 },
   @{ name = "huecos"; port = 3319 }
 )
-$demoRoot = "C:\Users\seiji\OneDrive\Documentos\Proyecto AI\qa-demo-shop"
+# The demo lives outside this repo, so its location is configuration, not a
+# constant: on another machine the path does not exist and hardcoding it would
+# fail silently. Without QA_DEMO_ROOT the four fixture links still work.
+$demoRoot = $env:QA_DEMO_ROOT
 
 function Get-State {
   if (Test-Path $statePath) {
@@ -138,8 +143,12 @@ foreach ($fixture in $fixtures) {
   Start-Node $root @("tests/fixtures/serve.mjs", $fixture.name, "$($fixture.port)") "fixture $($fixture.name) :$($fixture.port)" | Out-Null
 }
 
-if (-not $SkipDemo -and (Test-Path $demoRoot)) {
-  Start-Node $demoRoot @("node_modules/next/dist/bin/next", "dev", "-p", "$demoPort") "demo qa-demo-shop :$demoPort" | Out-Null
+if (-not $SkipDemo) {
+  if (-not $demoRoot -or -not (Test-Path $demoRoot)) {
+    Write-Host "  demo: sin QA_DEMO_ROOT, se omite (los fixtures alcanzan)" -ForegroundColor DarkGray
+  } else {
+    Start-Node $demoRoot @("node_modules/next/dist/bin/next", "dev", "-p", "$demoPort") "demo qa-demo-shop :$demoPort" | Out-Null
+  }
 }
 
 $state = [pscustomobject]@{ pids = $pids; projects = $state.projects }
