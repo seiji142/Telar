@@ -50,3 +50,6 @@ __pycache__/
 Thumbs.db
 *.pem
 .vercel
+
+# PID/state of the local verification environment
+/.qa-env.json

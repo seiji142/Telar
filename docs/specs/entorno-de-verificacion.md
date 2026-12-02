@@ -1,6 +1,6 @@
 ---
 titulo: Entorno de verificación sin ceremonia (script, stack fijo y tests en CI)
-estado: borrador
+estado: implementado
 entradas:
   - Mediciones de la sesión 2026-12-02: `npm run test` 2,2 s · `typecheck` 5,8 s · `lint` 13,5 s contra `npm install` 54-60 s por worktree.
   - `.github/workflows/ci.yml` con `npm test` comentado en la línea 39.
@@ -134,8 +134,36 @@ Un solo comando deja fixture, demo y app arriba y verificados por `health`; `-St
 baja y no toca el `:3000` del checkout principal; el CI corre la suite completa en
 verde. Requiere confirmación humana en el chat antes del PR.
 
+**Implementado el 2026-12-02, a pedido explícito del humano** (el pedido pasó de
+"dejalo en borrador" a "un humano no puede abrir tres terminales"). Medido:
+
+- `.\scripts\qa-env.ps1` compiló, levantó 5 procesos, creó y mapeó los tres fixtures, y
+  imprimió cuatro links con `?project=<id>`.
+- `http://127.0.0.1:3110/?project=33` abrió directamente "QA · teclado-tapado" ya
+  mapeado, con `#buy` tapado por `.overlay` (`style.css:24`) y `[data-testid="skipped"]`
+  en `index.html:6`.
+- `.\scripts\qa-env.ps1 -Stop` bajó los 5 procesos, dejó `:3110`, `:3314`, `:3316`,
+  `:3319` y `:3200` libres, borró `.qa-env.json` y no tocó nada más.
+- El script **se negó a arrancar** cuando encontró `:3316` ocupado por un proceso que
+  no había levantado: dice PID y comando en vez de pisarlo.
+- CI: `npm run test` en `ci.yml`. Los casos con navegador se saltean solos si no hay
+  binario.
+
+Falta confirmación humana del criterio; lo de arriba es la corrida, no el cierre.
+
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- Fix aplicado [GENERAL]: `$ErrorActionPreference = "Stop"` convierte el stderr de un
+  comando nativo (`npm`) en error terminante. Los scripts que invocan `npm` o `node`
+  usan `"Continue"` y chequean `$LASTEXITCODE`, como ya hacía `gh-publish.ps1`.
+- Fix aplicado [GENERAL]: un junction de `node_modules` hacia otro checkout hace que
+  Turbopack rechace compilar ("files outside of the workspace root"). El atajo que
+  ahorra el `npm install` rompe el build: no sirve para worktrees que tengan que
+  compilar.
+- Fix aplicado [LOCAL]: matar por puerto puede bajarse el `:3000` de otra sesión. El
+  script guarda los PIDs que levantó y `-Stop` mata solo esos.
+- Qué sección de este spec cambia por el fix: §5 (se agregaron `-Status`, `-NoMap`,
+  `-Rebuild`, `-SkipDemo`, el alta automática de los proyectos y el link con
+  `?project=`) y §7.
+- Test anti-regresión que lo cubre: la negativa a arrancar con un puerto ocupado y el
+  `-Stop` acotado por PID; ambos medidos en §7.
