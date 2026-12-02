@@ -37,19 +37,55 @@ export interface StepMeasurement {
   axeSkipped?: boolean;
 }
 
-export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus" | "text";
-export type ProbeSource =
-  | "css-hover"
-  | "source-hover"
-  | "scroll-container"
-  | "disclosure"
-  | "document-scroll"
-  | "residual-button"
-  | "keyboard-tab"
-  | "covered-control"
-  | "unreachable-control"
-  | "clipped-text";
-export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable" | "navigation";
+/**
+ * The vocabularies live in arrays so the TypeScript union and the Zod schema that
+ * validates a PATCH are built from the same list. They drifted once: the route
+ * rejected every flow with a discovered `inspect` step, which the UI showed as a
+ * red toast on "Guardar y verificar".
+ */
+export const FLOW_ACTIONS = [
+  "goto",
+  "fill",
+  "click",
+  "select",
+  "hover",
+  "scroll",
+  "press",
+  "assert_text",
+  "assert_network",
+  "assert_visual",
+  "inspect",
+  "discover",
+] as const;
+export type FlowAction = (typeof FLOW_ACTIONS)[number];
+
+export const PROBE_KINDS = ["hover", "scroll", "click", "tab", "focus", "text"] as const;
+export type ProbeKind = (typeof PROBE_KINDS)[number];
+
+export const PROBE_SOURCES = [
+  "css-hover",
+  "source-hover",
+  "scroll-container",
+  "disclosure",
+  "document-scroll",
+  "residual-button",
+  "keyboard-tab",
+  "covered-control",
+  "unreachable-control",
+  "clipped-text",
+] as const;
+export type ProbeSource = (typeof PROBE_SOURCES)[number];
+
+export const SKIP_REASONS = [
+  "touch",
+  "absent",
+  "not-safe",
+  "budget",
+  "repeat",
+  "not-applicable",
+  "navigation",
+] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
 
 export interface ProbeMeta {
   kind: ProbeKind;
@@ -91,19 +127,7 @@ export interface DiscoveryReport {
 export interface FlowStep {
   id: string;
   order: number;
-  action:
-    | "goto"
-    | "fill"
-    | "click"
-    | "select"
-    | "hover"
-    | "scroll"
-    | "press"
-    | "assert_text"
-    | "assert_network"
-    | "assert_visual"
-    | "inspect"
-    | "discover";
+  action: FlowAction;
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
   label: string;

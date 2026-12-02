@@ -71,7 +71,9 @@ export function WorkbenchClient({
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4200);
+    // An error that vanishes in four seconds cannot be read, and the user has no
+    // way to get it back: failures stay long enough to copy.
+    const t = setTimeout(() => setToast(null), toast.tone === "err" ? 12000 : 4200);
     return () => clearTimeout(t);
   }, [toast]);
 

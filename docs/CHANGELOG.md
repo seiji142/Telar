@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-02 — "Guardar y verificar" rechazaba todo flujo con pasos descubiertos
+
+- **Cambió:** el esquema Zod de `PATCH /api/flows/:id` se construye desde los arrays de `src/db/schema.ts`, así que no puede volver a quedarse atrás del vocabulario de pasos. Los toasts de error duran 12 s en vez de 4,2 s.
+- **Por qué:** lo encontró el humano revisando. Al extender los tipos con `inspect`, `focus`, `text` y los `skipReason` nuevos, el validador de la ruta siguió con las listas viejas: cualquier flujo mapeado con descubrimiento fallaba con 400 y la UI mostraba un cartel rojo que desaparecía antes de poder leerse.
+- **Fix:** `src/lib/flow-payload.ts` con los esquemas exportados y los enums derivados de `FLOW_ACTIONS`, `PROBE_KINDS`, `PROBE_SOURCES` y `SKIP_REASONS`; la ruta los importa. Test nuevo que valida un paso descubierto y todas las combinaciones de tipo/fuente.
+- **Medido:** el mismo `PATCH` que devolvía 400 en 30 ms ahora responde **200 en 7,64 s** con tiempos reales por paso (`goto 1325ms`, `click 1133ms`, `inspect 241ms`). 134 tests.
+- **REPLAN:** el vocabulario de pasos tiene una sola fuente. Nada pendiente.
+
 ### 2026-12-02 — Texto recortado: la tercera medida de la etapa 2
 
 - **Cambió:** el descubrimiento reporta texto que no entra en su caja (`scrollWidth > clientWidth`) dentro de los contenedores que el probe abrió, con el exceso en píxeles y la regla que lo causa.
