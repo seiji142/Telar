@@ -228,6 +228,25 @@ export interface FlowDiagnostics {
   visualEvidence?: VisualEvidence;
   heuristicNotes?: string;
   discovery?: DiscoveryReport;
+  /**
+   * Stage 4: the probe a repair aimed at, measured again by the verification.
+   * It lives here because `repair_runs` has no free JSON column and because the
+   * panel must survive a refresh, not only the request that produced it.
+   */
+  probeRecheck?: ProbeRecheck | null;
+}
+
+/** The probe that motivated a repair, re-measured on the persisted flow. */
+export interface ProbeRecheck {
+  stepId: string;
+  selector: string;
+  kind: string;
+  beforeStatus: FlowStep["status"];
+  afterStatus: FlowStep["status"] | "absent";
+  beforeOverflowPx: number;
+  afterOverflowPx: number;
+  /** False when the probe disappeared: a missing probe proves nothing. */
+  resolved: boolean;
 }
 
 export interface RepairToolCall {

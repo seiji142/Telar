@@ -212,10 +212,21 @@ export async function POST(request: Request) {
     // persisted flow. Matching is by step id, so a reordered budget does not
     // break the comparison.
     const probeRecheck = recheckProbe(targetProbe(flow.steps), updatedFlow.steps);
+    // Persist it with the flow: the repair history cannot hold it, and the panel
+    // has to survive a refresh instead of depending on the request that ran it.
+    let finalFlow = updatedFlow;
+    if (probeRecheck) {
+      const [stored] = await db
+        .update(qaFlows)
+        .set({ diagnostics: { ...updatedFlow.diagnostics, probeRecheck } })
+        .where(eq(qaFlows.id, flow.id))
+        .returning();
+      finalFlow = stored ?? updatedFlow;
+    }
 
     return NextResponse.json({
       repair: savedRun,
-      flow: updatedFlow,
+      flow: finalFlow,
       fallbackNote: result.fallbackNote ?? null,
       verifiedBy: verified.engine,
       verifiedAfter: verified.status,

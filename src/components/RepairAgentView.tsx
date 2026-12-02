@@ -71,6 +71,9 @@ export function RepairAgentView({
 
   const displayedRepair =
     repairs.find((r) => r.id === activeRepairId) ?? repairs[0] ?? null;
+  // The recheck is persisted with the flow, so it is here after a refresh too.
+  const displayedFlow = flows.find((flow) => flow.id === displayedRepair?.flowId) ?? null;
+  const probeRecheck = displayedFlow?.diagnostics.probeRecheck ?? null;
 
   const totalTokensConsumed = repairs.reduce((s, r) => s + r.totalTokens, 0);
   const totalTokensSaved = repairs.reduce((s, r) => s + r.tokensSaved, 0);
@@ -411,6 +414,29 @@ export function RepairAgentView({
                   <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
                     {displayedRepair.summary}
                   </p>
+                  {probeRecheck && (
+                    <div
+                      className={`mt-2 rounded-lg border px-3 py-2 text-xs ${
+                        probeRecheck.resolved
+                          ? "border-emerald-500/30 bg-emerald-500/[0.06] text-emerald-200"
+                          : "border-amber-500/30 bg-amber-500/[0.06] text-amber-200"
+                      }`}
+                    >
+                      <span className="font-mono text-[10px] uppercase tracking-wide opacity-70">
+                        Probe re-medido
+                      </span>
+                      <p className="mt-1 font-mono text-[11px]">
+                        {probeRecheck.selector} · {probeRecheck.beforeOverflowPx}px → {probeRecheck.afterOverflowPx}px
+                      </p>
+                      <p className="mt-0.5 text-[11px]">
+                        {probeRecheck.resolved
+                          ? "El defecto que el probe mide quedó resuelto."
+                          : probeRecheck.afterStatus === "absent"
+                            ? "El probe ya no está en el flujo: el parche no prueba nada sobre él."
+                            : "El probe sigue fallando: el parche no tocó el defecto que mide."}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {displayedRepair.status === "verified" && displayedRepair.patches.length > 0 && (

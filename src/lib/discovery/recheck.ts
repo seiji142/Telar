@@ -7,19 +7,9 @@
  * shuffled the order or another probe was cut.
  */
 
-import type { FlowStep } from "@/db/schema";
+import type { FlowStep, ProbeRecheck } from "@/db/schema";
 
-export interface ProbeRecheck {
-  stepId: string;
-  selector: string;
-  kind: string;
-  beforeStatus: FlowStep["status"];
-  afterStatus: FlowStep["status"] | "absent";
-  beforeOverflowPx: number;
-  afterOverflowPx: number;
-  /** False when the probe disappeared: a missing probe proves nothing. */
-  resolved: boolean;
-}
+export type { ProbeRecheck };
 
 /** The worst discovered finding of a flow: the probe a repair is aiming at. */
 export function targetProbe(steps: FlowStep[] | undefined): FlowStep | null {
