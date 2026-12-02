@@ -78,6 +78,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   Chromium ensancha el layout viewport. Se mide contra el ancho del dispositivo.
 - Los proyectos demo sembrados apuntan a rutas ficticias: en ellos el mapeo cae
   a la heuristica estatica, y el log lo dice.
+- Playwright deja el puntero sobre lo ultimo que clickeo: antes de medir un
+  estado, parkealo en `(1, 1)` o el hover residual enmascara el probe o le
+  atribuye su propio overflow.
 
 ## Ramas del Proyecto
 

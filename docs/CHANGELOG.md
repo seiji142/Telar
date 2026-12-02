@@ -9,8 +9,19 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 |-------|---------|----------|---------|
 | 2026-12-01 | Verificar la URL efectiva guardada, medir el viewport CSS real y no tapar overflow con `overflow: hidden`. | REPLAN | Próximo spec / `.ai/context.md` |
 | 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | Próximo spec / `.ai/context.md` |
+| 2026-12-02 | Un test que no falla contra el código viejo no prueba nada: restaurá el bug, mirá el rojo y volvé. | REPLAN | Próximo spec |
+| 2026-12-02 | El puntero de Playwright queda sobre lo último que clickeaste: parkealo antes de medir o el hover residual enmascara o atribuye el efecto. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-02 — Descubrimiento automático de interacciones (etapas 0-1) y arreglo de I-4
+
+- **Cambió:** el mapeador deja de depender de pasos declarados. Una política pura filtra los clicks y un marcador `discover` se expande en la corrida a probes de hover, scroll y click residual, con censo en runtime, presupuesto de 2,5 s por viewport y la lista de qué no se probó. `resolveBrowser` pasa a exigir un archivo.
+- **Por qué:** sin política, cada `button` mapeado se clickeaba sin filtro (§3 del diseño: el riesgo vivo corría antes de que existiera el descubrimiento), y un defecto que solo existe con un hover o un scroll activo era invisible al motor. I-4 hacía que un directorio del `PATH` se tomara como navegador y el mapa mintiera `OK` en 390 ms.
+- **Fix:** `src/lib/discovery/` (click-policy, ranker, delta, plan, runtime, labels) más la integración en `playwright-runner.ts`; el offender sale del delta del censo y no de `main`, y el puntero se aparca antes de cada snapshot. `isExecutableFile` con `statSync` en las tres fuentes del binario.
+- **Medido:** fixture de interacciones → `ADVERTENCIA` con hover `.row` → `.tooltip` (`style.css:43`) y scroll → `.late` (`style.css:75`), `unsafe-submit` `OMITIDO not-safe` en ambos viewports, 12,3 s; `qa-demo-shop` 4/4 `OK`, 0 axe, 23,7–24,4 s contra el techo de ~60 s de C2; `npm run test` 106/106. Sin `QA_BROWSER_PATH`: 6,1 s de Chromium real en vez de 390 ms de heurística.
+- **Spec actualizado:** `odd/tasks/diseno-descubrimiento-interacciones.md` — numeración de etapas corregida, tabs del presupuesto marcados como etapa 2, y §Estado de implementación con los huecos.
+- **REPLAN:** spec vigente. Quedan las etapas 2, 3 y 4, más tres huecos dentro de 0-1 (§2 excepciones y 4xx por probe, §3 toggles, C6 sin corrida medida). Próxima tarea: etapa 2 (teclado y tapado), spec en §8 y §7 del mismo documento.
 
 ### 2026-12-01 — Verificación honesta en la UI
 

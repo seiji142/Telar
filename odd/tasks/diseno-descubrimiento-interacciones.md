@@ -2,7 +2,8 @@
 
 Origen: informe de GPT-6 Luna (2026-12-01) sobre la consulta de
 `odd/tasks/consulta-descubrimiento-interacciones.md`, revisado contra el código y
-enmendado. Estado: **aprobado para implementar**, etapas 0 y 1 primero.
+enmendado. Estado: **etapas 0 y 1 implementadas y mergeadas** (2026-12-02,
+PR #4); etapas 2, 3 y 4 pendientes. Ver §Estado de implementación.
 
 Regla del documento: cada afirmación viene marcada como **MEDIDO**,
 **DERIVADO** o **SUPUESTO**. Lo que no dice MEDIDO se verifica antes de usarlo.
@@ -87,7 +88,7 @@ imaginario:
 efecto".** Si no, la UI dice que probamos un tooltip que nunca se abrió. Es el
 mismo defecto que I-1, con otro nombre.
 
-**Experiencia medible que NO entra en el veredicto de esta etapa** (etapa 3):
+**Experiencia medible que NO entra en el veredicto de esta etapa** (etapa 2):
 foco que no cae en `body`; el centro de un control recién visible no está tapado
 (`elementFromPoint`); texto recién visible con `scrollWidth > clientWidth`.
 
@@ -139,6 +140,11 @@ tope de 8. Si el tope ya se gastó, `axeSkipped`. Si el candidato o un hijo tien
 **Presupuesto duro:** 3 hover + 1 scroll de caja + 1 de documento + 2 clicks
 seguros + 8 Tabs. Reloj: 2,5 s extra por viewport. Al cortar se guarda
 `budget_exhausted` y cuántos candidatos quedaron afuera.
+
+**MEDIDO (2026-12-02).** Lo implementado en la etapa 1 son los cinco primeros
+topes: `hover: 3`, `scrollBox: 1`, `documentScroll: 1`, `clicks: 2`,
+`clockMs: 2500`. Los **8 Tabs son etapa 2** — `ProbeKind` ya incluye `"tab"` pero
+ningún probe lo genera todavía, así que no consumen presupuesto.
 
 **Sin muestreo entre corridas.** Truncar por prioridad es determinista. Muestrear
 no.
@@ -202,7 +208,7 @@ Son contratos distintos.
   correcto también cambia píxeles, y el diff no apunta a un archivo.
 - **Contraste casero: no.** Axe ya corre `color-contrast` en los tags WCAG que
   usamos, y la escalera ya separa `contrastOnly`.
-- **Foco y teclado: sí, en la etapa 3, sin librería.** `Tab` (tope 8),
+- **Foco y teclado: sí, en la etapa 2, sin librería.** `Tab` (tope 8),
   `document.activeElement`, `elementFromPoint`. Solo desktop.
 - **Descartado:** Lighthouse (pesado, solapa axe y la geometría), Pa11y (es axe
   con otro proceso), el tag `best-practice` de axe (ruido de landmarks que
@@ -234,6 +240,38 @@ es overflow.
 `rootFile` y el paso ya son lo que el reparador lee.
 
 **El modelo no está en ninguna etapa.**
+
+---
+
+## Estado de implementación
+
+Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
+
+| Etapa | Estado | Con qué se comprobó |
+|---|---|---|
+| 0 · política de click | Mergeada | criterio 5: `catalog-search-submit`, `checkout-submit`, `login-submit` y `cart-remove-*` quedan `OMITIDO`; el único click real del demo fue `coupon-apply-btn` (`type="button"`) |
+| 1 · descubrimiento | Mergeada | criterios 1-4 y 6 medidos sobre el fixture y sobre `qa-demo-shop`; 106 tests |
+| 2 · teclado y tapado | Pendiente | — |
+| 3 · diff real con `sharp` | Pendiente | `playwright-runner.ts` sigue guardando `pixelDiffPercent: null` |
+| 4 · reparar y re-medir el probe | Pendiente | — |
+
+**Huecos dentro de 0-1.** Verificados en el código; el criterio de aceptación no los
+cubre, pero están en el diseño:
+
+1. **§2, excepciones y 4xx.** El veredicto de un probe sale de `offender` + overflow
+   empeorado + tap target nuevo. Una excepción no capturada o un 4xx/5xx que el probe
+   dispare no cambia su veredicto: el runner los ve por flujo (`consoleErrors`,
+   `networkEvents`), no por probe. Se sub-reporta, nunca se inventa.
+2. **§3, checkbox/radio/switch.** La política los rechaza siempre (`isToggle`). El doc
+   los admite con un segundo click que devuelva el valor anterior; esa comprobación no
+   está escrita.
+3. **C6, navegación.** Implementado: un click que navega corta la cola del censo. Dos
+   deudas: ninguna corrida medida lo ejercitó, y los probes cortados se reportan como
+   `budget` porque el vocabulario de C4 no tiene un motivo "navegación".
+
+**Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
+separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,
+no en la rama del PR.
 
 ---
 
