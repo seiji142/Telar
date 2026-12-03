@@ -1019,6 +1019,9 @@ export function MapperControlView({
                   <div className="space-y-5">
                     <ScreenshotCompare
                       flowCode={selectedFlow.code}
+                      heading="Inicio y fin de la corrida"
+                      labelBefore="inicio"
+                      labelAfter="fin"
                       beforeUrl={`/api/snapshots/${selectedFlow.id}/before.png?viewport=${evidenceViewport}`}
                       afterUrl={
                         selectedFlow.diagnostics.visualEvidence?.hasAfterCapture

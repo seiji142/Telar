@@ -413,7 +413,7 @@ async function runViewport(
         // window is the honest signal here.
         await page.goto(target, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
         await settle(page);
-        beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+        beforePath = await capture(page, screens, input.flow.code, "inicio", viewport.name);
         measurement = await measureAfterStep();
       } else if (step.action === "fill") {
         await locatorFor(page, step.selector).fill(step.value ?? "", { timeout: ACTION_TIMEOUT_MS });
@@ -544,10 +544,10 @@ async function runViewport(
   }
 
   if (!beforePath) {
-    beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+    beforePath = await capture(page, screens, input.flow.code, "inicio", viewport.name);
   }
   if (worstReplay) await replayProbe(page, worstReplay);
-  afterPath = await capture(page, screens, input.flow.code, "despues", viewport.name);
+  afterPath = await capture(page, screens, input.flow.code, "fin", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
 
@@ -620,7 +620,7 @@ async function capture(
   page: Page,
   directory: string,
   flowCode: string,
-  phase: "antes" | "despues",
+  phase: "inicio" | "fin",
   viewport: "desktop" | "mobile"
 ): Promise<string | null> {
   const file = path.join(directory, screenFileName(flowCode, phase, viewport));
@@ -1038,8 +1038,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     afterCapturedAt: evidenceRun.afterPath ? new Date().toISOString() : null,
     pixelDiffPercent: pixelDiff?.pixelDiffPercent ?? null,
     changedPixels: pixelDiff?.changedPixels ?? null,
-    captionBefore: `Captura real de ${input.flow.route} antes de ejecutar el flujo.`,
-    captionAfter: `Captura real de ${input.flow.route} al terminar el flujo.`,
+    captionBefore: `Captura real de ${input.flow.route} antes de ejecutar los pasos.`,
+    captionAfter: `Captura real de ${input.flow.route} al terminar la corrida, con el peor probe todavía activo.`,
   };
 
   return {

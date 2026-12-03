@@ -85,7 +85,7 @@ export async function GET(
       );
     }
 
-    const fileLabel = phase === "before" ? "antes" : "despues";
+    const fileLabel = phase === "before" ? "inicio" : "fin";
     const fileName = `${flow.code.toLowerCase()}-${fileLabel}.png`;
 
     // A real Playwright run leaves a capture on disk; the synthesized PNG is

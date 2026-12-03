@@ -69,8 +69,8 @@ export async function POST(request: Request) {
     // Verification rewrites the "antes" capture with the patched page. Keep a
     // copy of the pre-repair frame so the evidence pair keeps its meaning.
     const screens = screensDirectory(project.id);
-    const beforeFile = path.join(screens, screenFileName(flow.code, "antes", "mobile"));
-    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-antes-reparacion.png`);
+    const beforeFile = path.join(screens, screenFileName(flow.code, "inicio", "mobile"));
+    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-inicio-reparacion.png`);
     let preserved = false;
     try {
       await copyFile(beforeFile, preservedBefore);

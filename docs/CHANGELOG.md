@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-02 — "Inicio y fin de la corrida" no es "antes y después de reparar"
+
+- **Cambió:** el par de capturas de nivel flujo ahora se llama `inicio`/`fin` en disco y "Inicio y fin de la corrida" en pantalla. El par `antes`/`después` queda reservado para la evidencia de una reparación, en la galería por hallazgo.
+- **Por qué:** el humano leyó "después" como "el estado esperado tras reparar". No lo era: `inicio` es la página al llegar y `fin` es cómo la dejaron los pasos del flujo, con el peor probe todavía activo. Los dos pares compartían palabras y parecían lo mismo.
+- **Fix:** `screenFileName` con fases `inicio|fin`, las dos capturas del runner, la preservación previa a reparar y la ruta de snapshots. `ScreenshotCompare` acepta `heading`, `labelBefore` y `labelAfter`; el caso de reparación conserva "antes/después".
+- **Medido:** mapeo del fixture → `flw-01-inicio.png` y `flw-01-fin.png` en disco, cabecera "Inicio y fin de la corrida" y nombres `1. flw-01-inicio.png` / `2. flw-01-fin.png` en pantalla. 143 tests, lint 0 errores, build limpio.
+- **REPLAN:** las capturas viejas con nombre `-antes` no se migran; se regeneran en la próxima corrida y, mientras tanto, la ruta cae al PNG sintético como antes.
+
 ### 2026-12-02 — Evidencia visual por hallazgo, no solo por flujo
 
 - **Cambió:** cada hallazgo del descubrimiento tiene su propio recorte real de la página (el elemento y, si lo tapa algo, también el offender), uno por viewport. Al reparar se conserva el recorte previo y se captura el posterior, y el par antes/después se ve en la galería de la pestaña **UI · PNG** (agrupada por viewport) y en el panel del Reparador. Además, los hallazgos viajan al reparador dentro de `diagnostico.hallazgos` con selector, offender y `archivo:línea`.

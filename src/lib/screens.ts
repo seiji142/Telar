@@ -6,12 +6,17 @@ export function screensDirectory(projectId: number): string {
 }
 
 /**
- * Mobile keeps the plain `antes`/`despues` name because it is the primary
- * evidence the UI shows; desktop is suffixed so nothing is overwritten.
+ * Mobile keeps the plain name because it is the primary evidence the UI shows;
+ * desktop is suffixed so nothing is overwritten.
+ *
+ * The pair is the start and the end of the run, not a repair: `inicio` is the
+ * page before the flow touches it and `fin` is how the flow left it. The
+ * repair pair uses `antes`/`despues` and lives in the findings folder, so a
+ * shared word here made the two pairs look like the same thing.
  */
 export function screenFileName(
   flowCode: string,
-  phase: "antes" | "despues",
+  phase: "inicio" | "fin",
   viewport: "desktop" | "mobile"
 ): string {
   const suffix = viewport === "mobile" ? "" : `-${viewport}`;
