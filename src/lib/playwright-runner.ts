@@ -33,7 +33,11 @@ import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
-import { evidenceTargetsFromSteps, type EvidenceTarget } from "@/lib/discovery/evidence";
+import {
+  evidenceTargetsFromSteps,
+  mergeEvidenceTargets,
+  type EvidenceTarget,
+} from "@/lib/discovery/evidence";
 import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
@@ -564,16 +568,13 @@ async function runViewport(
   // that caused the finding is still open in its own frame. Evidence never
   // sinks the run: a failed shot is silence, not a failed flow.
   try {
-    // The same probe can come from this run and from the previous one (when a
-    // repair did not resolve it): one frame per step, not two.
-    const targets = new Map<string, EvidenceTarget>();
-    for (const target of [
-      ...evidenceTargetsFromSteps(steps, viewport.name),
-      ...(input.evidenceTargets ?? []).filter((candidate) => candidate.viewport === viewport.name),
-    ]) {
-      targets.set(target.stepId, target);
-    }
-    await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, [...targets.values()]);
+    // This run's findings and the previous run's targets are the same probe
+    // when a repair did not resolve it: one frame per step, not two.
+    const targets = mergeEvidenceTargets(
+      evidenceTargetsFromSteps(steps, viewport.name),
+      (input.evidenceTargets ?? []).filter((target) => target.viewport === viewport.name)
+    );
+    await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, targets);
   } catch (error) {
     console.error("No se pudieron capturar las evidencias por hallazgo:", error);
   }
@@ -684,11 +685,33 @@ function readEvidenceClip(args: { selectors: string[]; padding: number }) {
   }
   if (found.length === 0) return null;
 
-  const boxes = found.map((element) => element.getBoundingClientRect());
-  const left = Math.min(...boxes.map((box) => box.left));
-  const top = Math.min(...boxes.map((box) => box.top));
-  const right = Math.max(...boxes.map((box) => box.right));
-  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  const boxes = found
+    .map((element) => element.getBoundingClientRect())
+    .map((box) => ({ left: box.left, top: box.top, right: box.right, bottom: box.bottom }));
+  const area = (box: { left: number; top: number; right: number; bottom: number }) =>
+    Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
+  const contains = (
+    outer: { left: number; top: number; right: number; bottom: number },
+    inner: { left: number; top: number; right: number; bottom: number }
+  ) => outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom;
+
+  let left = Math.min(...boxes.map((box) => box.left));
+  let top = Math.min(...boxes.map((box) => box.top));
+  let right = Math.max(...boxes.map((box) => box.right));
+  let bottom = Math.max(...boxes.map((box) => box.bottom));
+
+  if (boxes.length === 2) {
+    // A layer that sits on top of a control is far bigger than it. Cropping the
+    // union would turn the control into a pixel; the control is what has to be
+    // seen, with the layer tinting it.
+    const [first, second] = boxes;
+    if (contains(second, first) && area(second) > area(first) * 4) {
+      ({ left, top, right, bottom } = first);
+    } else if (contains(first, second) && area(first) > area(second) * 4) {
+      ({ left, top, right, bottom } = second);
+    }
+  }
+
   const x = Math.max(0, Math.floor(left - args.padding));
   const y = Math.max(0, Math.floor(top - args.padding));
   const width = Math.min(window.innerWidth - x, Math.ceil(right - left + args.padding * 2));

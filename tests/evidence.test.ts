@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { evidenceTargetsFromSteps, findingEvidenceFrom, findingEvidenceUrl } from "../src/lib/discovery/evidence.ts";
+import {
+  evidenceTargetsFromDiscovery,
+  evidenceTargetsFromSteps,
+  findingEvidenceFrom,
+  findingEvidenceUrl,
+  mergeEvidenceTargets,
+} from "../src/lib/discovery/evidence.ts";
 import { findingFileName, findingsDirectory } from "../src/lib/screens.ts";
 
 const step = (overrides: Record<string, unknown> = {}) => ({
@@ -96,6 +102,66 @@ test("un hallazgo resuelto desaparece del flujo pero conserva su captura posteri
 
   assert.equal(evidence[0].afterStatus, "absent");
   assert.equal(evidence[0].afterUrl, findingEvidenceUrl(7, "after", "disc-hover-cart", "desktop"));
+});
+
+const discoveryItem = (overrides: Record<string, unknown> = {}) => ({
+  selector: "#buy",
+  stepId: "disc-focus-buy-cover",
+  kind: "focus" as const,
+  source: "covered-control" as const,
+  viewport: "desktop" as const,
+  outcome: "tested" as const,
+  finding: true,
+  offenderSelector: ".overlay",
+  ...overrides,
+});
+
+test("el reporte conserva los dos viewports aunque los pasos los fusionen", () => {
+  const targets = evidenceTargetsFromDiscovery({
+    tested: 2,
+    noEffect: 0,
+    cut: 0,
+    budgetExhausted: false,
+    remaining: 0,
+    items: [
+      discoveryItem(),
+      discoveryItem({ viewport: "mobile" }),
+      discoveryItem({ stepId: "disc-tab-1", finding: false, offenderSelector: null }),
+      // Old rows have no step id: no file name, no evidence.
+      discoveryItem({ stepId: undefined }),
+    ],
+  });
+
+  assert.deepEqual(
+    targets.map((target) => `${target.stepId}:${target.viewport}`),
+    ["disc-focus-buy-cover:desktop", "disc-focus-buy-cover:mobile"]
+  );
+});
+
+test("los blancos se deduplican por paso y viewport, gana el primero", () => {
+  const merged = mergeEvidenceTargets(
+    [{ stepId: "disc-a", viewport: "desktop", selectors: ["#a"] }],
+    [
+      { stepId: "disc-a", viewport: "desktop", selectors: ["#otro"] },
+      { stepId: "disc-a", viewport: "mobile", selectors: ["#a"] },
+    ],
+    undefined
+  );
+
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged[0].selectors, ["#a"]);
+});
+
+test("un blanco mobile usa la fila fusionada del paso y no se pierde", () => {
+  const before = [step()];
+  const targets = [
+    { stepId: "disc-hover-cart", viewport: "mobile" as const, selectors: ["#buy"] },
+  ];
+  const evidence = findingEvidenceFrom({ targets, before, after: before, flowId: 9 });
+
+  assert.equal(evidence.length, 1);
+  assert.equal(evidence[0].viewport, "mobile");
+  assert.equal(evidence[0].label, "Hover descubierto #buy");
 });
 
 test("el nombre del archivo incluye viewport y fase, y no escapa de la carpeta", () => {

@@ -10,7 +10,7 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
-import { evidenceTargetsFromSteps, findingEvidenceFrom } from "@/lib/discovery/evidence";
+import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -80,8 +80,12 @@ export async function POST(request: Request) {
     }
 
     // Same rule for the per-finding crops: what the page looked like before the
-    // patch is the half of the pair that cannot be recreated afterwards.
-    const evidenceTargets = evidenceTargetsFromSteps(flow.steps);
+    // patch is the half of the pair that cannot be recreated afterwards. The
+    // discovery report keeps both viewports; the merged steps only keep one.
+    const evidenceTargets = mergeEvidenceTargets(
+      evidenceTargetsFromDiscovery(flow.diagnostics.discovery),
+      evidenceTargetsFromSteps(flow.steps)
+    );
     await copyFindingPhase(project.id, flow.code, "antes");
 
     const result = await runSurgicalRepair({

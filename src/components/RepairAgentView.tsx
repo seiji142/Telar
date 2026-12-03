@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
-import { FindingEvidencePanel } from "@/components/FindingEvidence";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
   GROQ_MODELS,
@@ -75,7 +74,6 @@ export function RepairAgentView({
   // The recheck is persisted with the flow, so it is here after a refresh too.
   const displayedFlow = flows.find((flow) => flow.id === displayedRepair?.flowId) ?? null;
   const probeRecheck = displayedFlow?.diagnostics.probeRecheck ?? null;
-  const findingEvidence = displayedFlow?.diagnostics.findingEvidence ?? [];
 
   const totalTokensConsumed = repairs.reduce((s, r) => s + r.totalTokens, 0);
   const totalTokensSaved = repairs.reduce((s, r) => s + r.tokensSaved, 0);
@@ -440,7 +438,6 @@ export function RepairAgentView({
                       </p>
                     </div>
                   )}
-                  <FindingEvidencePanel evidence={findingEvidence} />
                 </div>
 
                 {displayedRepair.status === "verified" && displayedRepair.patches.length > 0 && (

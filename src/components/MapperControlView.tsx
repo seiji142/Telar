@@ -25,8 +25,8 @@ import {
 } from "lucide-react";
 import { StatusPill } from "@/components/StatusPill";
 import { skipReasonLabel } from "@/lib/discovery/labels";
-import { findingEvidenceUrl } from "@/lib/discovery/evidence";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
+import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import type {
   FlowStep,
   ProjectFileRecord,
@@ -140,10 +140,8 @@ const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
  */
 function DiscoveryPanel({
   report,
-  flowId,
 }: {
   report: NonNullable<QaFlowRecord["diagnostics"]["discovery"]>;
-  flowId: number;
 }) {
   const groups = [
     { key: "tested", label: "Probados" },
@@ -167,27 +165,13 @@ function DiscoveryPanel({
         {report.items.map((item, index) => (
           <li
             key={`${item.selector}-${item.viewport}-${index}`}
-            className="flex flex-wrap items-start gap-2 font-mono text-[11px] text-slate-400"
+            className="font-mono text-[11px] text-slate-400"
           >
-            <span className="min-w-0 flex-1">
-              <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
-              <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
-              {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
-              {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
-              {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
-            </span>
-            {item.finding && item.stepId && (
-              // The frame the finding was measured on. A repaired flow keeps the
-              // pre-patch copy, so this reads "antes" once a pair exists.
-              <img
-                src={findingEvidenceUrl(flowId, "before", item.stepId, item.viewport)}
-                alt={`Captura del hallazgo ${item.selector} (${item.viewport})`}
-                className="h-16 w-auto rounded border border-indigo-500/30 bg-black/40"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
-                }}
-              />
-            )}
+            <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
+            <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
+            {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
+            {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
+            {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
           </li>
         ))}
       </ul>
@@ -812,10 +796,7 @@ export function MapperControlView({
                     )}
 
                     {selectedFlow.diagnostics?.discovery && !editing && (
-                      <DiscoveryPanel
-                        report={selectedFlow.diagnostics.discovery}
-                        flowId={selectedFlow.id}
-                      />
+                      <DiscoveryPanel report={selectedFlow.diagnostics.discovery} />
                     )}
 
                     {/* Step List / Editable Step Rows */}
@@ -1050,6 +1031,16 @@ export function MapperControlView({
                       captionBefore={selectedFlow.diagnostics.visualEvidence?.captionBefore}
                       captionAfter={selectedFlow.diagnostics.visualEvidence?.captionAfter}
                       compact
+                    />
+
+                    {/* The flow-level pair shows the whole page; each finding
+                        gets its own crop so a visual change is seen, not just
+                        described by a number. */}
+                    <FindingEvidenceGallery
+                      flowId={selectedFlow.id}
+                      steps={selectedFlow.steps}
+                      items={selectedFlow.diagnostics.discovery?.items ?? []}
+                      evidence={selectedFlow.diagnostics.findingEvidence ?? []}
                     />
 
                     {/* Mobile 375x812 Verification Card */}
