@@ -95,6 +95,12 @@ export interface ProbeMeta {
 /** What the discovery pass did and, more importantly, what it left out. */
 export interface DiscoveryItem {
   selector: string;
+  /**
+   * Id of the flow step this item came from. The evidence capture names its
+   * files after it, so the panel can ask for "the image of this finding".
+   * Optional because rows stored before the field existed do not carry it.
+   */
+  stepId?: string;
   kind: ProbeKind;
   source: ProbeSource;
   viewport: "desktop" | "mobile";
@@ -108,6 +114,8 @@ export interface DiscoveryItem {
     | "not-applicable"
     | "navigation"
     | "repeat";
+  /** True when the step behind this row ended in ADVERTENCIA or FALLIDO. */
+  finding?: boolean;
   note?: string;
   offenderSelector?: string | null;
   filePath?: string | null;
@@ -259,6 +267,24 @@ export interface FlowDiagnostics {
    * panel must survive a refresh, not only the request that produced it.
    */
   probeRecheck?: ProbeRecheck | null;
+  /**
+   * Visual proof of every finding a repair aimed at: the same region of the
+   * page before and after the patch. A visual change has to be seen, not only
+   * described by a number.
+   */
+  findingEvidence?: FindingEvidence[];
+}
+
+/** One finding, as the page looked before and after the repair. */
+export interface FindingEvidence {
+  stepId: string;
+  viewport: "desktop" | "mobile";
+  label: string;
+  selector: string;
+  beforeUrl: string;
+  afterUrl: string | null;
+  beforeStatus: FlowStep["status"];
+  afterStatus: FlowStep["status"] | "absent";
 }
 
 /** The probe that motivated a repair, re-measured on the persisted flow. */
@@ -266,6 +292,7 @@ export interface ProbeRecheck {
   stepId: string;
   selector: string;
   kind: string;
+  viewport: "desktop" | "mobile";
   beforeStatus: FlowStep["status"];
   afterStatus: FlowStep["status"] | "absent";
   beforeOverflowPx: number;

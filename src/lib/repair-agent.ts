@@ -155,6 +155,31 @@ function groqFetch(key: string, body: string): Promise<Response> {
 }
 
 function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
+  // The per-probe findings carry the offender and the file:line that has to
+  // change. Without them the agent only sees flow-level diagnostics, and a
+  // covered control or a clipped text (no overflow) leaves it with no target.
+  const seen = new Set<string>();
+  const hallazgos = (flow.diagnostics.discovery?.items ?? [])
+    // `finding` is the flag written by the current discovery pass; older rows
+    // predate it, so a measured offender is the honest fallback.
+    .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
+    .filter((item) => {
+      // Desktop and mobile report the same probe: the target is the selector.
+      const key = `${item.kind}:${item.selector}:${item.offenderSelector ?? ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 6)
+    .map((item) => ({
+      viewport: item.viewport,
+      tipo: item.kind,
+      selector: item.selector,
+      offender: item.offenderSelector ?? undefined,
+      archivo: item.filePath ?? undefined,
+      linea: item.line ?? undefined,
+      nota: item.note ?? undefined,
+    }));
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -168,6 +193,7 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
       consola: flow.diagnostics.consoleErrors,
       red: flow.diagnostics.networkEvents.filter((e) => e.status >= 400 || e.payloadPreview),
       visual: flow.diagnostics.visualIssue || undefined,
+      hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
     },
   };
   return JSON.stringify(payload, null, 2);

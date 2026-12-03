@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-02 — Evidencia visual por hallazgo, no solo por flujo
+
+- **Cambió:** cada hallazgo del descubrimiento tiene su propio recorte real de la página (el elemento y, si lo tapa algo, también el offender), uno por viewport. Al reparar se conserva el recorte previo y se captura el posterior, y el panel del Reparador muestra el par antes/después por hallazgo. Además, los hallazgos viajan al reparador dentro de `diagnostico.hallazgos` con selector, offender y `archivo:línea`.
+- **Por qué:** el humano lo pidió al revisar: "si afecta lo visual debe verse eso de todo cambio que se proponga hacer". Antes había dos PNG por flujo, y "Reparar con IA" solo veía diagnóstico de nivel flujo: un control tapado o un texto recortado (sin overflow) lo dejaban sin blanco y contestaba "No se encontró parche automático".
+- **Fix:** `src/lib/discovery/evidence.ts` (blancos, URLs y emparejado por `id`+viewport), `captureFindingEvidence` en `playwright-runner.ts`, `diagnostics.findingEvidence` persistido por la ruta de reparación, `/api/snapshots/:id/:fase.png?step=...` para servir el recorte y `FindingEvidence.tsx` para mostrarlo.
+- **Medido:** fixture `teclado-tapado` → 5 recortes en el mapeo (`#buy` tapado por `.overlay`, `.clipped`, `[data-testid="skipped"]`), API 200 para `antes` y 404 honesto para `después` antes de reparar. Reparación real con Groq (3 parches, 87,5 s): `#buy` quedó `absent` con su par de frames; `.clipped` siguió `ADVERTENCIA` y los dos recortes son idénticos, que es exactamente lo que el par tiene que mostrar cuando el parche no resolvió. 140 tests.
+- **REPLAN:** el par se pide por archivo real; si no existe, la UI no inventa la captura. Nada pendiente.
+
 ### 2026-12-02 — "Guardar y verificar" rechazaba todo flujo con pasos descubiertos
 
 - **Cambió:** el esquema Zod de `PATCH /api/flows/:id` se construye desde los arrays de `src/db/schema.ts`, así que no puede volver a quedarse atrás del vocabulario de pasos. Los toasts de error duran 12 s en vez de 4,2 s.

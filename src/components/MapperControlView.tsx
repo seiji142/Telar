@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { StatusPill } from "@/components/StatusPill";
 import { skipReasonLabel } from "@/lib/discovery/labels";
+import { findingEvidenceUrl } from "@/lib/discovery/evidence";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import type {
   FlowStep,
@@ -139,8 +140,10 @@ const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
  */
 function DiscoveryPanel({
   report,
+  flowId,
 }: {
   report: NonNullable<QaFlowRecord["diagnostics"]["discovery"]>;
+  flowId: number;
 }) {
   const groups = [
     { key: "tested", label: "Probados" },
@@ -162,12 +165,29 @@ function DiscoveryPanel({
       </div>
       <ul className="space-y-1">
         {report.items.map((item, index) => (
-          <li key={`${item.selector}-${item.viewport}-${index}`} className="font-mono text-[11px] text-slate-400">
-            <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
-            <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
-            {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
-            {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
-            {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
+          <li
+            key={`${item.selector}-${item.viewport}-${index}`}
+            className="flex flex-wrap items-start gap-2 font-mono text-[11px] text-slate-400"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="text-slate-300">{item.viewport}</span> · {item.kind} ·{" "}
+              <code className="text-emerald-300/90">{item.selector}</code> ·{" "}
+              {DISCOVERY_OUTCOME_LABELS[item.outcome] ?? item.outcome}
+              {item.offenderSelector ? ` · offender ${item.offenderSelector}` : ""}
+              {item.filePath ? ` · ${item.filePath}${item.line ? `:${item.line}` : ""}` : ""}
+            </span>
+            {item.finding && item.stepId && (
+              // The frame the finding was measured on. A repaired flow keeps the
+              // pre-patch copy, so this reads "antes" once a pair exists.
+              <img
+                src={findingEvidenceUrl(flowId, "before", item.stepId, item.viewport)}
+                alt={`Captura del hallazgo ${item.selector} (${item.viewport})`}
+                className="h-16 w-auto rounded border border-indigo-500/30 bg-black/40"
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -792,7 +812,10 @@ export function MapperControlView({
                     )}
 
                     {selectedFlow.diagnostics?.discovery && !editing && (
-                      <DiscoveryPanel report={selectedFlow.diagnostics.discovery} />
+                      <DiscoveryPanel
+                        report={selectedFlow.diagnostics.discovery}
+                        flowId={selectedFlow.id}
+                      />
                     )}
 
                     {/* Step List / Editable Step Rows */}

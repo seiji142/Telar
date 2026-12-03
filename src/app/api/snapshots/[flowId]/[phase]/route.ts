@@ -8,7 +8,7 @@ import {
   resolveSceneMeta,
   type SnapshotPhase,
 } from "@/lib/snapshot-renderer";
-import { screenFileName, screensDirectory } from "@/lib/screens";
+import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +44,47 @@ export async function GET(
     const url = new URL(request.url);
     const isDownload = url.searchParams.get("download") === "1";
     const viewport = url.searchParams.get("viewport") === "desktop" ? "desktop" : "mobile";
+    const stepId = url.searchParams.get("step");
+
+    // Per-finding evidence. There is no synthesized fallback here on purpose:
+    // a drawing of an element nobody captured would be a lie dressed as proof.
+    if (stepId) {
+      const directory = findingsDirectory(flow.projectId);
+      const candidates =
+        phase === "before"
+          ? [
+              findingFileName(flow.code, stepId, viewport, "antes"),
+              // A flow that was never repaired has no `antes`: the current
+              // frame is what the finding looks like today.
+              findingFileName(flow.code, stepId, viewport),
+            ]
+          : [findingFileName(flow.code, stepId, viewport, "despues")];
+      for (const name of candidates) {
+        try {
+          const png = await readFile(path.join(directory, name));
+          return new Response(new Uint8Array(png), {
+            status: 200,
+            headers: {
+              "Content-Type": "image/png",
+              "Content-Length": String(png.byteLength),
+              "Cache-Control": "no-store",
+            },
+          });
+        } catch {
+          continue;
+        }
+      }
+      return NextResponse.json(
+        {
+          error:
+            phase === "after"
+              ? "Todavía no hay captura posterior a una reparación para este hallazgo."
+              : "No hay captura para este hallazgo.",
+        },
+        { status: 404 }
+      );
+    }
+
     const fileLabel = phase === "before" ? "antes" : "despues";
     const fileName = `${flow.code.toLowerCase()}-${fileLabel}.png`;
 

@@ -31,6 +31,7 @@ export function recheckProbe(before: FlowStep | null, after: FlowStep[] | undefi
     stepId: before.id,
     selector: before.selector,
     kind: before.probe?.kind ?? before.action,
+    viewport: before.measurement?.viewport ?? "desktop",
     beforeStatus: before.status,
     afterStatus,
     beforeOverflowPx: before.measurement?.overflowPx ?? 0,

@@ -33,7 +33,8 @@ import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
-import { screenFileName, screensDirectory } from "@/lib/screens";
+import { evidenceTargetsFromSteps, type EvidenceTarget } from "@/lib/discovery/evidence";
+import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -61,6 +62,12 @@ export interface PlaywrightRunInput {
   projectId: number;
   baseUrl: string;
   files: ProjectFileRecord[];
+  /**
+   * Findings of a previous run that must be photographed again even if this
+   * run no longer reports them. A repair that worked removes the finding, and
+   * the "after" frame is exactly what proves the change.
+   */
+  evidenceTargets?: EvidenceTarget[];
 }
 
 export interface PlaywrightRunResult {
@@ -552,6 +559,25 @@ async function runViewport(
     });
   }
 
+  // Visual proof of every finding, cropped to the element it is about. It runs
+  // with the page at rest and after the worst probe was replayed, so a tooltip
+  // that caused the finding is still open in its own frame. Evidence never
+  // sinks the run: a failed shot is silence, not a failed flow.
+  try {
+    // The same probe can come from this run and from the previous one (when a
+    // repair did not resolve it): one frame per step, not two.
+    const targets = new Map<string, EvidenceTarget>();
+    for (const target of [
+      ...evidenceTargetsFromSteps(steps, viewport.name),
+      ...(input.evidenceTargets ?? []).filter((candidate) => candidate.viewport === viewport.name),
+    ]) {
+      targets.set(target.stepId, target);
+    }
+    await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, [...targets.values()]);
+  } catch (error) {
+    console.error("No se pudieron capturar las evidencias por hallazgo:", error);
+  }
+
   await context.close();
 
   return {
@@ -603,6 +629,72 @@ async function capture(
   } catch {
     return null;
   }
+}
+
+/**
+ * One crop per finding, written under the flow's evidence folder. The caller
+ * decides the phase: a plain run writes the current state, and the repair route
+ * keeps the copy made before the patch as `antes`.
+ */
+async function captureFindingEvidence(
+  page: Page,
+  projectId: number,
+  flowCode: string,
+  viewport: "desktop" | "mobile",
+  targets: EvidenceTarget[]
+): Promise<void> {
+  if (targets.length === 0) return;
+  const directory = findingsDirectory(projectId);
+  await mkdir(directory, { recursive: true });
+  for (const target of targets) {
+    const clip = await page.evaluate(readEvidenceClip, { selectors: target.selectors, padding: 16 });
+    if (!clip) continue;
+    try {
+      await page.screenshot({
+        path: path.join(directory, findingFileName(flowCode, target.stepId, viewport)),
+        clip,
+        animations: "disabled",
+      });
+    } catch {
+      // The element may have moved after the scroll: this one has no frame.
+    }
+  }
+}
+
+/**
+ * Self-contained on purpose: `page.evaluate` serializes only the function, so a
+ * module helper would be renamed by the minifier and fail in the prod build.
+ */
+function readEvidenceClip(args: { selectors: string[]; padding: number }) {
+  const found: Element[] = [];
+  for (const selector of args.selectors) {
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(selector);
+    } catch {
+      element = null;
+    }
+    if (!element) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    found.push(element);
+  }
+  if (found.length === 0) return null;
+
+  const boxes = found.map((element) => element.getBoundingClientRect());
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.right));
+  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  const x = Math.max(0, Math.floor(left - args.padding));
+  const y = Math.max(0, Math.floor(top - args.padding));
+  const width = Math.min(window.innerWidth - x, Math.ceil(right - left + args.padding * 2));
+  const height = Math.min(window.innerHeight - y, Math.ceil(bottom - top + args.padding * 2));
+  if (width < 2 || height < 2) return null;
+  return { x, y, width, height };
 }
 
 interface GeometryReport {

@@ -265,6 +265,7 @@ Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
 | 2 · teclado y tapado | Mergeada (PR #5) | fixture `teclado-tapado`: `#buy` tapado por `.overlay` (`style.css:24`) y `[data-testid="skipped"]` inalcanzable (`index.html:6`); `qa-demo-shop` 4/4 `OK`, 0 axe |
 | 3 · diff real con `sharp` | Mergeada (PR #6) | `pixelDiffPercent` real: 8,5 % en el fixture y 0-3,7 % en el demo, sin mover el veredicto |
 | 4 · reparar y re-medir el probe | Mergeada (PR #7) | `probeRecheck`: el parche del motor local llevó el probe de 1149 px a 0 con `resolved: true` |
+| 5 · evidencia visual por hallazgo | Mergeada | un recorte por hallazgo y por viewport, con su par antes/después al reparar; los hallazgos viajan al reparador en el payload |
 
 **Huecos de la 0-1, cerrados (PR #8).**
 
