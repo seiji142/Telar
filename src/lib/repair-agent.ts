@@ -464,12 +464,16 @@ export async function runSurgicalRepair(params: {
   let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
   let latestPending: RepairTarget[] = [];
   let nudgedToPatch = false;
+  // The payload already carries a fragment per target. The first runs spent
+  // most turns re-reading the same files and never reached the last finding.
+  let readCalls = 0;
+  const MAX_READ_CALLS = 6;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -606,6 +610,15 @@ export async function runSurgicalRepair(params: {
 
             if (fnName === "read_file") {
               const fp = String(args.file_path || "");
+              if (readCalls >= MAX_READ_CALLS) {
+                toolOutput = JSON.stringify({
+                  ok: false,
+                  error:
+                    "Lectura bloqueada: el diagnóstico ya trae el fragmento de cada hallazgo. Aplicá apply_surgical_patch con ese bloque; si falta un tramo exacto, pedilo en una sola lectura más.",
+                });
+                resultSummary = "Lectura bloqueada: usá el fragmento del diagnóstico";
+              } else {
+              readCalls += 1;
               const found = workingFiles.find((f) => f.filePath === fp && allowedSet.has(f.filePath));
               if (!found) {
                 toolOutput = JSON.stringify({ error: "Archivo fuera del alcance permitido para minimizar tokens." });
@@ -653,6 +666,7 @@ export async function runSurgicalRepair(params: {
                     (window.truncated ? " (recortado al presupuesto)" : "")
                   : `Leídas líneas ${window.startLine}-${window.endLine} de ${window.totalLines} en ${fp}` +
                     (window.truncated ? " (recortado al presupuesto)" : "");
+              }
               }
             } else if (fnName === "apply_surgical_patch") {
               const fp = String(args.file_path || "");

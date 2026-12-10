@@ -249,7 +249,9 @@ export async function POST(request: Request) {
             : null,
         pixelDiffPercent:
           repairStatus !== "failed" && verified.engine === "playwright"
-            ? result.pixelDiffPercent ?? null
+            ? // The agent skips the synthetic diff on a real run; the final
+              // verification already measured the frame difference.
+              result.pixelDiffPercent ?? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? null
             : null,
       })
       .returning();
