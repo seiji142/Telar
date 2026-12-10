@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — Auditoría antagonista de las etapas 0-1: NO-APRUEBA
+
+- **Cambió:** se corrió la auditoría que las etapas 0-1 debían desde el merge (rol 3 de `.ai/agents.md`, sesión aparte y read-only) y quedó registrada en `odd/tasks/diseno-descubrimiento-interacciones.md` con sus doce puntos y cada hallazgo. No se tocó código.
+- **Por qué:** era la deuda de proceso declarada en el propio spec, y la etapa 0 es un arreglo de seguridad: el click sin política corría sobre cada proyecto mapeado.
+- **Resultado:** NO-APRUEBA. 3 P1 abiertos — `readCensus` no es autocontenida, el léxico es ciego a identificadores camelCase (`deleteAccount`, `removeItem`, `buyNow` se clickean), y `absent` se usa para "el probe no se pudo aplicar" mientras el rechequeo lo lee como resuelto — más 7 P2 y 5 P3. `npm run test` 149/149, `tsc` y `eslint` limpios.
+- **Medido:** el re-mapeo del proyecto 42 sobre el fixture restaurado devolvió `ADVERTENCIA` en Chromium real (8.244 ms) con los tres hallazgos esperados, y la base volvió a coincidir con el disco (`is_patched: false`).
+- **REPLAN:** spec vigente con hallazgos abiertos; la próxima tarea es P1-2, el bypass del léxico, porque anula la promesa de la etapa 0.
+
 ### 2026-12-10 — El reparador recibe el checklist completo y no cierra con pendientes
 
 - **Cambió:** la auditoría móvil ahora nombra el control que mide menos de 24 px (`#safe`, 83×21 px, `style.css:40`) en vez de solo contarlo. Cada hallazgo y cada control de auditoría viaja con un `fragmento` de las líneas alrededor del defecto. El prompt trata `hallazgos` como checklist y el loop devuelve los pendientes medidos después de cada verificación, hasta que se resuelvan o el modelo explique por qué no puede. También se excluye `text-overflow: ellipsis` del probe de texto recortado: truncar avisando no es el corte silencioso que el probe busca.
