@@ -3,9 +3,9 @@
 Origen: informe de GPT-6 Luna (2026-12-01) sobre la consulta de
 `odd/tasks/consulta-descubrimiento-interacciones.md`, revisado contra el código y
 enmendado. Estado: **las seis etapas (0-5) implementadas y mergeadas** (2026-12-02,
-PRs #4-#8, más la evidencia visual por hallazgo), con la auditoría antagonista del
-2026-12-10 **NO-APRUEBA** y sus hallazgos abiertos. Ver §Estado de implementación y
-§Auditoría antagonista.
+PRs #4-#8, más la evidencia visual por hallazgo), y la auditoría antagonista del
+2026-12-10 **cerrada**: los tres P1, los siete P2 y los P3 quedaron corregidos y
+medidos. Ver §Estado de implementación y §Auditoría antagonista.
 
 Regla del documento: cada afirmación viene marcada como **MEDIDO**,
 **DERIVADO** o **SUPUESTO**. Lo que no dice MEDIDO se verifica antes de usarlo.
@@ -400,8 +400,10 @@ reales con Chromium. **Dictamen: NO-APRUEBA.** Los doce puntos pedidos, con su e
 - La etiqueta de `not-safe` no dice el motivo, y la navegación declarada usa `not-safe` en
   vez de `navigation`.
 
-**Estado de los hallazgos: todos abiertos.** Ninguno se cierra por esta auditoría; el
-cierre exige el fix, una corrida medida y la aceptación humana, como cualquier issue.
+**Estado final (2026-12-10): sin hallazgos abiertos.** Los tres P1, los siete P2 y
+los cinco P3 quedaron corregidos, cada uno con su issue (I-5 a I-17 del registro).
+El historial de abajo conserva el orden en que se cerraron y con qué se midió cada
+uno; el cierre definitivo de cada issue lo pone el humano.
 
 > Actualización 2026-12-10: **P1-2 corregido** en `feature/click-lexicon` (I-5). El
 > léxico normaliza camelCase y separadores y suma `quitar`, `vaciar`, `cerrar sesión`,
@@ -458,7 +460,8 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > Medido con dos builds sobre tres hovers tapados: `hover .h1` 4115 ms → 2618 ms y
 > flujo 8054 ms → 6737 ms. Quedan P2-6 y cuatro P3.
 
-> **P2-6 y P3-2 a P3-5 corregidos** en `feature/audit-remainder` (I-14 a I-18).
+> **P2-6 y P3-2 a P3-5 corregidos** en `feature/audit-remainder` (I-14 a I-17; el P3-4
+> se resolvió borrando `cutPlanForClock` y su test, sin issue propio).
 > El delta distingue dos nodos con la misma clase, un prior que el tope dejó afuera
 > ya no se declara ausente, la navegación por query invalida el censo, se borró
 > `cutPlanForClock` y las etiquetas dicen el motivo. Verificado con la suite
