@@ -441,6 +441,12 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > `effect=none` y `budgetExhausted=false` con el paso cortado igual en
 > `OMITIDO navigation`. Quedan cinco P2 y cuatro P3.
 
+> **P2-4 corregido** en `feature/portal-reveal` (I-11). `readSnap` suma las ramas del
+> body que parecen un overlay, así que un tooltip en portal entra en el snapshot del
+> hover. Medido con dos builds: proyecto 88 (viejo) `hover .host OK effect=none` con
+> flujo `OK`; proyecto 89 (rama) `ADVERTENCIA effect=changed`. Quedan P2-3, P2-6,
+> P2-7 y cuatro P3.
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)

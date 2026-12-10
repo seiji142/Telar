@@ -89,6 +89,26 @@ export function readSnap(args: { selector: string; deviceWidth: number; cap: num
       if (style.display === "none" || width <= 1) push(element);
     }
   }
+  // UI kits (Radix, Headless UI) portal the tooltip or menu to the body. Closed,
+  // it is `display:none` and the hidden pass catches it; open, it sits outside
+  // the probe's subtree and stops being hidden, so the snapshot lost it and the
+  // probe looked inert. Add the body-level branches outside the root's ancestry
+  // that look like an overlay, bounded by the same cap.
+  if (nodes.length < args.cap) {
+    for (const branch of Array.from(document.body.children)) {
+      if (nodes.length >= args.cap) break;
+      if (root && (branch === root || branch.contains(root))) continue;
+      const style = getComputedStyle(branch);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const overlay =
+        style.position === "fixed" ||
+        style.position === "absolute" ||
+        Boolean(branch.querySelector('[role="tooltip"], [role="dialog"], [role="menu"], [popover]'));
+      if (!overlay) continue;
+      push(branch);
+      for (const child of Array.from(branch.querySelectorAll("*"))) push(child);
+    }
+  }
   let tapTargets = 0;
   for (const element of Array.from(document.querySelectorAll("button, a, input, select, textarea, [role=button]"))) {
     if (element.tagName === "A" && getComputedStyle(element).display === "inline") continue;
