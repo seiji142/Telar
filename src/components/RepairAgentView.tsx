@@ -86,6 +86,24 @@ export function RepairAgentView({
     ? files.filter((f) => selectedFlow.involvedFiles.includes(f.filePath))
     : [];
 
+  // What the agent will aim at: each discovery finding with its selector, the
+  // offender and the file:line. The flow summary alone ("1 mobile alert") made
+  // it look like that was the only defect worth repairing.
+  const repairTargets = (selectedFlow?.diagnostics.discovery?.items ?? [])
+    .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
+    .map((item) => {
+      const step = selectedFlow?.steps.find((candidate) => candidate.id === item.stepId);
+      return {
+        stepId: item.stepId ?? item.selector,
+        viewport: item.viewport,
+        label: step?.label ?? item.selector,
+        selector: item.selector,
+        offender: item.offenderSelector ?? null,
+        filePath: item.filePath ?? null,
+        line: item.line ?? null,
+      };
+    });
+
   const estimatedTokens = selectedFlow?.estimatedRepairTokens ?? 0;
   const repoBaseline = Math.max(project.totalRepoTokens, 12000);
   const estSavingsPct =
@@ -316,6 +334,42 @@ export function RepairAgentView({
                 <p className="text-xs text-slate-400 leading-relaxed">
                   {selectedFlow.diagnostics.summary}
                 </p>
+
+                {repairTargets.length > 0 && (
+                  <div className="rounded-md border border-amber-500/25 bg-amber-500/[0.05] px-3 py-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wide text-amber-300/90">
+                      Qué se va a reparar
+                    </p>
+                    <ul className="mt-1.5 space-y-1">
+                      {repairTargets.map((target) => (
+                        <li
+                          key={`${target.stepId}:${target.viewport}`}
+                          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-slate-300"
+                        >
+                          <span className="font-medium">{target.label}</span>
+                          <code className="font-mono text-[10px] text-emerald-300/90">{target.selector}</code>
+                          {target.offender && target.offender !== target.selector && (
+                            <span className="font-mono text-[10px] text-slate-500">
+                              tapado por {target.offender}
+                            </span>
+                          )}
+                          {target.filePath && (
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {target.filePath}
+                              {target.line ? `:${target.line}` : ""}
+                            </span>
+                          )}
+                          <span className="font-mono text-[9px] uppercase text-slate-600">
+                            {target.viewport}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[10px] text-slate-500">
+                      El agente recibe estos blancos con selector, offender y archivo:línea, no solo el resumen.
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-4 text-xs text-emerald-100">
@@ -437,6 +491,12 @@ export function RepairAgentView({
                             : "El probe sigue fallando: el parche no tocó el defecto que mide."}
                       </p>
                     </div>
+                  )}
+                  {(displayedFlow?.diagnostics.findingEvidence?.length ?? 0) > 0 && (
+                    <p className="mt-2 text-[11px] text-slate-400">
+                      La evidencia antes/después de cada hallazgo está en{" "}
+                      <span className="font-medium text-slate-200">Mapeador → UI · PNG</span>.
+                    </p>
                   )}
                 </div>
 
