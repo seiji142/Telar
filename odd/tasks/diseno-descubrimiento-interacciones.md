@@ -427,6 +427,13 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > 12 ítems de descubrimiento, así que el censo corre igual desde su nueva casa.
 > Quedan abiertos los siete P2 y los cinco P3.
 
+> **P2-1 corregido** en `feature/safe-selectors` (I-8). Los page functions escapan
+> clases e ids con `CSS.escape` y un selector ilegible devuelve vacío/null en vez de
+> tirar la corrida a la heurística. Medido con dos builds sobre el mismo fixture
+> Tailwind: el viejo daba 0 ítems y `OK`; el de la rama da Chromium real, 9 ítems,
+> selectores `.sm\:px-4` y `ADVERTENCIA`. Cubre también el P3-1.
+> Quedan abiertos los otros seis P2 y cuatro P3.
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)

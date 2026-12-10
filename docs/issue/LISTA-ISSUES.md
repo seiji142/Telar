@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 6 |
+| arreglado | 7 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 7 |
+| **total** | 8 |
 
 ### Abiertos
 
@@ -44,12 +44,30 @@ cerrar se borran del árbol: git conserva la historia.
 | I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
 | I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
 | I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
+| I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-8 · Un selector inválido del proyecto auditado degrada la corrida entera a la heurística
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que una clase de Tailwind usada como selector (`sm:px-4`, `w-[10px]`) no rompiera la corrida: es una clase válida y un selector inválido hasta escaparla.
+paso: el censo y los probes armaban `.${className}` sin escapar; `document.querySelector` y `page.locator` tiraban `SyntaxError`, el throw salía de `expandDiscovery` y `verifyFlow` reemplazaba la corrida real por la heurística estática, que el propio archivo define como "no es evidencia".
+repro: real-20261210-134851 — dos mapeos del mismo fixture Tailwind: build viejo (proyecto 83) → sin notas, 0 ítems de descubrimiento, flujo `OK`; build de la rama (proyecto 85) → Chromium real, 9 ítems, selectores `.sm\:px-4` y `.w-\[10px\]`, flujo `ADVERTENCIA`.
+evidencia: 2026-12-10-selector-invalido.md
+test: tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind
+sha: 751ef02
+aceptado: —
+
+Hallazgo P2-1 de la auditoría antagonista de las etapas 0-1. Clases e ids se
+escapan con `CSS.escape`, las comillas del testid se escapan, y un selector
+ilegible devuelve vacío/null en vez de tirar la corrida. Cubre también el P3-1.
+Falta la prueba del humano para pasar a cerrado.
 
 ## I-7 · `readCensus` no es autocontenida y depende del inlining del bundler
 sev: P1

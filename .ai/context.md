@@ -91,6 +91,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - Un identificador no es prosa: `deleteAccount` no tiene limite de palabra, asi
   que un lexico comparado por `[^a-z0-9]` no ve `delete`. Normaliza camelCase y
   separadores antes de comparar.
+- Una clase de Tailwind (`sm:px-4`, `w-[10px]`) es un nombre valido y un selector
+  invalido: escapala con `CSS.escape` o `querySelector` tira y se lleva la
+  corrida entera.
 - El veredicto del flujo no prueba el probe: para decir que un parche sirvio,
   re-medi el mismo `id` de paso.
 

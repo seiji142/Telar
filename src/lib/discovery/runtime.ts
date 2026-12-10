@@ -71,18 +71,27 @@ export async function expandDiscovery(input: {
   const started = Date.now();
   const left = () => DISCOVERY_LIMITS.clockMs - (Date.now() - started);
   const ranked = rankHoverCandidates(input.files);
-  const census = await input.page.evaluate(readCensus, {
-    viewportHeight: input.viewportHeight,
-    cap: SUBTREE_NODE_CAP,
-  });
+  // The census is the first evaluate of the pass. If it cannot run (an
+  // unreadable selector, a page that navigates mid-evaluate), the pass is empty
+  // — not a reason to replace the whole real run with the static heuristic.
+  const census = await input.page
+    .evaluate(readCensus, {
+      viewportHeight: input.viewportHeight,
+      cap: SUBTREE_NODE_CAP,
+    })
+    .catch(
+      (): Census => ({ boxes: [], documentScroll: false, disclosures: [], buttons: [] })
+    );
   const hoverSelectors = ranked.candidates.slice(0, DISCOVERY_LIMITS.hover).map((hover) => hover.selector);
-  const residual = await input.page.evaluate(excludeDescendants, {
-    buttons: census.buttons,
-    ancestors: hoverSelectors,
-    taken: input.priorSteps
-      .filter((step) => step.action === "click" && step.origin !== "discovered")
-      .map((step) => step.selector),
-  });
+  const residual = await input.page
+    .evaluate(excludeDescendants, {
+      buttons: census.buttons,
+      ancestors: hoverSelectors,
+      taken: input.priorSteps
+        .filter((step) => step.action === "click" && step.origin !== "discovered")
+        .map((step) => step.selector),
+    })
+    .catch((): string[] => []);
   const planned = planProbes({
     hovers: ranked.candidates,
     hoverTotal: ranked.total,
@@ -290,19 +299,21 @@ async function runProbe(
   // reveal its own subtree.
   const scope: "self" | "parent" = probe.kind === "hover" ? "self" : "parent";
   const signalsBefore = input.signals?.();
-  const before = await input.page.evaluate(readSnap, {
-    selector: probe.selector,
-    deviceWidth: input.deviceWidth,
-    cap: SUBTREE_NODE_CAP,
-    scope,
-  });
+  const before = await input.page
+    .evaluate(readSnap, {
+      selector: probe.selector,
+      deviceWidth: input.deviceWidth,
+      cap: SUBTREE_NODE_CAP,
+      scope,
+    })
+    .catch((): GeometrySnap => ({ overflowPx: 0, scrollWidth: 0, tapTargets: 0, nodes: [] }));
 
   // A toggle is clicked twice: once to see the state it produces, once to put it
   // back. If it does not come back, the page was left changed and the probe is
   // not safe to keep.
   let toggleBefore: boolean | null = null;
   if (probe.kind === "click") {
-    const target = await input.page.evaluate(readClickTarget, probe.selector);
+    const target = await input.page.evaluate(readClickTarget, probe.selector).catch(() => null);
     const decision = target ? classifyClick({ ...target, pageOrigin: originOf(input.returnUrl) }) : { click: false as const, reason: "not-safe" as const };
     if (!decision.click) {
       const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
@@ -346,12 +357,14 @@ async function runProbe(
     }
   }
 
-  const after = await input.page.evaluate(readSnap, {
-    selector: probe.selector,
-    deviceWidth: input.deviceWidth,
-    cap: SUBTREE_NODE_CAP,
-    scope,
-  });
+  const after = await input.page
+    .evaluate(readSnap, {
+      selector: probe.selector,
+      deviceWidth: input.deviceWidth,
+      cap: SUBTREE_NODE_CAP,
+      scope,
+    })
+    .catch((): GeometrySnap => ({ overflowPx: 0, scrollWidth: 0, tapTargets: 0, nodes: [] }));
   const delta = offenderFromDelta(before.nodes, after.nodes, input.deviceWidth);
   const changed = probeChanged(before, after);
   const worsened = after.overflowPx > input.restOverflowPx + 1 || after.overflowPx > before.overflowPx + 1;
@@ -804,7 +817,13 @@ async function leftRoute(page: Page, returnUrl: string): Promise<boolean> {
 export function excludeDescendants(args: { buttons: string[]; ancestors: string[]; taken?: string[] }): string[] {
   const taken = args.taken ?? [];
   return args.buttons.filter((selector) => {
-    const element = document.querySelector(selector);
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(selector);
+    } catch {
+      // An unreadable selector cannot be classified: it is not a residual button.
+      return false;
+    }
     if (!element) return false;
     // The flow already clicks this control (write(a) its selector may be a
     // prefix like [data-testid^="cart-remove-"]). A second action on the same
@@ -830,13 +849,15 @@ export function excludeDescendants(args: { buttons: string[]; ancestors: string[
 /** Where the Tab series left the focus, in the same vocabulary as the steps. */
 export function readFocus(): { selector: string; tag: string; isBody: boolean } {
   // Self-contained on purpose: see readSnap.
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element) => {
+    const tag = element.tagName.toLowerCase();
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return { selector: `.${className}`, tag: element.tagName.toLowerCase() };
-    if (element.id) return { selector: `#${element.id}`, tag: element.tagName.toLowerCase() };
+    if (className) return { selector: `.${CSS.escape(className)}`, tag };
+    if (element.id) return { selector: `#${CSS.escape(element.id)}`, tag };
     const testId = element.getAttribute("data-testid");
-    if (testId) return { selector: `[data-testid="${testId}"]`, tag: element.tagName.toLowerCase() };
-    return { selector: element.tagName.toLowerCase(), tag: element.tagName.toLowerCase() };
+    if (testId) return { selector: `[data-testid="${attr(testId)}"]`, tag };
+    return { selector: tag, tag };
   };
   const element = document.activeElement as HTMLElement | null;
   if (!element || element === document.body) return { selector: "body", tag: "body", isBody: true };
@@ -860,7 +881,14 @@ export function readFocusableCount(): number {
 }
 
 export function readClickTarget(selector: string): ClickTarget | null {
-  const found = document.querySelector(selector);
+  // A stored selector can be invalid: an unreadable target is "cannot classify",
+  // which the policy treats as not-safe. It is not a reason to kill the run.
+  let found: Element | null = null;
+  try {
+    found = document.querySelector(selector);
+  } catch {
+    return null;
+  }
   if (!found) return null;
   const element = (found.closest("button, a, summary, input, [role=button]") as HTMLElement | null) ?? (found as HTMLElement);
   const style = getComputedStyle(element);
