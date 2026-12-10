@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — Un paso declarado después del descubrimiento vuelve al veredicto (I-12)
+
+- **Cambió:** los contadores del flow se calculan como total menos lo que produjo el bloque `discover`, en vez de una foto tomada al entrar. Un paso declarado ordenado después del marcador cuenta, y un flow sin marcador también.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-7) midió que un click declarado después del marcador corría, producía su 404 y el veredicto lo ignoraba: el flow quedaba `OK`. Un flow sin `discover` contaba cero fallos de red.
+- **Fix:** `declaredCounters(total, discovery)` en `flow-status.ts`, usado por el runner al terminar el flujo y antes del axe de cierre.
+- **Medido:** misma página con un ancla que pide un 404, flow `[goto, discover, click #boom]` re-ejecutado — proyecto 94 (build viejo): `OK`, "3 pasos OK"; proyecto 95 (rama): `FALLIDO`, "2 pedidos propios 404". `npm run test` 157/157, typecheck y build limpios.
+- **REPLAN:** P2-7 cerrado en la rama; **I-12 queda en verificación**. Quedan P2-3, P2-6 y cuatro P3.
+
 ### 2026-12-10 — Un tooltip montado en el body ya no se pierde (I-11)
 
 - **Cambió:** `readSnap` incluye, después de la pasada de ocultos, las ramas del body que no contienen al root y parecen un overlay (posición fija/absoluta o con `[role=tooltip|dialog|menu]` / `[popover]`). Un tooltip abierto en portal entra en el snapshot y el delta lo ve.

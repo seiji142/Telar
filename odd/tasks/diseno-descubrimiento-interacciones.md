@@ -447,6 +447,12 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > flujo `OK`; proyecto 89 (rama) `ADVERTENCIA effect=changed`. Quedan P2-3, P2-6,
 > P2-7 y cuatro P3.
 
+> **P2-7 corregido** en `feature/declared-counters` (I-12). Los contadores del flow
+> son el total menos lo que hizo el bloque `discover`: un paso declarado después del
+> marcador vuelve al veredicto, y un flow sin marcador también cuenta. Medido con dos
+> builds: proyecto 94 (viejo) `OK` con un 404 declarado ignorado; proyecto 95 (rama)
+> `FALLIDO`. Quedan P2-3, P2-6 y cuatro P3.
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)
