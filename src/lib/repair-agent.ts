@@ -169,18 +169,22 @@ function groqFetch(key: string, body: string): Promise<Response> {
 
 /**
  * What the model is told after a check that still finds defects. The list comes
- * from the verification, not from the model's own summary.
+ * from the verification, not from the model's own summary, and each target
+ * carries its current fragment: after a patch the old one is stale, and asking
+ * the model to read again is how it ran out of turns.
  */
-function pendingPrompt(pending: RepairTarget[]): string {
+function pendingPrompt(pending: RepairTarget[], files: ProjectFileRecord[]): string {
   const list = pending
     .map((target) => {
       const where = target.filePath
         ? ` · ${target.filePath}${target.line ? `:${target.line}` : ""}`
         : "";
-      return `${target.label} (${target.selector}${where})`;
+      const fragment = sourceFragment(files, target.filePath, target.line);
+      const block = fragment ? `\n  fragmento actual:\n${fragment}` : "";
+      return `- ${target.label} (${target.selector}${where})${block}`;
     })
-    .join("; ");
-  return `La verificación sigue con ${pending.length} hallazgo(s) pendiente(s): ${list}. Resolvelos con un parche o explicá por qué no se pueden tocar. No cierres el trabajo.`;
+    .join("\n");
+  return `La verificación sigue con ${pending.length} hallazgo(s) pendiente(s):\n${list}\nAplicá el parche sobre ese fragmento sin volver a leer, y que el bloque \`search\` incluya el selector del hallazgo. Si de verdad no se puede tocar, explicá por qué. No cierres el trabajo.`;
 }
 
 /**
@@ -465,7 +469,7 @@ export async function runSurgicalRepair(params: {
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -503,7 +507,7 @@ export async function runSurgicalRepair(params: {
       let previousCompletionTokens = 0;
       const MAX_TOTAL_WAIT_MS = 180_000;
 
-      for (let turn = 0; turn < 10; turn++) {
+      for (let turn = 0; turn < 14; turn++) {
         const pruned = pruneToolOutputs(messages, promptBudget);
         if (pruned.prunedCount > 0) {
           messages.splice(0, messages.length, ...pruned.messages);
@@ -741,8 +745,8 @@ export async function runSurgicalRepair(params: {
 
           // A check that still measures findings cannot be the end of the work:
           // the list comes from the verification, not from the model's summary.
-          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 9) {
-            messages.push({ role: "user", content: pendingPrompt(latestPending) });
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
           }
 
           // Reading forever is a failure mode of its own: the first run spent
@@ -758,8 +762,8 @@ export async function runSurgicalRepair(params: {
         } else {
           // The model may want to stop after two patches; if targets are still
           // open, hand the list back and give it another turn.
-          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 9) {
-            messages.push({ role: "user", content: pendingPrompt(latestPending) });
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
             continue;
           }
           finalSummary = String(msg.content || "").trim();
