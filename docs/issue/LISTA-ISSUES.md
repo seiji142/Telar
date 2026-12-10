@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 10 |
+| arreglado | 11 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 11 |
+| **total** | 12 |
 
 ### Abiertos
 
@@ -48,12 +48,29 @@ cerrar se borran del árbol: git conserva la historia.
 | I-9 | P2 | corrida real-20261210-140241 |
 | I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
 | I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
+| I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-12 · Un paso declarado después del bloque `discover` queda fuera del veredicto
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que un paso declarado, en cualquier orden respecto del bloque descubierto, pagara sus 4xx y excepciones en el veredicto del flow.
+paso: el runner congelaba los contadores al entrar al bloque `discover` y el veredicto miraba solo ese prefijo; un flow editado a mano puede ordenar un paso declarado después del marcador, y ese paso corría sin contar. Un flow sin marcador dejaba los contadores en cero.
+repro: real-20261210-143620 — misma página con un ancla que pide `/missing-404`, flow `[goto, discover, click #boom]` re-ejecutado: build viejo (proyecto 94) → `OK`, "3 pasos OK"; build de la rama (proyecto 95) → `FALLIDO`, "2 pedidos propios 404".
+evidencia: 2026-12-10-declarado-despues-del-discover.md
+test: tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento
+sha: 0308a06
+aceptado: —
+
+Hallazgo P2-7 de la auditoría antagonista de las etapas 0-1. `declaredCounters`
+resta lo que produjo el descubrimiento del total, sin depender del orden. Falta la
+prueba del humano.
 
 ## I-11 · Un tooltip en portal se reporta "sin efecto" y el flujo queda OK
 sev: P2

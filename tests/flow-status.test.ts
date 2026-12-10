@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "../src/lib/flow-status.ts";
+import { declaredCounters, deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "../src/lib/flow-status.ts";
 
 const clean = {
   stepFailed: false,
@@ -15,8 +15,7 @@ const clean = {
   blankPage: false,
 };
 
-test("un flujo sin señales queda OK", () => {
-  const result = deriveFlowStatus(clean);
+test("un flujo sin señales queda OK", () => {  const result = deriveFlowStatus(clean);
   assert.equal(result.status, "OK");
   assert.equal(result.errorType, "none");
 });
@@ -127,4 +126,22 @@ test("una página escasa con contenido visible no es una página en blanco", () 
 
 test("una pantalla real no cuenta como página en blanco", () => {
   assert.equal(isLikelyBlank({ elementCount: 18, visibleTextLength: 40 }), false);
+});
+
+test("los contadores declarados son el total menos lo que hizo el descubrimiento", () => {
+  // An order-independent difference: a declared step after the discover marker
+  // counts, where the old prefix snapshot ignored it.
+  assert.deepEqual(
+    declaredCounters({ failures: 5, uncaught: 2, console: 3 }, { failures: 4, uncaught: 1, console: 1 }),
+    { failures: 1, uncaught: 1, console: 2 }
+  );
+  assert.deepEqual(
+    declaredCounters({ failures: 2, uncaught: 0, console: 0 }, { failures: 0, uncaught: 0, console: 0 }),
+    { failures: 2, uncaught: 0, console: 0 }
+  );
+  // The listeners cap their lists: the difference never goes negative.
+  assert.deepEqual(
+    declaredCounters({ failures: 0, uncaught: 0, console: 0 }, { failures: 3, uncaught: 1, console: 1 }),
+    { failures: 0, uncaught: 0, console: 0 }
+  );
 });

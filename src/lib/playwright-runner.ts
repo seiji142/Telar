@@ -29,7 +29,12 @@ import {
   parseScrollValue,
   worstStepStatus,
 } from "@/lib/flow-actions";
-import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow-status";
+import {
+  declaredCounters as declaredCountersFrom,
+  deriveFlowStatus,
+  isLikelyBlank,
+  isSameOriginRequest,
+} from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
@@ -271,7 +276,8 @@ async function runViewport(
   let restAxeCaptured = false;
   let restAxeSignatures: string[] = [];
   let discoveryHandled = false;
-  // Counters as they were before discovery: see ViewportRun.declared.
+  // What the probes caused: subtracted from the totals after the flow ends.
+  let discoveryDelta = { failures: 0, uncaught: 0, console: 0 };
   let declaredCounters = { failures: 0, uncaught: 0, console: 0 };
   let worstReplay: ProbeReplay | null = null;
   let discoveryReport: DiscoveryReport | null = null;
@@ -330,14 +336,14 @@ async function runViewport(
           const rest = steps.find((candidate) => candidate.action === "goto")?.measurement;
           const returnUrl = input.flow.steps.find((candidate) => candidate.action === "goto")?.value
             || joinRouteUrl(base, input.flow.route);
-          // Everything counted up to here came from the declared flow. From this
-          // point on, a failure is the probe's business, not the flow's verdict.
-          const declared = {
+          // Counters at the moment the probes start. What the probes cause is
+          // subtracted at the end, so the order of declared steps no longer
+          // matters (a human-edited flow can put them after this marker).
+          const beforeProbes = {
             failures: sameOriginFailures.length,
             uncaught: uncaughtErrors.length,
             console: consoleErrors.length,
           };
-          declaredCounters = declared;
           const expanded = await expandDiscovery({
             page,
             files: input.files,
@@ -375,6 +381,11 @@ async function runViewport(
           steps.push(...expanded.steps);
           worstReplay = expanded.worstReplay;
           discoveryReport = expanded.report;
+          discoveryDelta = {
+            failures: sameOriginFailures.length - beforeProbes.failures,
+            uncaught: uncaughtErrors.length - beforeProbes.uncaught,
+            console: consoleErrors.length - beforeProbes.console,
+          };
         }
         discoveryHandled = true;
       }
@@ -544,6 +555,17 @@ async function runViewport(
       steps.push({ ...step, status: "FALLIDO", errorMsg: message, durationMs: Date.now() - stepStartedAt });
     }
   }
+
+  // The flow's own events, whatever the order: totals minus what the probes
+  // caused. Snapshot taken before the closing axe pass, which is not a step.
+  declaredCounters = declaredCountersFrom(
+    {
+      failures: sameOriginFailures.length,
+      uncaught: uncaughtErrors.length,
+      console: consoleErrors.length,
+    },
+    discoveryDelta
+  );
 
   if (!beforePath) {
     beforePath = await capture(page, screens, input.flow.code, "inicio", viewport.name);
