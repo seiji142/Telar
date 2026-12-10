@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El reporte del descubrimiento deja de mentir sobre scroll y reloj (I-9, I-10)
+
+- **Cambió:** un scroll sin efecto ya no se declara `changed` (el efecto lo decide `probeChanged`, como en hover y click), y `budgetExhausted` solo es verdadero cuando el corte fue por reloj, no por navegación.
+- **Por qué:** la auditoría de las etapas 0-1 midió dos afirmaciones falsas del panel: todo scroll aparecía "probado" aunque no moviera nada (P2-5), y un corte por navegación se mostraba como "reloj agotado" al lado de "cortados por presupuesto: 0" (P2-2).
+- **Fix:** quitar `|| probe.kind === "scroll"` de `probeEffect`; `budgetExhaustedFrom(reason, cutCount)` en `plan.ts` usado por `summarize`.
+- **Medido:** mismo fixture en dos builds — proyecto 86 (viejo): `scroll #box effect=changed` y `budgetExhausted=true`; proyecto 87 (rama): `effect=none` y `budgetExhausted=false`, con el paso cortado igual en `OMITIDO navigation`. `npm run test` 155/155, typecheck y build limpios.
+- **REPLAN:** P2-5 y P2-2 cerrados en la rama; **I-9 e I-10 quedan en verificación**. Quedan cinco P2 y cuatro P3.
+
 ### 2026-12-10 — Los selectores del censo se escapan y uno ilegible no mata la corrida (I-8)
 
 - **Cambió:** los page functions escapan clases e ids con `CSS.escape` y las comillas del `data-testid`; `readCensus`, `excludeDescendants`, los dos `readSnap` y `readClickTarget` no propagan un `SyntaxError`: devuelven vacío o null y el paso sigue su curso (`no-effect`, `absent` o `not-safe`).

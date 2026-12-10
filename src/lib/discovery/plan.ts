@@ -3,7 +3,7 @@
  * Truncation is by priority. Sampling between runs is intentionally absent.
  */
 
-import type { DiscoveryItem, FlowStep } from "@/db/schema";
+import type { DiscoveryItem, FlowStep, SkipReason } from "@/db/schema";
 import type { HoverCandidate } from "@/lib/discovery/ranker";
 
 export const DISCOVERY_LIMITS = {
@@ -209,4 +209,14 @@ export function priorFindingSelectors(steps: FlowStep[]): string[] {
     .filter((step) => step.origin === "discovered" && step.action !== "discover")
     .filter((step) => (step.measurement?.overflowPx ?? 0) > 0 || (step.measurement?.seriousAxe ?? 0) > 0)
     .map((step) => step.selector);
+}
+
+/**
+ * "The clock ran out" is a claim about the clock, not about any cut. A
+ * navigation invalidates the census and cuts the rest of the queue too; the
+ * panel was calling both "budget exhausted" and contradicting itself next to
+ * "cut by budget: 0".
+ */
+export function budgetExhaustedFrom(reason: SkipReason, cutCount: number): boolean {
+  return reason === "budget" && cutCount > 0;
 }

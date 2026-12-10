@@ -27,6 +27,7 @@ import { describeSignals, signalDelta, type ProbeSignals } from "@/lib/discovery
 import {
   COVERAGE_CHECKS_PER_PROBE,
   DISCOVERY_LIMITS,
+  budgetExhaustedFrom,
   discoveryOutcome,
   discoveryStepId,
   planProbes,
@@ -198,7 +199,7 @@ export async function expandDiscovery(input: {
   rememberAbsentPriors(input, steps, items, firstOrder);
   return {
     steps,
-    report: summarize(items, cut.length > 0),
+    report: summarize(items, budgetExhaustedFrom(cutReason, cut.length)),
     worstReplay,
     clickedSelectors,
   };
@@ -409,7 +410,7 @@ async function runProbe(
     durationMs: Math.max(1, Date.now() - started),
     origin: "discovered",
     probe: { kind: probe.kind, source: probe.source },
-    probeEffect: changed || probe.kind === "scroll" ? "changed" : "none",
+    probeEffect: changed ? "changed" : "none",
     ...(matchNote ? { matchNote } : {}),
     measurement: {
       viewport: input.viewport,
