@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 7 |
+| arreglado | 9 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 8 |
+| **total** | 10 |
 
 ### Abiertos
 
@@ -45,12 +45,45 @@ cerrar se borran del árbol: git conserva la historia.
 | I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
 | I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
 | I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
+| I-9 | P2 | corrida real-20261210-140241 |
+| I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-9 · Todo scroll se declara "changed" aunque no mueva nada
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que un probe que no cambia DOM, visibilidad ni geometría no se contara como "probado", también cuando es un scroll.
+paso: `runProbe` calculaba `probeEffect: changed || probe.kind === "scroll"`, así que un scroll de una caja que ya estaba al fondo quedaba `changed` y el panel lo mostraba en verde como probado: el mismo falso verde que el diseño prohíbe.
+repro: real-20261210-140241 — fixture con la caja al fondo: build viejo (proyecto 86) → `scroll #box effect=changed`; build de la rama (proyecto 87) → `effect=none`.
+evidencia: 2026-12-10-scroll-siempre-changed.md
+test: —
+sha: 1652127
+aceptado: —
+
+Hallazgo P2-5 de la auditoría antagonista de las etapas 0-1. El efecto lo decide
+`probeChanged`, igual que en hover y click. Falta la prueba del humano.
+
+## I-10 · El panel dice "reloj agotado" cuando el corte fue por navegación
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que "reloj agotado" apareciera solo cuando el reloj cortó la cola, y que un corte por navegación conservara su motivo sin contradecir a "cortados por presupuesto: 0".
+paso: `expandDiscovery` llenaba la misma lista `cut` al agotarse el reloj y al invalidarse el censo por navegación; `summarize(items, cut.length > 0)` marcaba `budgetExhausted` en los dos casos.
+repro: real-20261210-140241 — mismo fixture con un click que navega: build viejo (proyecto 86) → `budgetExhausted=true`; build de la rama (proyecto 87) → `budgetExhausted=false`, con el paso cortado igual en `OMITIDO navigation`.
+evidencia: 2026-12-10-reloj-agotado-por-navegacion.md
+test: tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado
+sha: 1652127
+aceptado: —
+
+Hallazgo P2-2 de la auditoría antagonista de las etapas 0-1. `budgetExhaustedFrom`
+en `plan.ts` decide con el motivo, no con el tamaño de la lista. Falta la prueba
+del humano.
 
 ## I-8 · Un selector inválido del proyecto auditado degrada la corrida entera a la heurística
 sev: P2

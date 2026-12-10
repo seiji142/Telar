@@ -434,6 +434,13 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > selectores `.sm\:px-4` y `ADVERTENCIA`. Cubre también el P3-1.
 > Quedan abiertos los otros seis P2 y cuatro P3.
 
+> **P2-5 y P2-2 corregidos** en `feature/honest-report` (I-9, I-10). Un scroll sin
+> efecto ya no se declara `changed`, y `budgetExhausted` solo es verdadero si cortó
+> el reloj. Medido con dos builds sobre el mismo fixture: el viejo daba
+> `scroll #box effect=changed` y `budgetExhausted=true`; el de la rama da
+> `effect=none` y `budgetExhausted=false` con el paso cortado igual en
+> `OMITIDO navigation`. Quedan cinco P2 y cuatro P3.
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)

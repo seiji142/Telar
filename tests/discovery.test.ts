@@ -11,7 +11,13 @@ import {
 } from "../src/lib/discovery/click-policy.ts";
 import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.ts";
 import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
-import { cutPlanForClock, DISCOVERY_LIMITS, discoveryOutcome, planProbes } from "../src/lib/discovery/plan.ts";
+import {
+  budgetExhaustedFrom,
+  cutPlanForClock,
+  DISCOVERY_LIMITS,
+  discoveryOutcome,
+  planProbes,
+} from "../src/lib/discovery/plan.ts";
 import { hoverBudgetLabel, hoverSubject, rankHoverCandidates, selectHoverCandidates } from "../src/lib/discovery/ranker.ts";
 import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
 
@@ -90,8 +96,7 @@ test("el léxico ve camelCase y separadores: deleteAccount no es un botón segur
   blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" });
 });
 
-test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {
-  // `absent` means the pass did not reproduce the probe. A probe that exists but
+test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {  // `absent` means the pass did not reproduce the probe. A probe that exists but
   // could not run is its own reason, and its label has to say so.
   assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unactionable" }), "unactionable");
   assert.match(skipReasonLabel("unactionable"), /no se pudo aplicar/);
@@ -262,4 +267,13 @@ test("un checkbox tapado por el léxico destructivo no se clickea igual", () => 
 
 test("la navegación tiene su propio motivo, no se reporta como presupuesto", () => {
   assert.match(skipReasonLabel("navigation"), /navegó fuera de la ruta/);
+});
+
+test("solo un corte por reloj declara el presupuesto agotado", () => {
+  // A navigation cut fills the same `cut` list. Reporting it as "clock spent"
+  // contradicted the panel's own "cut by budget: 0".
+  assert.equal(budgetExhaustedFrom("budget", 3), true);
+  assert.equal(budgetExhaustedFrom("navigation", 3), false);
+  assert.equal(budgetExhaustedFrom("budget", 0), false);
+  assert.equal(budgetExhaustedFrom("absent", 2), false);
 });
