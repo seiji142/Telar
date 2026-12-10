@@ -283,8 +283,10 @@ Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
 recién visible con `scrollWidth > clientWidth`" y no existía. Implementada como
 `clipped-text`: solo dentro de los contenedores que el probe abrió, solo nodos que
 renderizan texto propio, y se excluye `overflow-x: auto|scroll` (eso es una región
-scrolleable, no un texto recortado). Medido en `teclado-tapado`: `.clipped` →
-`style.css:47` en ambos viewports.
+scrolleable, no un texto recortado) y `text-overflow: ellipsis` con `overflow`
+hidden/clip (es truncado que se anuncia: el usuario ve que se cortó). Medido en
+`teclado-tapado`: `.clipped` → `style.css:47` en ambos viewports; con
+`text-overflow: ellipsis` el probe no lo reporta.
 
 **Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
 separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,

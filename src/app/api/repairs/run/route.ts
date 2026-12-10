@@ -11,6 +11,7 @@ import { findingFileName, findingsDirectory, screenFileName, screensDirectory } 
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
+import { remainingTargets } from "@/lib/repair-targets";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
             engine: verification.engine,
             summary: verification.diagnostics.summary,
             durationMs: verification.durationMs,
+            pending: remainingTargets(verification),
           };
         },
         // The verification persisted the flow again, but the route reads the

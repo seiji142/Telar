@@ -260,6 +260,18 @@ export interface FlowDiagnostics {
   mobileAudit?: MobileAuditResult;
   visualEvidence?: VisualEvidence;
   heuristicNotes?: string;
+  /**
+   * Controls under the 24px tap-target minimum, with the element that failed
+   * and its source line. A count alone gives the repair agent nothing to aim at.
+   */
+  tapTargetOffenders?: Array<{
+    selector: string;
+    widthPx: number;
+    heightPx: number;
+    tag: string;
+    filePath?: string;
+    line?: number;
+  }>;
   discovery?: DiscoveryReport;
   /**
    * Stage 4: the probe a repair aimed at, measured again by the verification.

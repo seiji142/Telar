@@ -90,20 +90,33 @@ export function RepairAgentView({
   // What the agent will aim at: each discovery finding with its selector, the
   // offender and the file:line. The flow summary alone ("1 mobile alert") made
   // it look like that was the only defect worth repairing.
-  const repairTargets = (selectedFlow?.diagnostics.discovery?.items ?? [])
-    .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
-    .map((item) => {
-      const step = selectedFlow?.steps.find((candidate) => candidate.id === item.stepId);
-      return {
-        stepId: item.stepId ?? item.selector,
-        viewport: item.viewport,
-        label: step?.label ?? item.selector,
-        selector: item.selector,
-        offender: item.offenderSelector ?? null,
-        filePath: item.filePath ?? null,
-        line: item.line ?? null,
-      };
-    });
+  const repairTargets = [
+    ...(selectedFlow?.diagnostics.discovery?.items ?? [])
+      .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
+      .map((item) => {
+        const step = selectedFlow?.steps.find((candidate) => candidate.id === item.stepId);
+        return {
+          stepId: item.stepId ?? item.selector,
+          viewport: item.viewport,
+          label: step?.label ?? item.selector,
+          selector: item.selector,
+          offender: item.offenderSelector ?? null,
+          filePath: item.filePath ?? null,
+          line: item.line ?? null,
+        };
+      }),
+    // The mobile audit used to travel as a bare count; the offender now carries
+    // the element, so the agent (and this list) have something to aim at.
+    ...(selectedFlow?.diagnostics.tapTargetOffenders ?? []).map((target) => ({
+      stepId: `tap-${target.selector}`,
+      viewport: "mobile" as const,
+      label: `Tap target ${target.selector} (${target.widthPx}×${target.heightPx}px)`,
+      selector: target.selector,
+      offender: null,
+      filePath: target.filePath ?? null,
+      line: target.line ?? null,
+    })),
+  ];
 
   const estimatedTokens = selectedFlow?.estimatedRepairTokens ?? 0;
   const repoBaseline = Math.max(project.totalRepoTokens, 12000);

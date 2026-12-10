@@ -58,6 +58,19 @@ export interface RepairVerification {
   engine: VerificationEngine;
   summary: string;
   durationMs: number;
+  /**
+   * Findings the verification still measures. The agent gets them back after
+   * each check so it cannot call the work done with targets still open.
+   */
+  pending?: RepairTarget[];
+}
+
+/** One thing a repair must close, with where it was measured. */
+export interface RepairTarget {
+  label: string;
+  selector: string;
+  filePath?: string;
+  line?: number;
 }
 
 /**
@@ -154,7 +167,42 @@ function groqFetch(key: string, body: string): Promise<Response> {
   });
 }
 
-function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
+/**
+ * What the model is told after a check that still finds defects. The list comes
+ * from the verification, not from the model's own summary.
+ */
+function pendingPrompt(pending: RepairTarget[]): string {
+  const list = pending
+    .map((target) => {
+      const where = target.filePath
+        ? ` · ${target.filePath}${target.line ? `:${target.line}` : ""}`
+        : "";
+      return `${target.label} (${target.selector}${where})`;
+    })
+    .join("; ");
+  return `La verificación sigue con ${pending.length} hallazgo(s) pendiente(s): ${list}. Resolvelos con un parche o explicá por qué no se pueden tocar. No cierres el trabajo.`;
+}
+
+/**
+ * The lines around a finding, so the agent can patch without spending a turn
+ * on a read. Reading whole files was eating the whole turn budget.
+ */
+function sourceFragment(
+  files: ProjectFileRecord[],
+  filePath: string | null | undefined,
+  line: number | null | undefined,
+  radius = 8
+): string | undefined {
+  if (!filePath || !line || line < 1) return undefined;
+  const file = files.find((candidate) => candidate.filePath === filePath);
+  if (!file) return undefined;
+  const lines = file.content.split("\n");
+  const from = Math.max(0, line - 1 - radius);
+  const to = Math.min(lines.length, line + radius);
+  return lines.slice(from, to).join("\n");
+}
+
+function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRecord[]): string {
   // The per-probe findings carry the offender and the file:line that has to
   // change. Without them the agent only sees flow-level diagnostics, and a
   // covered control or a clipped text (no overflow) leaves it with no target.
@@ -178,8 +226,19 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
       offender: item.offenderSelector ?? undefined,
       archivo: item.filePath ?? undefined,
       linea: item.line ?? undefined,
+      fragmento: sourceFragment(files, item.filePath, item.line),
       nota: item.note ?? undefined,
     }));
+  // The mobile audit used to travel as a count ("1 elemento < 24px"), which
+  // gives the agent nothing to patch. The offenders carry selector and source.
+  const auditoria = (flow.diagnostics.tapTargetOffenders ?? []).slice(0, 3).map((target) => ({
+    selector: target.selector,
+    medida: `${target.widthPx}×${target.heightPx}px`,
+    minimo: "24×24px (WCAG 2.5.8)",
+    archivo: target.filePath ?? undefined,
+    linea: target.line ?? undefined,
+    fragmento: sourceFragment(files, target.filePath, target.line),
+  }));
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -194,6 +253,7 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
       red: flow.diagnostics.networkEvents.filter((e) => e.status >= 400 || e.payloadPreview),
       visual: flow.diagnostics.visualIssue || undefined,
       hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
+      auditoria: auditoria.length > 0 ? auditoria : undefined,
     },
   };
   return JSON.stringify(payload, null, 2);
@@ -387,7 +447,7 @@ export async function runSurgicalRepair(params: {
   const workingFiles = files.map((f) => ({ ...f }));
   const allowedSet = new Set(flow.involvedFiles);
   if (flow.diagnostics?.rootFile) allowedSet.add(flow.diagnostics.rootFile);
-  const compactDiag = buildCompactDiagnosticPayload(flow);
+  const compactDiag = buildCompactDiagnosticPayload(flow, files);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 12000);
 
   // Kept outside the try so a failure mid-conversation can still report what
@@ -398,12 +458,14 @@ export async function runSurgicalRepair(params: {
   const patches: RepairPatch[] = [];
   const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
   let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
+  let latestPending: RepairTarget[] = [];
+  let nudgedToPatch = false;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes únicamente el diagnóstico de un flujo fallido y los archivos involucrados. Empieza por `diagnostico.archivoRaiz`: es el archivo donde se midió el defecto. Los demás archivos permitidos son contexto, y un archivo que la app no importa no puede causar el defecto aunque contenga el mismo patrón. Usa `read_file` para leerlo, `apply_surgical_patch` con búsqueda y reemplazo exactos mínimos, y luego `run_deterministic_mapper` para verificar en un navegador real. Si la verificación no pasa a OK, corrige el parche; no des el trabajo por terminado. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -441,7 +503,7 @@ export async function runSurgicalRepair(params: {
       let previousCompletionTokens = 0;
       const MAX_TOTAL_WAIT_MS = 180_000;
 
-      for (let turn = 0; turn < 8; turn++) {
+      for (let turn = 0; turn < 10; turn++) {
         const pruned = pruneToolOutputs(messages, promptBudget);
         if (pruned.prunedCount > 0) {
           messages.splice(0, messages.length, ...pruned.messages);
@@ -640,11 +702,13 @@ export async function runSurgicalRepair(params: {
             } else if (fnName === "run_deterministic_mapper") {
               const verification = await verifyWithHooks(hooks, flow, workingFiles);
               latestStatus = verification.status;
+              latestPending = verification.pending ?? [];
               toolOutput = JSON.stringify({
                 flow: flow.code,
                 status: verification.status,
                 summary: verification.summary,
                 engine: verification.engine,
+                pendientes: latestPending,
                 mapperTokens: 0,
               });
               resultSummary = `Re-verificación ${verification.engine === "playwright" ? "en Chromium real" : "heurística"} → ${verification.status}`;
@@ -674,7 +738,30 @@ export async function runSurgicalRepair(params: {
               content: toolOutput,
             });
           }
+
+          // A check that still measures findings cannot be the end of the work:
+          // the list comes from the verification, not from the model's summary.
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 9) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending) });
+          }
+
+          // Reading forever is a failure mode of its own: the first run spent
+          // all eight turns on read_file and applied nothing.
+          if (!nudgedToPatch && patches.length === 0 && turn >= 2) {
+            messages.push({
+              role: "user",
+              content:
+                "Ya leíste suficiente. Aplicá ahora el primer `apply_surgical_patch` con el bloque exacto que ya viste; si no coincide, pedí solo las líneas exactas que faltan.",
+            });
+            nudgedToPatch = true;
+          }
         } else {
+          // The model may want to stop after two patches; if targets are still
+          // open, hand the list back and give it another turn.
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 9) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending) });
+            continue;
+          }
           finalSummary = String(msg.content || "").trim();
           break;
         }

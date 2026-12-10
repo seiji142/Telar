@@ -129,6 +129,8 @@ interface ViewportRun {
   overflowPx: number;
   offender: { selector: string; widthPx: number; tag: string } | null;
   tapTargetViolations: number;
+  /** The elements behind the count, so a repair has something to aim at. */
+  tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -590,6 +592,7 @@ async function runViewport(
     overflowPx: geometry.overflowPx,
     offender: geometry.offender,
     tapTargetViolations: geometry.tapTargetViolations,
+    tapTargetOffenders: geometry.tapTargetOffenders,
     minInputFontPx: geometry.minInputFontPx,
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
@@ -724,6 +727,8 @@ interface GeometryReport {
   overflowPx: number;
   offender: { selector: string; widthPx: number; tag: string } | null;
   tapTargetViolations: number;
+  /** The elements behind the count, so a repair has something to aim at. */
+  tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -799,6 +804,7 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
     }
 
     let tapTargetViolations = 0;
+    const tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }> = [];
     for (const element of Array.from(
       document.querySelectorAll('button, a, input, select, textarea, [role="button"]')
     )) {
@@ -806,7 +812,19 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       if (element.tagName === "A" && getComputedStyle(element).display === "inline") continue;
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.width < minTapTarget || rect.height < minTapTarget) tapTargetViolations += 1;
+      if (rect.width < minTapTarget || rect.height < minTapTarget) {
+        tapTargetViolations += 1;
+        // Three is enough to act on; the rest would only repeat the same fix.
+        if (tapTargetOffenders.length < 3) {
+          const described = describe(element as HTMLElement, rect.width);
+          tapTargetOffenders.push({
+            selector: described.selector,
+            widthPx: described.widthPx,
+            heightPx: Math.round(rect.height),
+            tag: described.tag,
+          });
+        }
+      }
     }
 
     let minInputFontPx = 16;
@@ -823,6 +841,7 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       overflowPx,
       offender,
       tapTargetViolations,
+      tapTargetOffenders,
       minInputFontPx,
       clsScore: Number((window as unknown as { __qaCls?: number }).__qaCls ?? 0),
       metaViewportOk: /width\s*=\s*device-width/i.test(viewportMeta),
@@ -1071,6 +1090,13 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       visualIssue,
       axeViolations,
       mobileAudit,
+      tapTargetOffenders: mobile.tapTargetOffenders.map((target) => {
+        const layout = findLayoutRoot(input.files, { selector: target.selector, tag: target.tag });
+        return {
+          ...target,
+          ...(layout ? { filePath: layout.filePath, line: layout.line } : {}),
+        };
+      }),
       visualEvidence: evidence,
       heuristicNotes: `Ejecución real con ${resolution.source} · ${resolution.executablePath}`,
     },

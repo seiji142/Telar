@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El reparador recibe el checklist completo y no cierra con pendientes
+
+- **Cambió:** la auditoría móvil ahora nombra el control que mide menos de 24 px (`#safe`, 83×21 px, `style.css:40`) en vez de solo contarlo. Cada hallazgo y cada control de auditoría viaja con un `fragmento` de las líneas alrededor del defecto. El prompt trata `hallazgos` como checklist y el loop devuelve los pendientes medidos después de cada verificación, hasta que se resuelvan o el modelo explique por qué no puede. También se excluye `text-overflow: ellipsis` del probe de texto recortado: truncar avisando no es el corte silencioso que el probe busca.
+- **Por qué:** el humano preguntó por qué el agente dejó pendientes dos defectos que el diagnóstico ya conocía. La traza mostró 9 `read_file`, dos parches y un corte con `ADVERTENCIA`; el tap target viajaba como "1 elemento < 24px", sin selector, y el prompt anclaba en `archivoRaiz`, que para estos hallazgos está vacío.
+- **Fix:** `tapTargetOffenders` en la geometría y en el diagnóstico, `auditoria` + `fragmento` en el payload, prompt de checklist, `pendingPrompt` y nudge tras dos turnos sin parche, tope de turnos 8→10, exclusión de elipsis en `readClippedText`.
+- **Medido:** reparación real (5 parches, 143 s): `#buy`, `.clipped`, `[data-testid="skipped"]` y `#safe` recibieron parche; `tapTargetOffenders` quedó vacío. El `.clipped` siguió `ADVERTENCIA` con `overflow:auto` y con elipsis; la elipsis pasa ahora por el probe (test de DOM nuevo). 149 tests.
+- **REPLAN:** el estado del run sigue siendo `partial` mientras quede un hallazgo real; no se fuerza `verified`.
+
 ### 2026-12-10 — El entorno de verificación levanta también la base
 
 - **Cambió:** `scripts/qa-env.ps1` arranca el Postgres embebido cuando `:5432` no está escuchando, espera el puerto y lo anota entre sus PIDs; si ya está arriba, lo reutiliza y `-Stop` no lo baja.
