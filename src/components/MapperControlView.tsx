@@ -128,6 +128,7 @@ const DISCOVERY_OUTCOME_LABELS: Record<string, string> = {
   budget: "cortado por presupuesto",
   absent: "no se reprodujo",
   unactionable: "control tapado: no se pudo actuar",
+  unverified: "no se re-probó",
   "not-safe": "no seguro",
   touch: "hover en touch",
   "not-applicable": "no aplica",

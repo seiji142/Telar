@@ -458,6 +458,13 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > Medido con dos builds sobre tres hovers tapados: `hover .h1` 4115 ms → 2618 ms y
 > flujo 8054 ms → 6737 ms. Quedan P2-6 y cuatro P3.
 
+> **P2-6 y P3-2 a P3-5 corregidos** en `feature/audit-remainder` (I-14 a I-18).
+> El delta distingue dos nodos con la misma clase, un prior que el tope dejó afuera
+> ya no se declara ausente, la navegación por query invalida el censo, se borró
+> `cutPlanForClock` y las etiquetas dicen el motivo. Verificado con la suite
+> (162/162), sin corrida de navegador: son cambios de lógica y de etiquetas.
+> **Con esto la auditoría de las etapas 0-1 queda sin hallazgos abiertos.**
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)

@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — Los cinco hallazgos menores de la auditoría (I-14 a I-17 y el borrado de código muerto)
+
+- **Cambió:** el delta distingue dos nodos con la misma clase (`NodeSnap.index`); un probe previo que el tope dejó afuera se reporta `unverified` en vez de `absent`; una navegación por query invalida el censo; se borró `cutPlanForClock` (código muerto con test); el click declarado que navega usa `navigation` y la etiqueta de `not-safe` dice el motivo.
+- **Por qué:** son los P2-6 y P3-2 a P3-5 de la auditoría: una lista de tarjetas perdía el offender, un prior no re-probado se daba por resuelto, `?page=2` dejaba el censo viejo, un test probaba una función que el runtime no usaba y dos etiquetas no explicaban nada.
+- **Fix:** `nodeKey`/`index` en `delta.ts` y `probeChanged`; `unverified` en `SKIP_REASONS`, `discoveryOutcome`, `labels` y el panel; `isSameRoute` en `flow-status.ts` usado por runner y runtime; borrado de `cutPlanForClock` y su test; `navigation` en el click declarado.
+- **Medido:** `npm run test` 162/162, typecheck y build limpios, lint 0 errores. Sin corrida de navegador: son cambios de lógica y de etiquetas, cubiertos por los tests unitarios nuevos.
+- **REPLAN:** P2-6 y P3-2 a P3-5 cerrados en la rama; **I-14 a I-17 quedan en verificación** (el P3-4 se resolvió borrando código muerto, sin issue propio). Con esto la auditoría de las etapas 0-1 queda sin hallazgos abiertos.
+
 ### 2026-12-10 — El reloj del descubrimiento acota cada probe (I-13)
 
 - **Cambió:** cada acción espera como máximo lo que queda del presupuesto de 2,5 s (`probeTimeoutMs`), y la serie de Tabs chequea el reloj en cada iteración en vez de una sola vez al entrar.

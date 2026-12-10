@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 12 |
+| arreglado | 16 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 13 |
+| **total** | 17 |
 
 ### Abiertos
 
@@ -50,12 +50,75 @@ cerrar se borran del árbol: git conserva la historia.
 | I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
 | I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
 | I-13 | P2 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda |
+| I-14 | P2 | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta |
+| I-15 | P3 | tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto |
+| I-16 | P3 | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta |
+| I-17 | P3 | tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-14 · Dos nodos con la misma clase son el mismo nodo en el delta
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que dos tarjetas con la misma clase no colapsaran en una sola identidad y que la que se ensancha fuera el offender.
+paso: el delta y `probeChanged` usaban el selector como clave; en una lista de tarjetas el `Map` se quedaba con una y la otra se perdía.
+repro: con dos `.card`, la primera oculta y luego de 1300 px: `offenderFromDelta` devolvía `null` en vez de `.card`. Ahora devuelve el nodo.
+evidencia: 2026-12-10-hallazgos-menores.md
+test: tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta
+sha: 665344b
+aceptado: —
+
+Hallazgo P2-6 de la auditoría. `NodeSnap.index` y `nodeKey()` separan la etiqueta
+(selector CSS válido) de la identidad del nodo.
+
+## I-15 · Un prior que el tope dejó afuera se reporta ausente
+sev: P3
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que "el selector ya no está" y "no lo re-probamos" fueran afirmaciones distintas, y que solo la primera contara como no reproducido.
+paso: `rememberAbsentPriors` marcaba `absent` cualquier probe previo que la pasada no produjo; un prior fuera del tope de 3 sigue en la página y el rechequeo lo daba por resuelto.
+repro: un prior con `skipReason: "unverified"` ahora deja `notReproduced: false` y `resolved: false`; `absent` se reserva para cuando la cuenta del selector da 0.
+evidencia: 2026-12-10-hallazgos-menores.md
+test: tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto
+sha: 665344b
+aceptado: —
+
+Hallazgo P3-2 de la auditoría. Antes de declarar `absent`, el runtime cuenta el
+selector en la página.
+
+## I-16 · Una navegación por query no invalida el censo
+sev: P3
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que un click que cambia la query (`?page=2`) contara como navegación, porque recarga el DOM igual que otra ruta.
+paso: `leftRoute` y `navigatedAway` comparaban origen y pathname; la query quedaba fuera y el censo seguía usándose.
+repro: `isSameRoute("http://x/a?p=1", "http://x/a?p=2")` devuelve `false`; antes se consideraban la misma ruta.
+evidencia: 2026-12-10-hallazgos-menores.md
+test: tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta
+sha: 665344b
+aceptado: —
+
+Hallazgo P3-3 de la auditoría. `isSameRoute` compara origen, path y query, y lo
+usan el runner y el runtime.
+
+## I-17 · Las etiquetas no explican el motivo
+sev: P3
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que la etiqueta de `not-safe` dijera por qué la política rechazó el click, y que un click declarado que navega usara el motivo `navigation`.
+paso: la navegación declarada se marcaba `not-safe` y la etiqueta decía "no es un click seguro", sin nombrar submit, formulario ni léxico.
+repro: `skipReasonLabel("not-safe")` ahora menciona submit y léxico; el paso de navegación declarada lleva `skipReason: "navigation"`.
+evidencia: 2026-12-10-hallazgos-menores.md
+test: tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó
+sha: 665344b
+aceptado: —
+
+Hallazgo P3-5 de la auditoría.
 
 ## I-13 · El reloj de 2,5 s no acota la corrida
 sev: P2

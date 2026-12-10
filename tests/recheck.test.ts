@@ -98,3 +98,13 @@ test("un probe que existe pero no se pudo aplicar no se declara resuelto", () =>
   assert.equal(recheck.notReproduced, false);
   assert.equal(recheck.resolved, false);
 });
+
+test("un prior que solo quedó fuera del tope tampoco se declara resuelto", () => {
+  const before = step("disc-hover-row", "ADVERTENCIA", 144);
+  const after = [{ ...step("disc-hover-row", "OMITIDO", 0), skipReason: "unverified" as const }];
+
+  const recheck = recheckProbe(before, after);
+  assert.ok(recheck);
+  assert.equal(recheck.notReproduced, false);
+  assert.equal(recheck.resolved, false);
+});

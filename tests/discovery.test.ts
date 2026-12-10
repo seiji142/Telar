@@ -13,7 +13,6 @@ import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.
 import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
 import {
   budgetExhaustedFrom,
-  cutPlanForClock,
   DISCOVERY_LIMITS,
   discoveryOutcome,
   PROBE_ACTION_TIMEOUT_MS,
@@ -98,11 +97,18 @@ test("el léxico ve camelCase y separadores: deleteAccount no es un botón segur
   blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" });
 });
 
-test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {  // `absent` means the pass did not reproduce the probe. A probe that exists but
+test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {
+  // `absent` means the pass did not reproduce the probe. A probe that exists but
   // could not run is its own reason, and its label has to say so.
   assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unactionable" }), "unactionable");
   assert.match(skipReasonLabel("unactionable"), /no se pudo aplicar/);
   assert.match(skipReasonLabel("absent"), /no se reprodujo/);
+});
+
+test("la etiqueta de not-safe dice que la política lo rechazó", () => {
+  // The audit asked it to stop reading like a shrug: the motive is one of three.
+  assert.match(skipReasonLabel("not-safe"), /submit/);
+  assert.match(skipReasonLabel("not-safe"), /léxico/);
 });
 
 test("el mapeador rechaza el botón sin type que ve en el fuente", () => {
@@ -145,20 +151,23 @@ test("el offender es el nodo que apareció, no main", () => {
   assert.deepEqual(offenderFromDelta(before, after, 1280), { selector: ".tooltip", tag: "span" });
 });
 
-test("si el reloj ya se gastó, se corta el scroll de documento antes que un hover", () => {
-  const plan = planProbes({
-    hovers: [{ selector: ".row", source: "css-hover", order: 0 }],
-    hoverTotal: 1,
-    scrollBoxes: [],
-    documentScroll: true,
-    disclosures: [],
-    residualButtons: [],
-    priorSelectors: [],
-    isMobile: false,
-  });
-  const cut = cutPlanForClock(plan, 0);
-  assert.equal(cut.cut.some((probe) => probe.source === "document-scroll"), true);
-  assert.equal(cut.keep.some((probe) => probe.kind === "hover"), true);
+test("dos tarjetas con la misma clase no se confunden en el delta", () => {
+  // Two `.card` nodes share the selector string, so the Map kept one of them and
+  // the card that grew never became the offender (audit P2-6).
+  const before = [
+    { selector: ".card", index: 0, tag: "article", display: "none", width: 0 },
+    { selector: ".card", index: 1, tag: "article", display: "block", width: 300 },
+  ];
+  const after = [
+    { selector: ".card", index: 0, tag: "article", display: "block", width: 1300 },
+    { selector: ".card", index: 1, tag: "article", display: "block", width: 300 },
+  ];
+  assert.deepEqual(offenderFromDelta(before, after, 1280), { selector: ".card", tag: "article" });
+});
+
+test("un prior que solo quedó fuera del tope no se declara ausente", () => {
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unverified" }), "unverified");
+  assert.match(skipReasonLabel("unverified"), /no se re-probó/);
 });
 
 test("un botón que el flujo ya clickea no se clickea otra vez", () => {

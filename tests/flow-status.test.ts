@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { declaredCounters, deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "../src/lib/flow-status.ts";
+import { declaredCounters, deriveFlowStatus, isLikelyBlank, isSameOriginRequest, isSameRoute } from "../src/lib/flow-status.ts";
 
 const clean = {
   stepFailed: false,
@@ -14,6 +14,15 @@ const clean = {
   tapTargetViolations: 0,
   blankPage: false,
 };
+
+test("el mismo camino con query distinta es otra ruta", () => {
+  assert.equal(isSameRoute("http://x/a?p=1", "http://x/a?p=1"), true);
+  assert.equal(isSameRoute("http://x/a?p=1", "http://x/a?p=2"), false);
+  assert.equal(isSameRoute("http://x/a", "http://x/b"), false);
+  assert.equal(isSameRoute("http://x/a", "http://y/a"), false);
+  // An unreadable URL is not a route we can call the same.
+  assert.equal(isSameRoute("no-url", "http://x/a"), false);
+});
 
 test("un flujo sin señales queda OK", () => {  const result = deriveFlowStatus(clean);
   assert.equal(result.status, "OK");
