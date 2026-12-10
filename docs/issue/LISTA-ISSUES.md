@@ -23,16 +23,19 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 3 |
 | arreglado | 3 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 4 |
+| **total** | 7 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-5 | P1 | El léxico destructivo no ve identificadores camelCase |
+| I-6 | P1 | `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto |
+| I-7 | P1 | `readCensus` no es autocontenida y depende del inlining del bundler |
 
 ### En verificación
 
@@ -45,6 +48,53 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-5 · El léxico destructivo no ve identificadores camelCase
+sev: P1
+estado: abierto
+fecha: 2026-12-10
+esperaba: que un control de borrado (`deleteAccount`, `removeItem`) o de compra (`buyNow`, `payNow`) no se clickeara nunca; el léxico es el filtro que sostiene la etapa 0 del descubrimiento.
+paso: `hasDestructiveLexicon` exige un separador `[^a-z0-9]` alrededor de la palabra (`src/lib/discovery/click-policy.ts:52`), y un id o testid camelCase no lo tiene: `delete` seguido de `A` no matchea. Tampoco figuran en la lista `quitar`, `vaciar`, `cerrar sesión`, `sign out` ni `purchase`.
+repro: módulo real importado sin bundle — `deleteAccount`, `removeItem`, `buyNow`, `payNow`, `logoutAll`, `Quitar`, `Vaciar carrito`, `Cerrar sesión` y `Sign out` devuelven `false`; `classifyClick` devuelve `{ click: true }` para `button#deleteAccount`, `[data-testid="removeItem"]` y un botón "Vaciar carrito".
+evidencia: 2026-12-10-lexico-camelcase.md
+test: —
+sha: —
+aceptado: —
+
+Hallazgo P1-2 de la auditoría antagonista de las etapas 0-1. Anula la promesa
+central de la etapa 0: el click sin política que se quería impedir sigue pasando,
+solo que con otra forma de identificador.
+
+## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
+sev: P1
+estado: abierto
+fecha: 2026-12-10
+esperaba: que `skipReason: "absent"` significara una sola cosa —el selector no existe en la página— y que un probe que no se pudo aplicar tuviera su propio motivo.
+paso: si `applyProbe` tira (hover interceptado por un overlay, timeout de 4 s), el paso se reporta `absent` (`src/lib/discovery/runtime.ts:328-331`) aunque el control existe y se acaba de contar. Además `src/lib/discovery/recheck.ts:35` lee `OMITIDO` + `absent` como `notReproduced` y devuelve `resolved: true`.
+repro: con el fixture `teclado-tapado` y un probe sobre `#buy` (debajo de `.overlay`), el paso queda `OMITIDO absent`; al re-verificar tras un parche, `recheckProbe` marca `resolved: true` sin re-medir.
+evidencia: 2026-12-10-absent-como-resuelto.md
+test: —
+sha: —
+aceptado: —
+
+Hallazgo P1-3 de la auditoría antagonista de las etapas 0-1. El caso bandera de
+la feature —un control tapado— produce un falso verde en la prueba del parche.
+
+## I-7 · `readCensus` no es autocontenida y depende del inlining del bundler
+sev: P1
+estado: abierto
+fecha: 2026-12-10
+esperaba: que toda page function pasada a `page.evaluate` fuera autocontenida, como pide la lección del 2026-12-02 en `docs/CHANGELOG.md`.
+paso: `readCensus` (`src/lib/discovery/runtime.ts:813`) llama a `describeInteraction`, una función de módulo (`runtime.ts:804`). Playwright serializa solo la función: sin bundle, la evaluación tira `ReferenceError: describeInteraction is not defined`. Hoy el build de producción lo salva porque SWC inlinea un helper con un solo call site; un segundo call site lo rompe igual.
+repro: evaluar `readCensus` con Chromium real sobre `tests/fixtures/teclado-tapado` importando el módulo sin bundle — `page.evaluate: ReferenceError: describeInteraction is not defined`. En el pipeline, ese throw hace que `verifyFlow` degrade la corrida a la heurística estática.
+evidencia: 2026-12-10-censo-no-autocontenido.md
+test: —
+sha: —
+aceptado: —
+
+Hallazgo P1-1 de la auditoría antagonista de las etapas 0-1. No degrada la
+corrida actual —el re-mapeo del proyecto 42 ejercitó el descubrimiento sobre
+`next start`—, pero deja la feature a merced del optimizador.
 
 ## En verificación
 
