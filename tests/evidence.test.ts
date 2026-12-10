@@ -164,6 +164,21 @@ test("un blanco mobile usa la fila fusionada del paso y no se pierde", () => {
   assert.equal(evidence[0].label, "Hover descubierto #buy");
 });
 
+test("un hallazgo que dejó de reproducirse se marca resuelto", () => {
+  const before = [step()];
+  const after = [{ ...step({ status: "OMITIDO" }), skipReason: "absent" as const }];
+
+  const evidence = findingEvidenceFrom({
+    targets: evidenceTargetsFromSteps(before),
+    before,
+    after,
+    flowId: 3,
+  });
+
+  assert.equal(evidence[0].afterStatus, "OMITIDO");
+  assert.equal(evidence[0].resolved, true);
+});
+
 test("el nombre del archivo incluye viewport y fase, y no escapa de la carpeta", () => {
   assert.equal(
     findingFileName("FLW-01", "disc-hover-cart", "desktop", "antes"),

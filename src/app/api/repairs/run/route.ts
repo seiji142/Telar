@@ -206,6 +206,15 @@ export async function POST(request: Request) {
       .where(eq(projects.id, project.id));
 
     // Persist exact token audit & diff history
+    // A patch that fixed some findings while others remain is not a failure:
+    // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
+    const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
+    const repairStatus =
+      verified.status === "OK" && result.patches.length > 0
+        ? "verified"
+        : result.patches.length > 0 && resolvedTargets > 0
+          ? "partial"
+          : "failed";
     const [savedRun] = await db
       .insert(repairRuns)
       .values({
@@ -215,7 +224,7 @@ export async function POST(request: Request) {
         flowName: flow.name,
         provider: result.provider,
         model: result.model,
-        status: verified.status === "OK" && result.patches.length > 0 ? "verified" : "failed",
+        status: repairStatus,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
         totalTokens: result.totalTokens,

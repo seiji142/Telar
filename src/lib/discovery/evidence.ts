@@ -121,6 +121,11 @@ export function findingEvidenceFrom(args: {
     if (!original) continue;
     const current = afterByKey.get(key) ?? afterById.get(target.stepId);
     const hasAfter = afterCaptured ? afterCaptured(target) : Boolean(current);
+    // Same rule as the probe recheck: a prior finding re-added as OMITIDO/absent
+    // stopped reproducing, which is the outcome the patch was aiming at.
+    const resolved = Boolean(
+      current && (current.status === "OK" || (current.status === "OMITIDO" && current.skipReason === "absent"))
+    );
     evidence.push({
       stepId: target.stepId,
       viewport: target.viewport,
@@ -130,6 +135,7 @@ export function findingEvidenceFrom(args: {
       afterUrl: hasAfter ? findingEvidenceUrl(flowId, "after", target.stepId, target.viewport) : null,
       beforeStatus: original.status,
       afterStatus: current ? current.status : "absent",
+      resolved,
     });
   }
   return evidence;

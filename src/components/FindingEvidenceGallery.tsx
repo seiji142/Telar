@@ -27,6 +27,7 @@ interface FindingShot {
   beforeStatus: string;
   afterStatus: string | null;
   afterUrl: string | null;
+  resolved: boolean;
 }
 
 /**
@@ -78,6 +79,7 @@ export function FindingEvidenceGallery({
       beforeStatus: repaired?.beforeStatus ?? step?.status ?? "ADVERTENCIA",
       afterStatus: repaired?.afterStatus ?? null,
       afterUrl: repaired?.afterUrl ?? null,
+      resolved: repaired?.resolved ?? false,
     });
   }
 
@@ -95,6 +97,7 @@ export function FindingEvidenceGallery({
       beforeStatus: entry.beforeStatus,
       afterStatus: entry.afterStatus,
       afterUrl: entry.afterUrl,
+      resolved: entry.resolved ?? false,
     });
   }
 
@@ -112,6 +115,7 @@ export function FindingEvidenceGallery({
       beforeStatus: step.status,
       afterStatus: null,
       afterUrl: null,
+      resolved: false,
     });
   }
 
@@ -168,7 +172,9 @@ function FindingCard({ flowId, shot }: { flowId: number; shot: FindingShot }) {
           {shot.afterStatus && (
             <>
               <span className="text-slate-600"> → </span>
-              <span className={STATUS_TONE[shot.afterStatus] ?? "text-slate-400"}>{shot.afterStatus}</span>
+              <span className={shot.resolved ? "text-emerald-300" : STATUS_TONE[shot.afterStatus] ?? "text-slate-400"}>
+                {shot.resolved ? "resuelto" : shot.afterStatus}
+              </span>
             </>
           )}
         </span>

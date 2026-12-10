@@ -485,7 +485,9 @@ export function RepairAgentView({
                       </p>
                       <p className="mt-0.5 text-[11px]">
                         {probeRecheck.resolved
-                          ? "El defecto que el probe mide quedó resuelto."
+                          ? probeRecheck.notReproduced
+                            ? "El probe ya no reproduce el hallazgo: el defecto no está en la página."
+                            : "El defecto que el probe mide quedó resuelto."
                           : probeRecheck.afterStatus === "absent"
                             ? "El probe ya no está en el flujo: el parche no prueba nada sobre él."
                             : "El probe sigue fallando: el parche no tocó el defecto que mide."}
@@ -500,7 +502,7 @@ export function RepairAgentView({
                   )}
                 </div>
 
-                {displayedRepair.status === "verified" && displayedRepair.patches.length > 0 && (
+                {displayedRepair.status !== "failed" && displayedRepair.patches.length > 0 && (
                   <button
                     onClick={() => handleRollback(displayedRepair.id)}
                     disabled={revertingId === displayedRepair.id}
@@ -578,12 +580,12 @@ export function RepairAgentView({
                   flowCode={displayedRepair.flowCode}
                   beforeUrl={displayedRepair.beforeSnapshotUrl}
                   afterUrl={
-                    displayedRepair.status === "verified"
+                    displayedRepair.status !== "failed"
                       ? displayedRepair.afterSnapshotUrl ?? null
                       : null
                   }
                   pixelDiffPercent={
-                    displayedRepair.status === "verified"
+                    displayedRepair.status !== "failed"
                       ? displayedRepair.pixelDiffPercent ?? null
                       : null
                   }

@@ -31,7 +31,7 @@ export function StatusPill({
   const styles =
     s === "OK" || s === "VERIFIED"
       ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
-      : s === "ADVERTENCIA"
+      : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-500/12 text-amber-300 border-amber-500/25"
         : s === "REVERTED" || s === "OMITIDO"
           ? "bg-slate-500/15 text-slate-300 border-slate-500/30"
@@ -40,14 +40,14 @@ export function StatusPill({
   const dot =
     s === "OK" || s === "VERIFIED"
       ? "bg-emerald-400"
-      : s === "ADVERTENCIA"
+      : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-400"
         : s === "REVERTED" || s === "OMITIDO"
           ? "bg-slate-400"
           : "bg-red-400";
 
   const label =
-    s === "VERIFIED" ? "VERIFICADO" : s === "REVERTED" ? "REVERTIDO" : s;
+    s === "VERIFIED" ? "VERIFICADO" : s === "REVERTED" ? "REVERTIDO" : s === "PARTIAL" ? "PARCIAL" : s;
 
   return (
     <span

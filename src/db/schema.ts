@@ -285,6 +285,8 @@ export interface FindingEvidence {
   afterUrl: string | null;
   beforeStatus: FlowStep["status"];
   afterStatus: FlowStep["status"] | "absent";
+  /** The finding no longer reproduces after the patch. */
+  resolved?: boolean;
 }
 
 /** The probe that motivated a repair, re-measured on the persisted flow. */
@@ -297,8 +299,13 @@ export interface ProbeRecheck {
   afterStatus: FlowStep["status"] | "absent";
   beforeOverflowPx: number;
   afterOverflowPx: number;
-  /** False when the probe disappeared: a missing probe proves nothing. */
+  /**
+   * False when the probe disappeared: a missing probe proves nothing. True when
+   * it ran OK or when it stopped reproducing the finding.
+   */
   resolved: boolean;
+  /** The new pass did not produce the probe: the defect is gone, not skipped. */
+  notReproduced?: boolean;
 }
 
 export interface RepairToolCall {
