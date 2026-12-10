@@ -411,6 +411,14 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > (`dropZone`, `undoDelete`, `PayPal` ahora se omiten —el filtro es filtro, no clickea
 > de más) y el test mezclaba dos canales, que se separaron. Los otros hallazgos siguen
 > abiertos.
+>
+> **P1-3 corregido** en `feature/absent-reason` (I-6). Un probe cuyo control existe
+> pero cuya acción no aterriza ya no se reporta `absent`: lleva `unactionable` con el
+> detalle del error, y el rechequeo solo lee `absent` como resuelto. Medido en el
+> proyecto 82 (host cubierto por una capa): `hover .host → OMITIDO [unactionable]`,
+> con `locator.hover: Timeout 4000ms exceeded`. Queda abierto el P3-2: un prior que
+> el tope de 3 deja afuera todavía se agrega como `absent` y el rechequeo lo lee como
+> resuelto.
 
 
 

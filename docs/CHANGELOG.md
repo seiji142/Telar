@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — `absent` deja de significar "el probe no se pudo aplicar" (I-6)
+
+- **Cambió:** hay un motivo propio, `unactionable`, para el probe cuyo control existe pero cuya acción no aterriza (hover interceptado, timeout). `absent` queda para el probe que no se reprodujo, el rechequeo solo lo lee así, y la etiqueta del panel dice cuál es cuál.
+- **Por qué:** la auditoría de las etapas 0-1 (P1-3) midió que un control tapado por un overlay se reportaba "selector ausente" y `recheckProbe` lo daba por **resuelto** sin re-medir: el caso bandera de la feature producía un falso verde al reparar.
+- **Fix:** `SKIP_REASONS` y `DiscoveryItem` suman `unactionable`; `discoveryOutcome` lo mapea; `labels.ts` separa los textos; el `catch` de `applyProbe` (`runtime.ts`) usa el motivo nuevo y adjunta el mensaje del error; el test del PATCH deriva los motivos de `SKIP_REASONS` en vez de repetir la lista.
+- **Medido:** proyecto 82 (host cubierto por una capa), mapeo real en Chromium: `hover .host → OMITIDO [unactionable] · el control existe pero la acción no se pudo aplicar: no se declara resuelto (locator.hover: Timeout 4000ms exceeded.)`, y el reporte de descubrimiento lo lista como `unactionable`. Antes del fix el mismo paso era `absent`. `npm run test` 152/152, typecheck y build limpios.
+- **REPLAN:** P1-3 cerrado en la rama; **I-6 queda en verificación**. Sigue abierto el P3-2 (un prior que el tope de 3 deja afuera todavía se reporta `absent`) y P1-1.
+
 ### 2026-12-10 — El léxico destructivo ve camelCase y separadores (I-5)
 
 - **Cambió:** `hasDestructiveLexicon` normaliza camelCase y cualquier separador antes de comparar, y la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. `deleteAccount`, `delete_account` y `delete-account` ahora son la misma palabra para el filtro.

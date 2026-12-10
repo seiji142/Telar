@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { patchFlowSchema, stepSchema } from "../src/lib/flow-payload.ts";
+import { PROBE_KINDS, PROBE_SOURCES, SKIP_REASONS } from "../src/db/schema.ts";
 
 /** A discovered step as the runner persists it after stages 1-2. */
 const discovered = {
@@ -36,26 +37,17 @@ test("un paso descubierto de la etapa 2 pasa la validación del PATCH", () => {
 });
 
 test("todos los motivos de omisión se aceptan", () => {
-  for (const skipReason of ["touch", "absent", "not-safe", "budget", "repeat", "not-applicable", "navigation"]) {
+  // Derived from the same array the schema uses: a new reason cannot be accepted
+  // by the type and rejected by the PATCH validator.
+  for (const skipReason of SKIP_REASONS) {
     const parsed = stepSchema.safeParse({ ...discovered, status: "OMITIDO", skipReason });
     assert.equal(parsed.success, true, skipReason);
   }
 });
 
 test("todos los tipos y fuentes de probe se aceptan", () => {
-  const kinds = ["hover", "scroll", "click", "tab", "focus", "text"];
-  const sources = [
-    "css-hover",
-    "source-hover",
-    "scroll-container",
-    "disclosure",
-    "document-scroll",
-    "residual-button",
-    "keyboard-tab",
-    "covered-control",
-    "unreachable-control",
-    "clipped-text",
-  ];
+  const kinds = PROBE_KINDS;
+  const sources = PROBE_SOURCES;
   for (const kind of kinds) {
     for (const source of sources) {
       const parsed = stepSchema.safeParse({ ...discovered, probe: { kind, source } });

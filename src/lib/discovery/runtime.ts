@@ -325,8 +325,13 @@ async function runProbe(
 
   try {
     await applyProbe(input.page, probe);
-  } catch {
-    const step = omittedStep(probe, input.viewport, "absent", Date.now() - started);
+  } catch (error) {
+    // The control exists (`count > 0` above): the action could not land. That is
+    // not "the selector is absent", and calling it absent made the recheck read
+    // a failed probe as a resolved repair.
+    const step = omittedStep(probe, input.viewport, "unactionable", Date.now() - started);
+    const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    step.errorMsg = `${skipReasonLabel("unactionable")} (${detail.slice(0, 120)})`;
     return { step, item: itemFrom(step, input.viewport), clicked: false, invalidated: false };
   }
 
