@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El censo de interacciones corre entero adentro de la página (I-7)
+
+- **Cambió:** `readCensus` y su tipo `Census` viven en `src/lib/discovery/page-probes.ts`, el módulo de page functions, y el helper que describe cada elemento está adentro de la función. `describeInteraction` dejó de existir como función de módulo.
+- **Por qué:** la auditoría de las etapas 0-1 (P1-1) mostró que un helper de módulo dentro de `page.evaluate` sólo funciona mientras el minificador lo inlinea: importando el módulo sin bundle, la página tira `ReferenceError: describeInteraction is not defined`, y ese throw hace que `verifyFlow` reemplace la corrida real por la heurística estática.
+- **Fix:** mudanza del censo al módulo que ya documenta la regla ("each function carries its own helpers"), con una lambda `describe` adentro, más un test de DOM que evalúa el censo sobre el fixture con `page.evaluate`.
+- **Medido:** el test nuevo falla contra el helper de módulo con el `ReferenceError` exacto y pasa con el fix; el re-mapeo del proyecto 42 con el build de la rama devolvió `ADVERTENCIA`, 12 ítems de descubrimiento y los mismos tres hallazgos. `npm run test` 153/153, typecheck y build limpios.
+- **REPLAN:** P1-1 cerrado en la rama; **I-7 queda en verificación**. Siguen abiertos los siete P2 y los cinco P3 de la auditoría.
+
 ### 2026-12-10 — `absent` deja de significar "el probe no se pudo aplicar" (I-6)
 
 - **Cambió:** hay un motivo propio, `unactionable`, para el probe cuyo control existe pero cuya acción no aterriza (hover interceptado, timeout). `absent` queda para el probe que no se reprodujo, el rechequeo solo lo lee así, y la etiqueta del panel dice cuál es cuál.
