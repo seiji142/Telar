@@ -40,11 +40,13 @@ export function FindingEvidenceGallery({
   steps,
   items,
   evidence,
+  title = "Evidencia por hallazgo",
 }: {
   flowId: number;
   steps: FlowStep[];
   items: DiscoveryItem[];
   evidence: FindingEvidence[];
+  title?: string;
 }) {
   const byId = new Map<string, FlowStep>();
   for (const step of steps) {
@@ -126,7 +128,7 @@ export function FindingEvidenceGallery({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Eye className="h-4 w-4 text-indigo-300" />
-          <h4 className="text-xs font-medium text-slate-100">Evidencia por hallazgo</h4>
+          <h4 className="text-xs font-medium text-slate-100">{title}</h4>
           <span className="rounded bg-indigo-500/12 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 tabular-nums">
             {shots.length}
           </span>

@@ -238,11 +238,17 @@ export async function POST(request: Request) {
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
         beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,
+        // A partial fix still produced an after frame: the verdict is about the
+        // whole flow, the frame is evidence about this patch. Hiding it because
+        // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
         afterSnapshotUrl:
-          verified.status === "OK"
+          repairStatus !== "failed" && verified.engine === "playwright"
             ? result.afterSnapshotUrl ?? `/api/snapshots/${flow.id}/after.png`
             : null,
-        pixelDiffPercent: verified.status === "OK" ? result.pixelDiffPercent ?? null : null,
+        pixelDiffPercent:
+          repairStatus !== "failed" && verified.engine === "playwright"
+            ? result.pixelDiffPercent ?? null
+            : null,
       })
       .returning();
 

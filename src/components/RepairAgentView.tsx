@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
+import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
   GROQ_MODELS,
@@ -591,6 +592,16 @@ export function RepairAgentView({
                   }
                   captionBefore="Estado capturado por Playwright al detectar el issue."
                   captionAfter="Estado verificado tras aplicar el parche y re-ejecutar Desktop + Mobile + @axe-core (0 tokens)."
+                />
+              )}
+
+              {displayedFlow && (displayedFlow.diagnostics.findingEvidence?.length ?? 0) > 0 && (
+                <FindingEvidenceGallery
+                  flowId={displayedFlow.id}
+                  steps={displayedFlow.steps}
+                  items={displayedFlow.diagnostics.discovery?.items ?? []}
+                  evidence={displayedFlow.diagnostics.findingEvidence ?? []}
+                  title="Qué cambió este parche"
                 />
               )}
 
