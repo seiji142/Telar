@@ -42,6 +42,49 @@ test("el léxico es un filtro con límite de palabra, no un permiso", () => {
   );
 });
 
+test("el léxico ve camelCase y separadores: deleteAccount no es un botón seguro", () => {
+  // Identificadores y etiquetas que un app real usa para borrar o pagar. Ninguno
+  // lleva el separador que la comparación por palabra exigía, así que el click
+  // pasaba como seguro (hallazgo P1-2 de la auditoría del 2026-12-10).
+  for (const value of [
+    "deleteAccount",
+    "removeItem",
+    "buyNow",
+    "payNow",
+    "logoutAll",
+    "signOut",
+    "sign-out",
+    "delete_account",
+    "Quitar",
+    "Vaciar carrito",
+    "Cerrar sesión",
+    "cerrarSesion",
+    "Sign out",
+    "Purchase now",
+  ]) {
+    assert.equal(hasDestructiveLexicon(value), true, `${value} tiene que frenar el click`);
+  }
+
+  // Palabras que contienen la raíz sin ser el verbo siguen seguras.
+  for (const value of ["payload", "dropdown", "buyer", "comprare", "recomprar"]) {
+    assert.equal(hasDestructiveLexicon(value), false, `${value} no es una acción destructiva`);
+  }
+
+  assert.equal(
+    classifyClick({ tag: "button", type: "button", inForm: false, id: "deleteAccount", accessibleName: "" }).click,
+    false
+  );
+  assert.equal(
+    classifyClick({ tag: "button", type: "button", inForm: false, testId: "removeItem", accessibleName: "Quitar" })
+      .click,
+    false
+  );
+  assert.equal(
+    classifyClick({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" }).click,
+    false
+  );
+});
+
 test("el mapeador rechaza el botón sin type que ve en el fuente", () => {
   const source = `<form><button id="send" data-testid="unsafe-submit">Enviar</button></form>`;
   const decision = classifySourceClick('[data-testid="unsafe-submit"]', [source]);

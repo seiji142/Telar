@@ -86,6 +86,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - `page.evaluate` serializa solo la funcion que recibe: un helper de modulo
   queda renombrado por el minificador y falla unicamente en el build de
   produccion. Las page functions van autocontenidas.
+- Un identificador no es prosa: `deleteAccount` no tiene limite de palabra, asi
+  que un lexico comparado por `[^a-z0-9]` no ve `delete`. Normaliza camelCase y
+  separadores antes de comparar.
 - El veredicto del flujo no prueba el probe: para decir que un parche sirvio,
   re-medi el mismo `id` de paso.
 

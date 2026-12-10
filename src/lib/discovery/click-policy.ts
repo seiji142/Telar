@@ -8,11 +8,14 @@
 export const DESTRUCTIVE_WORDS = [
   "borrar",
   "eliminar",
+  "quitar",
+  "vaciar",
   "delete",
   "remove",
   "drop",
   "pagar",
   "comprar",
+  "purchase",
   "buy",
   "pay",
   "checkout",
@@ -20,6 +23,10 @@ export const DESTRUCTIVE_WORDS = [
   "enviar",
   "submit",
   "logout",
+  "sign out",
+  "signout",
+  "cerrar sesión",
+  "cerrar sesion",
   "unsubscribe",
 ] as const;
 
@@ -47,15 +54,26 @@ export type ClickDecision =
   | { click: true; toggle?: boolean }
   | { click: false; reason: "not-safe" | "unclassified" };
 
-function hasWord(value: string, word: string): boolean {
-  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, "i").test(value);
+/**
+ * Identifiers are not prose: `deleteAccount` has no separator between the verb
+ * and the noun, so a word-boundary regex never sees `delete`. Splitting camelCase
+ * and collapsing any run of non-alphanumerics to one space gives the lexicon the
+ * same shape for `deleteAccount`, `delete_account` and `delete-account`.
+ */
+function normalizeForLexicon(value: string): string {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 }
 
 export function hasDestructiveLexicon(value: string | null | undefined): boolean {
-  const hay = (value ?? "").toLowerCase();
+  const hay = normalizeForLexicon(value ?? "");
   if (!hay) return false;
-  return DESTRUCTIVE_WORDS.some((word) => hasWord(hay, word));
+  const padded = ` ${hay} `;
+  return DESTRUCTIVE_WORDS.some((word) => padded.includes(` ${normalizeForLexicon(word)} `));
 }
 
 function lexiconHit(target: ClickTarget): boolean {
