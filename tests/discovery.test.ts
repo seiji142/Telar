@@ -16,7 +16,9 @@ import {
   cutPlanForClock,
   DISCOVERY_LIMITS,
   discoveryOutcome,
+  PROBE_ACTION_TIMEOUT_MS,
   planProbes,
+  probeTimeoutMs,
 } from "../src/lib/discovery/plan.ts";
 import { hoverBudgetLabel, hoverSubject, rankHoverCandidates, selectHoverCandidates } from "../src/lib/discovery/ranker.ts";
 import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
@@ -267,6 +269,16 @@ test("un checkbox tapado por el léxico destructivo no se clickea igual", () => 
 
 test("la navegación tiene su propio motivo, no se reporta como presupuesto", () => {
   assert.match(skipReasonLabel("navigation"), /navegó fuera de la ruta/);
+});
+
+test("el tiempo de un probe se recorta al reloj que queda", () => {
+  // The clock used to only stop the queue between probes: three expiring hovers
+  // cost 12 s against a 2.5 s budget. Each action gets what is left, capped.
+  assert.equal(probeTimeoutMs(2500), 2500);
+  assert.equal(probeTimeoutMs(5000), PROBE_ACTION_TIMEOUT_MS);
+  assert.equal(probeTimeoutMs(900), 900);
+  assert.equal(probeTimeoutMs(0), 250);
+  assert.equal(probeTimeoutMs(120), 250);
 });
 
 test("solo un corte por reloj declara el presupuesto agotado", () => {
