@@ -248,3 +248,69 @@ export function readUnreachableControls(cap: number): string[] {
   }
   return out;
 }
+
+export interface Census {
+  boxes: Array<{ selector: string; excess: number }>;
+  documentScroll: boolean;
+  disclosures: string[];
+  buttons: string[];
+}
+
+/**
+ * The interaction census: scrollable boxes, disclosures and clickable controls,
+ * measured once after the page loads. It runs through `page.evaluate`, so it
+ * carries its own helper (see the module header): a module-level one only works
+ * while the minifier inlines it.
+ */
+export function readCensus(args: { viewportHeight: number; cap: number }): Census {
+  const describe = (element: Element): string => {
+    const testId = element.getAttribute("data-testid");
+    if (testId) return `[data-testid="${testId}"]`;
+    if (element.id) return `#${element.id}`;
+    const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
+    if (className) return `.${className}`;
+    return element.tagName.toLowerCase();
+  };
+  const boxes: Census["boxes"] = [];
+  const disclosures: string[] = [];
+  const buttons: string[] = [];
+  const seen = new Set<string>();
+  for (const element of Array.from(document.querySelectorAll("*")).slice(0, 2000)) {
+    const style = getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const selector = describe(element);
+    // A toggle is a click probe too: the policy allows it because the runtime
+    // clicks twice and keeps it only when the value comes back.
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    const role = (element.getAttribute("role") ?? "").toLowerCase();
+    const toggle =
+      (element.tagName === "INPUT" && (type === "checkbox" || type === "radio")) ||
+      role === "switch" ||
+      role === "checkbox";
+    if ((element.tagName === "BUTTON" || role === "button" || toggle) && !seen.has(`b:${selector}`)) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && !element.hasAttribute("disabled")) {
+        seen.add(`b:${selector}`);
+        buttons.push(selector);
+      }
+    }
+    if (
+      element.tagName === "SUMMARY" ||
+      element.hasAttribute("aria-expanded") ||
+      element.hasAttribute("aria-haspopup") ||
+      element.hasAttribute("popovertarget")
+    ) {
+      disclosures.push(selector);
+    }
+    const overflow = style.overflowY;
+    if (
+      (overflow === "auto" || overflow === "scroll") &&
+      element.scrollHeight > element.clientHeight + 8 &&
+      boxes.length < args.cap
+    ) {
+      boxes.push({ selector, excess: element.scrollHeight - element.clientHeight });
+    }
+  }
+  const documentScroll = document.documentElement.scrollHeight > args.viewportHeight + 8;
+  return { boxes, documentScroll, disclosures, buttons };
+}

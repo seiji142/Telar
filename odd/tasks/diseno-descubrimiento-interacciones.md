@@ -419,8 +419,13 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > con `locator.hover: Timeout 4000ms exceeded`. Queda abierto el P3-2: un prior que
 > el tope de 3 deja afuera todavía se agrega como `absent` y el rechequeo lo lee como
 > resuelto.
-
-
+>
+> **P1-1 corregido** en `feature/read-census` (I-7). `readCensus` y su tipo viven en
+> `page-probes.ts` y la función lleva su helper adentro; `runtime.ts` la importa desde
+> ahí. El test de DOM falla con el helper de módulo (`ReferenceError`) y pasa con el
+> fix. El re-mapeo del proyecto 42 con el build de la rama devolvió `ADVERTENCIA` con
+> 12 ítems de descubrimiento, así que el censo corre igual desde su nueva casa.
+> Quedan abiertos los siete P2 y los cinco P3.
 
 ---
 

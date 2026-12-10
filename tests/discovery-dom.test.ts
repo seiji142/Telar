@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 
 import { resolveBrowser } from "../src/lib/browser.ts";
 import { openedContainers } from "../src/lib/discovery/delta.ts";
-import { readClippedText, readRevealedCoverage, readSnap, readUnreachableControls } from "../src/lib/discovery/page-probes.ts";
+import { readCensus, readClippedText, readRevealedCoverage, readSnap, readUnreachableControls } from "../src/lib/discovery/page-probes.ts";
 
 const FIXTURE = path.join("tests", "fixtures", "teclado-tapado");
 const TYPES: Record<string, string> = {
@@ -103,6 +103,29 @@ test("el control con tabindex negativo se reporta y el alcanzable no", { skip: m
     const unreachable = await page.evaluate(readUnreachableControls, 5);
     assert.ok(unreachable.includes('[data-testid="skipped"]'), "el control con tabindex=-1 tiene que aparecer");
     assert.ok(!unreachable.includes("#buy"), "un control alcanzable no se reporta");
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test("el censo corre adentro de la página, sin helpers de módulo", { skip: missing }, async () => {
+  // Playwright serializes only the function: if `readCensus` calls a module
+  // helper, the page throws ReferenceError and the whole real run degrades to
+  // the static heuristic. Today's bundle inlines the helper by luck.
+  const server = await serveFixture();
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.goto(server.url, { waitUntil: "load" });
+
+    const census = await page.evaluate(readCensus, { viewportHeight: 720, cap: 200 });
+    assert.ok(
+      census.disclosures.includes('[data-testid="more-summary"]'),
+      "el <summary> tiene que aparecer como disclosure"
+    );
+    assert.ok(census.buttons.includes("#safe"), "el botón sano se censa");
+    assert.ok(census.buttons.includes('[data-testid="skipped"]'), "el control con role=button se censa");
   } finally {
     await browser.close();
     await server.close();

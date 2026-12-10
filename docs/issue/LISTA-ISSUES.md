@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 1 |
-| arreglado | 5 |
+| abierto | 0 |
+| arreglado | 6 |
 | cerrado | 1 |
 | descartado | 0 |
 | **total** | 7 |
@@ -33,7 +33,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-7 | P1 | `readCensus` no es autocontenida y depende del inlining del bundler |
 
 ### En verificación
 
@@ -44,28 +43,29 @@ cerrar se borran del árbol: git conserva la historia.
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
 | I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
 | I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
+| I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
+## En verificación
+
 ## I-7 · `readCensus` no es autocontenida y depende del inlining del bundler
 sev: P1
-estado: abierto
+estado: arreglado
 fecha: 2026-12-10
 esperaba: que toda page function pasada a `page.evaluate` fuera autocontenida, como pide la lección del 2026-12-02 en `docs/CHANGELOG.md`.
-paso: `readCensus` (`src/lib/discovery/runtime.ts:813`) llama a `describeInteraction`, una función de módulo (`runtime.ts:804`). Playwright serializa solo la función: sin bundle, la evaluación tira `ReferenceError: describeInteraction is not defined`. Hoy el build de producción lo salva porque SWC inlinea un helper con un solo call site; un segundo call site lo rompe igual.
-repro: evaluar `readCensus` con Chromium real sobre `tests/fixtures/teclado-tapado` importando el módulo sin bundle — `page.evaluate: ReferenceError: describeInteraction is not defined`. En el pipeline, ese throw hace que `verifyFlow` degrade la corrida a la heurística estática.
+paso: `readCensus` (`src/lib/discovery/runtime.ts:813`) llamaba a `describeInteraction`, una función de módulo (`runtime.ts:804`). Playwright serializa solo la función: sin bundle, la evaluación tira `ReferenceError: describeInteraction is not defined`, y ese throw hace que `verifyFlow` degrade la corrida a la heurística estática. El build de producción lo salvaba solo porque SWC inlinea un helper con un call site.
+repro: real-20261210-133520 — re-mapeo del proyecto 42 con el build de la rama: `ADVERTENCIA`, 12 ítems de descubrimiento y los tres hallazgos de siempre, o sea el censo corre igual desde `page-probes.ts`. El test de DOM reproduce el defecto viejo: con el helper de módulo, `page.evaluate(readCensus)` tira `ReferenceError: describeInteraction is not defined`.
 evidencia: 2026-12-10-censo-no-autocontenido.md
-test: —
-sha: —
+test: tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo
+sha: 9ae68a3
 aceptado: —
 
-Hallazgo P1-1 de la auditoría antagonista de las etapas 0-1. No degrada la
-corrida actual —el re-mapeo del proyecto 42 ejercitó el descubrimiento sobre
-`next start`—, pero deja la feature a merced del optimizador.
-
-## En verificación
+Hallazgo P1-1 de la auditoría antagonista de las etapas 0-1. `readCensus` y el tipo
+`Census` viven ahora en el módulo de page functions y el helper `describe` es una
+lambda adentro de la función. Falta la prueba del humano para pasar a cerrado.
 
 ## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
 sev: P1
