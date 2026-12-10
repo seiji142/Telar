@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — Los selectores del censo se escapan y uno ilegible no mata la corrida (I-8)
+
+- **Cambió:** los page functions escapan clases e ids con `CSS.escape` y las comillas del `data-testid`; `readCensus`, `excludeDescendants`, los dos `readSnap` y `readClickTarget` no propagan un `SyntaxError`: devuelven vacío o null y el paso sigue su curso (`no-effect`, `absent` o `not-safe`).
+- **Por qué:** la auditoría de las etapas 0-1 (P2-1) midió que una clase de Tailwind usada como selector (`sm:px-4`, `w-[10px]`) hacía tirar `querySelector`/`locator`, y `verifyFlow` reemplazaba toda la corrida real por la heurística estática: el flujo quedaba `OK` sin medir nada.
+- **Fix:** helper `attr` + `CSS.escape` en `readSnap`, `readCensus`, `readRevealedCoverage`, `readClippedText`, `readUnreachableControls` y `readFocus`; `try/catch` en los `querySelector` de contenedor; `.catch` con fallback honesto en las evaluaciones del runtime.
+- **Medido:** mismo fixture Tailwind en dos builds — proyecto 83 (build viejo): sin notas, 0 ítems de descubrimiento, flujo `OK`; proyecto 85 (rama): Chromium real, 9 ítems, `.sm\:px-4` y `.w-\[10px\]`, flujo `ADVERTENCIA`. `npm run test` 154/154, typecheck y build limpios.
+- **REPLAN:** P2-1 cerrado en la rama; **I-8 queda en verificación**. Cubre también el P3-1 (testid con comillas).
+
 ### 2026-12-10 — El censo de interacciones corre entero adentro de la página (I-7)
 
 - **Cambió:** `readCensus` y su tipo `Census` viven en `src/lib/discovery/page-probes.ts`, el módulo de page functions, y el helper que describe cada elemento está adentro de la función. `describeInteraction` dejó de existir como función de módulo.

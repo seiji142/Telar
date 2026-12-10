@@ -109,8 +109,7 @@ test("el control con tabindex negativo se reporta y el alcanzable no", { skip: m
   }
 });
 
-test("el censo corre adentro de la página, sin helpers de módulo", { skip: missing }, async () => {
-  // Playwright serializes only the function: if `readCensus` calls a module
+test("el censo corre adentro de la página, sin helpers de módulo", { skip: missing }, async () => {  // Playwright serializes only the function: if `readCensus` calls a module
   // helper, the page throws ReferenceError and the whole real run degrades to
   // the static heuristic. Today's bundle inlines the helper by luck.
   const server = await serveFixture();
@@ -129,5 +128,53 @@ test("el censo corre adentro de la página, sin helpers de módulo", { skip: mis
   } finally {
     await browser.close();
     await server.close();
+  }
+});
+
+test("los selectores que devuelve el censo son usables con clases de Tailwind", { skip: missing }, async () => {
+  // `.sm:px-4` and `.w-[10px]` are ordinary Tailwind utilities. Unescaped, they
+  // are not valid CSS: querySelector throws and the whole real run falls back to
+  // the static heuristic. Every selector the probes hand back has to be usable.
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.setContent(`<style>
+      .sm\\:px-4 { padding: 4px; }
+      .w-\\[10px\\] { width: 10px; height: 10px; }
+    </style>
+    <div class="sm:px-4">Variante</div>
+    <div class="w-[10px]">Arbitraria</div>
+    <button class="sm:px-4">Boton</button>
+    <div class="w-[10px]" role="button" tabindex="-1">Inalcanzable</div>
+    <div style="position: relative; display: inline-block">
+      <button class="sm:px-4" type="button">Tapado</button>
+      <span style="position: absolute; inset: 0; z-index: 2"></span>
+    </div>`);
+
+    const snap = await page.evaluate(readSnap, { selector: "body", deviceWidth: 1280, cap: 50, scope: "self" as const });
+    const census = await page.evaluate(readCensus, { viewportHeight: 720, cap: 200 });
+    const unreachable = await page.evaluate(readUnreachableControls, 5);
+    const coverage = await page.evaluate(readRevealedCoverage, { containers: ["body"], cap: 5 });
+    const clipped = await page.evaluate(readClippedText, { containers: ["body"], cap: 5 });
+    const selectors = [
+      ...snap.nodes.map((node) => node.selector),
+      ...census.buttons,
+      ...census.disclosures,
+      ...census.boxes.map((box) => box.selector),
+      ...unreachable,
+      ...coverage.map((finding) => finding.selector),
+      ...clipped.map((finding) => finding.selector),
+    ].filter((selector) => selector !== "body" && selector !== "html");
+
+    assert.ok(
+      selectors.some((selector) => selector.includes("\\:")),
+      "la clase con `:` tiene que salir escapada"
+    );
+    for (const selector of selectors) {
+      const count = await page.locator(selector).count();
+      assert.ok(count >= 1, `${selector} tiene que matchear al menos un nodo`);
+    }
+  } finally {
+    await browser.close();
   }
 });

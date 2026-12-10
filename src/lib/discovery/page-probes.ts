@@ -24,7 +24,14 @@ export interface GeometrySnap {
 }
 
 export function readSnap(args: { selector: string; deviceWidth: number; cap: number; scope?: "self" | "parent" }): GeometrySnap {
-  const found = args.selector === "document" ? document.body : document.querySelector(args.selector);
+  // A stored selector can be invalid (a Tailwind class captured before escaping
+  // existed): an unreadable selector is an empty snap, not a dead run.
+  let found: Element | null = null;
+  try {
+    found = args.selector === "document" ? document.body : document.querySelector(args.selector);
+  } catch {
+    found = null;
+  }
   // A scroll inside a container usually reveals a sibling, not a child: the
   // panel that overflows lives next to the scroller. Snapshoting only the
   // scroller would leave the offender without an owner.
@@ -32,13 +39,17 @@ export function readSnap(args: { selector: string; deviceWidth: number; cap: num
     args.scope === "parent" && found && args.selector !== "document" && found.parentElement
       ? found.parentElement
       : found;
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element) => {
+    const tag = element.tagName.toLowerCase();
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return { selector: `.${className}`, tag: element.tagName.toLowerCase() };
-    if (element.id) return { selector: `#${element.id}`, tag: element.tagName.toLowerCase() };
+    // `CSS.escape` is what makes a Tailwind utility usable: `.sm:px-4` is not a
+    // valid selector until the colon is escaped.
+    if (className) return { selector: `.${CSS.escape(className)}`, tag };
+    if (element.id) return { selector: `#${CSS.escape(element.id)}`, tag };
     const testId = element.getAttribute("data-testid");
-    if (testId) return { selector: `[data-testid="${testId}"]`, tag: element.tagName.toLowerCase() };
-    return { selector: element.tagName.toLowerCase(), tag: element.tagName.toLowerCase() };
+    if (testId) return { selector: `[data-testid="${attr(testId)}"]`, tag };
+    return { selector: tag, tag };
   };
   const interactive = (element: Element) => {
     const tag = element.tagName.toLowerCase();
@@ -108,12 +119,13 @@ export interface CoverageFinding {
  * the real defects.
  */
 export function readRevealedCoverage(args: { containers: string[]; cap: number }): CoverageFinding[] {
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element) => {
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return `.${className}`;
-    if (element.id) return `#${element.id}`;
+    if (className) return `.${CSS.escape(className)}`;
+    if (element.id) return `#${CSS.escape(element.id)}`;
     const testId = element.getAttribute("data-testid");
-    if (testId) return `[data-testid="${testId}"]`;
+    if (testId) return `[data-testid="${attr(testId)}"]`;
     return element.tagName.toLowerCase();
   };
   const controls =
@@ -121,7 +133,12 @@ export function readRevealedCoverage(args: { containers: string[]; cap: number }
   const findings: CoverageFinding[] = [];
   const seen = new Set<string>();
   for (const container of args.containers) {
-    const root = document.querySelector(container);
+    let root: Element | null = null;
+    try {
+      root = document.querySelector(container);
+    } catch {
+      root = null;
+    }
     if (!root) continue;
     for (const element of Array.from(root.querySelectorAll(controls))) {
       if (findings.length >= args.cap) return findings;
@@ -162,18 +179,24 @@ export interface ClippedText {
  * the probe opened: pre-existing truncation was not caused by this probe.
  */
 export function readClippedText(args: { containers: string[]; cap: number }): ClippedText[] {
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element) => {
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return `.${className}`;
-    if (element.id) return `#${element.id}`;
+    if (className) return `.${CSS.escape(className)}`;
+    if (element.id) return `#${CSS.escape(element.id)}`;
     const testId = element.getAttribute("data-testid");
-    if (testId) return `[data-testid="${testId}"]`;
+    if (testId) return `[data-testid="${attr(testId)}"]`;
     return element.tagName.toLowerCase();
   };
   const findings: ClippedText[] = [];
   const seen = new Set<string>();
   for (const container of args.containers) {
-    const root = document.querySelector(container);
+    let root: Element | null = null;
+    try {
+      root = document.querySelector(container);
+    } catch {
+      root = null;
+    }
     if (!root) continue;
     for (const element of Array.from(root.querySelectorAll("*"))) {
       if (findings.length >= args.cap) return findings;
@@ -235,12 +258,13 @@ export function readUnreachableControls(cap: number): string[] {
     if (rect.width === 0 || rect.height === 0) continue;
     if (style.display === "none" || style.visibility === "hidden") continue;
     const testId = element.getAttribute("data-testid");
+    const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0];
     const selector = testId
-      ? `[data-testid="${testId}"]`
+      ? `[data-testid="${testId.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`
       : element.id
-        ? `#${element.id}`
-        : (element.getAttribute("class") ?? "").trim().split(/\s+/)[0]
-          ? `.${(element.getAttribute("class") ?? "").trim().split(/\s+/)[0]}`
+        ? `#${CSS.escape(element.id)}`
+        : className
+          ? `.${CSS.escape(className)}`
           : element.tagName.toLowerCase();
     if (seen.has(selector)) continue;
     seen.add(selector);
@@ -263,12 +287,15 @@ export interface Census {
  * while the minifier inlines it.
  */
 export function readCensus(args: { viewportHeight: number; cap: number }): Census {
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element): string => {
     const testId = element.getAttribute("data-testid");
-    if (testId) return `[data-testid="${testId}"]`;
-    if (element.id) return `#${element.id}`;
+    if (testId) return `[data-testid="${attr(testId)}"]`;
+    if (element.id) return `#${CSS.escape(element.id)}`;
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return `.${className}`;
+    // `.sm:px-4` and `.w-[10px]` are valid classes and invalid selectors until
+    // they are escaped. The census is where those selectors are born.
+    if (className) return `.${CSS.escape(className)}`;
     return element.tagName.toLowerCase();
   };
   const boxes: Census["boxes"] = [];
