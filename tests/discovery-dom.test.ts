@@ -131,6 +131,42 @@ test("el censo corre adentro de la página, sin helpers de módulo", { skip: mis
   }
 });
 
+test("un tooltip montado fuera del subtree se ve en el snapshot del hover", { skip: missing }, async () => {
+  // Radix and Headless UI portal the tooltip to the body. While closed it is
+  // `display:none`, so the hidden pass included it; when it opens it stopped
+  // being hidden and left the snapshot, which made the probe look inert.
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.setContent(`<style>
+      .host { padding: 8px; border: 1px solid #333; display: inline-block; }
+      #tip { display: none; position: fixed; top: 400px; left: 400px; width: 200px; height: 40px; background: #eee; }
+    </style>
+    <main><div class="host" id="host">Hover</div></main>
+    <div id="tip" role="tooltip">Tooltip</div>
+    <script>
+      document.getElementById("host").addEventListener("mouseenter", function () {
+        document.getElementById("tip").style.display = "block";
+      });
+    </script>`);
+
+    const snapArgs = { selector: "#host", deviceWidth: 1280, cap: 50, scope: "self" as const };
+    const before = await page.evaluate(readSnap, snapArgs);
+    await page.locator("#host").hover();
+    const after = await page.evaluate(readSnap, snapArgs);
+
+    const beforeTip = before.nodes.find((node) => node.selector === "#tip");
+    const afterTip = after.nodes.find((node) => node.selector === "#tip");
+    assert.ok(beforeTip, "el tooltip cerrado entra por la pasada de ocultos");
+    assert.equal(beforeTip.display, "none");
+    assert.ok(afterTip, "el tooltip abierto tiene que entrar en el snapshot posterior");
+    assert.notEqual(afterTip.display, "none");
+    assert.ok(afterTip.width > 1, "y con ancho medible, para que el delta lo vea");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("los selectores que devuelve el censo son usables con clases de Tailwind", { skip: missing }, async () => {
   // `.sm:px-4` and `.w-[10px]` are ordinary Tailwind utilities. Unescaped, they
   // are not valid CSS: querySelector throws and the whole real run falls back to

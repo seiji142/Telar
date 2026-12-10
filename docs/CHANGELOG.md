@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — Un tooltip montado en el body ya no se pierde (I-11)
+
+- **Cambió:** `readSnap` incluye, después de la pasada de ocultos, las ramas del body que no contienen al root y parecen un overlay (posición fija/absoluta o con `[role=tooltip|dialog|menu]` / `[popover]`). Un tooltip abierto en portal entra en el snapshot y el delta lo ve.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-4) midió que un tooltip de Radix o Headless UI, montado fuera del subtree, desaparecía del snapshot al abrirse: el probe quedaba `no-effect` y el flujo `OK` sin haber medido la interacción.
+- **Fix:** tercera pasada acotada por el mismo tope en `readSnap` (`page-probes.ts`); el resto del pipeline no cambió.
+- **Medido:** mismo fixture en dos builds — proyecto 88 (viejo): `hover .host OK effect=none`, flujo `OK`; proyecto 89 (rama): `hover .host ADVERTENCIA effect=changed`, flujo `ADVERTENCIA`. `npm run test` 156/156, typecheck y build limpios.
+- **REPLAN:** P2-4 cerrado en la rama; **I-11 queda en verificación**. Quedan P2-3, P2-6, P2-7 y cuatro P3.
+
 ### 2026-12-10 — El reporte del descubrimiento deja de mentir sobre scroll y reloj (I-9, I-10)
 
 - **Cambió:** un scroll sin efecto ya no se declara `changed` (el efecto lo decide `probeChanged`, como en hover y click), y `budgetExhausted` solo es verdadero cuando el corte fue por reloj, no por navegación.

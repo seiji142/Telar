@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 9 |
+| arreglado | 10 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 10 |
+| **total** | 11 |
 
 ### Abiertos
 
@@ -47,12 +47,29 @@ cerrar se borran del árbol: git conserva la historia.
 | I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
 | I-9 | P2 | corrida real-20261210-140241 |
 | I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
+| I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-11 · Un tooltip en portal se reporta "sin efecto" y el flujo queda OK
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que un tooltip montado fuera del subtree (portal en el body) entrara en la medición del hover, porque el descubrimiento promete cubrir la interacción.
+paso: `readSnap` medía el subtree del host más los nodos ocultos del body; al abrirse, el tooltip dejaba de ser oculto y quedaba fuera de los dos conjuntos, así que `probeChanged` no veía cambio y el probe quedaba `no-effect`. Radix y Headless UI montan así.
+repro: real-20261210-142502 — dos mapeos del mismo fixture: build viejo (proyecto 88) → `hover .host OK effect=none` con flujo `OK`; build de la rama (proyecto 89) → `hover .host ADVERTENCIA effect=changed` con flujo `ADVERTENCIA`.
+evidencia: 2026-12-10-tooltip-en-portal.md
+test: tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover
+sha: 6fdce57
+aceptado: —
+
+Hallazgo P2-4 de la auditoría antagonista de las etapas 0-1. Las ramas del body que
+parecen un overlay entran en el snapshot con el mismo tope. Falta la prueba del
+humano.
 
 ## I-9 · Todo scroll se declara "changed" aunque no mueva nada
 sev: P2
