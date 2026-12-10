@@ -35,6 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $statePath = Join-Path $root ".qa-env.json"
 $appPort = 3110
 $demoPort = 3200
+$dbPort = 5432
 $fixtures = @(
   @{ name = "interacciones"; port = 3314 },
   @{ name = "teclado-tapado"; port = 3316 },
@@ -79,6 +80,15 @@ function Wait-Health([string]$url, [int]$timeoutSeconds) {
   return $false
 }
 
+function Wait-Port([int]$port, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-Port $port) { return $true }
+    Start-Sleep -Milliseconds 500
+  }
+  return $false
+}
+
 function Stop-Env($state) {
   $stopped = 0
   foreach ($pidValue in @($state.pids)) {
@@ -91,6 +101,7 @@ function Stop-Env($state) {
 }
 
 function Show-Status($state) {
+  Write-Host "Postgres   :$dbPort  -> $(Get-PortOwner $dbPort)"
   Write-Host "App        :$appPort  -> $(Get-PortOwner $appPort)"
   foreach ($fixture in $fixtures) { Write-Host "Fixture $(($fixture.name).PadRight(14)) :$($fixture.port) -> $(Get-PortOwner $fixture.port)" }
   Write-Host "Demo       :$demoPort  -> $(Get-PortOwner $demoPort)"
@@ -140,6 +151,21 @@ function Start-Node([string]$workdir, [string[]]$arguments, [string]$label) {
 
 # --- Procesos ------------------------------------------------------------
 Write-Host "Levantando el entorno..." -ForegroundColor Cyan
+
+# The app cannot answer /api/health without its database, and requiring a
+# second terminal for `npm run db` was the ceremony this script exists to kill.
+# A Postgres already listening is reused: it may be another session's.
+if (-not (Test-Port $dbPort)) {
+  Start-Node $root @("scripts/dev-db.mjs") "db embedded-postgres :$dbPort" | Out-Null
+  if (-not (Wait-Port $dbPort 45)) {
+    Write-Host "ROJO: Postgres no respondió en :$dbPort." -ForegroundColor Red
+    foreach ($pidValue in $pids) { Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue }
+    exit 1
+  }
+} else {
+  Write-Host "  db: :$dbPort ya estaba arriba, se reutiliza" -ForegroundColor DarkGray
+}
+
 Start-Node $root @("node_modules/next/dist/bin/next", "start", "-p", "$appPort") "app next start :$appPort" | Out-Null
 
 foreach ($fixture in $fixtures) {

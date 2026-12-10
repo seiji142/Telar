@@ -19,6 +19,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El entorno de verificación levanta también la base
+
+- **Cambió:** `scripts/qa-env.ps1` arranca el Postgres embebido cuando `:5432` no está escuchando, espera el puerto y lo anota entre sus PIDs; si ya está arriba, lo reutiliza y `-Stop` no lo baja.
+- **Por qué:** el pedido original era "un comando y un link". Con la base aparte, cada prueba empezaba con una terminal extra (`npm run db`) que además moría cuando se reiniciaba el servidor.
+- **Fix:** bloque de base antes de la app en `qa-env.ps1`, helper `Wait-Port`, `-Status` muestra `:5432`.
+- **Medido:** con todo abajo, `.\scripts\qa-env.ps1 -NoProjects` levantó 6 procesos (db incluida), la app respondió `health=true` y el puerto quedó escuchando. 143 tests.
+- **REPLAN:** nada pendiente; el resto del entorno no cambió.
+
 ### 2026-12-02 — "Inicio y fin de la corrida" no es "antes y después de reparar"
 
 - **Cambió:** el par de capturas de nivel flujo ahora se llama `inicio`/`fin` en disco y "Inicio y fin de la corrida" en pantalla. El par `antes`/`después` queda reservado para la evidencia de una reparación, en la galería por hallazgo.

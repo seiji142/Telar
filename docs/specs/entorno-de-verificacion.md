@@ -68,7 +68,9 @@ principal.
 ## 3. Módulos / piezas
 
 - `scripts/qa-env.ps1` (nuevo): levanta y baja los tres procesos, verifica health,
-  guarda PIDs.
+  guarda PIDs. Si `:5432` no está escuchando, arranca el Postgres embebido
+  (`scripts/dev-db.mjs`) y lo anota como propio; si ya está arriba, lo reutiliza y
+  no lo baja en `-Stop`.
 - `.github/workflows/ci.yml`: descomentar `npm run test`, corregir el comentario.
 - `.env.example`: sigue siendo la fuente; el script no lo edita.
 - `package.json`: opcional, `"env": "powershell -File scripts/qa-env.ps1"`.
@@ -139,6 +141,9 @@ verde. Requiere confirmación humana en el chat antes del PR.
 
 - `.\scripts\qa-env.ps1` compiló, levantó 5 procesos, creó y mapeó los tres fixtures, y
   imprimió cuatro links con `?project=<id>`.
+- Con `:5432` abajo, el mismo comando levantó **6** procesos (incluido el Postgres
+  embebido) y la app respondió `health=true` sin abrir otra terminal. Con `:5432`
+  ya arriba, imprime `db: :5432 ya estaba arriba, se reutiliza` y no lo toca.
 - `http://127.0.0.1:3110/?project=33` abrió directamente "QA · teclado-tapado" ya
   mapeado, con `#buy` tapado por `.overlay` (`style.css:24`) y `[data-testid="skipped"]`
   en `index.html:6`.
