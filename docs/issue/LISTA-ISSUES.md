@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 2 |
-| arreglado | 4 |
+| abierto | 1 |
+| arreglado | 5 |
 | cerrado | 1 |
 | descartado | 0 |
 | **total** | 7 |
@@ -33,7 +33,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-6 | P1 | `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto |
 | I-7 | P1 | `readCensus` no es autocontenida y depende del inlining del bundler |
 
 ### En verificación
@@ -44,25 +43,11 @@ cerrar se borran del árbol: git conserva la historia.
 | I-3 | P2 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
 | I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
+| I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
 
 <!-- generado:fin -->
 
 ## Abiertos
-
-## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
-sev: P1
-estado: abierto
-fecha: 2026-12-10
-esperaba: que `skipReason: "absent"` significara una sola cosa —el selector no existe en la página— y que un probe que no se pudo aplicar tuviera su propio motivo.
-paso: si `applyProbe` tira (hover interceptado por un overlay, timeout de 4 s), el paso se reporta `absent` (`src/lib/discovery/runtime.ts:328-331`) aunque el control existe y se acaba de contar. Además `src/lib/discovery/recheck.ts:35` lee `OMITIDO` + `absent` como `notReproduced` y devuelve `resolved: true`.
-repro: con el fixture `teclado-tapado` y un probe sobre `#buy` (debajo de `.overlay`), el paso queda `OMITIDO absent`; al re-verificar tras un parche, `recheckProbe` marca `resolved: true` sin re-medir.
-evidencia: 2026-12-10-absent-como-resuelto.md
-test: —
-sha: —
-aceptado: —
-
-Hallazgo P1-3 de la auditoría antagonista de las etapas 0-1. El caso bandera de
-la feature —un control tapado— produce un falso verde en la prueba del parche.
 
 ## I-7 · `readCensus` no es autocontenida y depende del inlining del bundler
 sev: P1
@@ -81,6 +66,23 @@ corrida actual —el re-mapeo del proyecto 42 ejercitó el descubrimiento sobre
 `next start`—, pero deja la feature a merced del optimizador.
 
 ## En verificación
+
+## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
+sev: P1
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que `skipReason: "absent"` significara una sola cosa y que un probe que no se pudo aplicar tuviera su propio motivo, sin que el rechequeo lo tome por resuelto.
+paso: si `applyProbe` tiraba (hover interceptado por un overlay, timeout de 4 s), el paso se reportaba `absent` (`src/lib/discovery/runtime.ts:326-331`) aunque el control existía y se acababa de contar; `src/lib/discovery/recheck.ts:35` leía `OMITIDO` + `absent` como `notReproduced` y devolvía `resolved: true`.
+repro: real-20261210-125046 — mapeo del proyecto 82 (host cubierto por una capa): `hover .host` queda `OMITIDO [unactionable]` con "el control existe pero la acción no se pudo aplicar: no se declara resuelto (locator.hover: Timeout 4000ms exceeded.)". Antes del fix el mismo paso era `absent` y el rechequeo lo daba por resuelto.
+evidencia: 2026-12-10-absent-como-resuelto.md
+test: tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto
+sha: b5dc072
+aceptado: —
+
+Hallazgo P1-3 de la auditoría antagonista de las etapas 0-1. `unactionable` es ahora
+un motivo propio; `absent` quedó para el probe que no se reprodujo, y el panel dice
+cuál es cuál. Falta la prueba del humano para pasar a cerrado. Queda abierto el P3-2:
+un prior que el tope de 3 deja afuera todavía se agrega como `absent`.
 
 ## I-5 · El léxico destructivo no ve identificadores camelCase
 sev: P1
