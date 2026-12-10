@@ -406,7 +406,11 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > Actualización 2026-12-10: **P1-2 corregido** en `feature/click-lexicon` (I-5). El
 > léxico normaliza camelCase y separadores y suma `quitar`, `vaciar`, `cerrar sesión`,
 > `sign out` y `purchase`; `tests/discovery.test.ts` cubre los catorce identificadores
-> que antes pasaban como seguros. Los otros hallazgos siguen abiertos.
+> que antes pasaban como seguros, un canal por caso y con el motivo `not-safe`. La
+> segunda pasada del auditor lo dio por cerrado y señaló dos P3: el fix sobreactúa
+> (`dropZone`, `undoDelete`, `PayPal` ahora se omiten —el filtro es filtro, no clickea
+> de más) y el test mezclaba dos canales, que se separaron. Los otros hallazgos siguen
+> abiertos.
 
 
 

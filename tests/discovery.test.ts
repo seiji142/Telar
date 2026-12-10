@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { classifyClick, classifySourceClick, hasDestructiveLexicon } from "../src/lib/discovery/click-policy.ts";
+import {
+  classifyClick,
+  classifySourceClick,
+  hasDestructiveLexicon,
+  type ClickTarget,
+} from "../src/lib/discovery/click-policy.ts";
 import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.ts";
 import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
 import { cutPlanForClock, DISCOVERY_LIMITS, discoveryOutcome, planProbes } from "../src/lib/discovery/plan.ts";
@@ -70,19 +75,19 @@ test("el léxico ve camelCase y separadores: deleteAccount no es un botón segur
     assert.equal(hasDestructiveLexicon(value), false, `${value} no es una acción destructiva`);
   }
 
-  assert.equal(
-    classifyClick({ tag: "button", type: "button", inForm: false, id: "deleteAccount", accessibleName: "" }).click,
-    false
-  );
-  assert.equal(
-    classifyClick({ tag: "button", type: "button", inForm: false, testId: "removeItem", accessibleName: "Quitar" })
-      .click,
-    false
-  );
-  assert.equal(
-    classifyClick({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" }).click,
-    false
-  );
+  // Un canal por caso: si el `id`, el `testid` o el nombre accesible dejan de
+  // matchear, el test lo ve. Y el motivo importa: "unclassified" también es
+  // `click: false`, pero no es la política diciendo "destructivo".
+  const blocked = (target: ClickTarget) => {
+    const decision = classifyClick(target);
+    assert.equal(decision.click, false, `${target.id ?? target.testId ?? target.accessibleName} se clickeó`);
+    if (!decision.click) assert.equal(decision.reason, "not-safe");
+  };
+
+  blocked({ tag: "button", type: "button", inForm: false, id: "deleteAccount", accessibleName: "" });
+  blocked({ tag: "button", type: "button", inForm: false, testId: "removeItem", accessibleName: "" });
+  blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Quitar" });
+  blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" });
 });
 
 test("el mapeador rechaza el botón sin type que ve en el fuente", () => {
