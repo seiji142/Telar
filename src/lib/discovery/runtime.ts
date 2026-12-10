@@ -9,7 +9,7 @@
 import type { Page } from "playwright-core";
 import type { DiscoveryItem, DiscoveryReport, FlowStep, ProjectFileRecord, SkipReason } from "@/db/schema";
 import { classifyClick, type ClickTarget } from "@/lib/discovery/click-policy";
-import { offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } from "@/lib/discovery/delta";
+import { nodeKey, offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } from "@/lib/discovery/delta";
 import {
   readCensus,
   readClippedText,
@@ -37,6 +37,7 @@ import {
   type PlannedProbe,
 } from "@/lib/discovery/plan";
 import { rankHoverCandidates } from "@/lib/discovery/ranker";
+import { isSameRoute } from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 
 const SHORT_WAIT_MS = 100;
@@ -198,7 +199,7 @@ export async function expandDiscovery(input: {
     confirmTarget.measurement = { ...confirmTarget.measurement!, axeSkipped: true };
   }
 
-  rememberAbsentPriors(input, steps, items, firstOrder);
+  await rememberAbsentPriors(input, steps, items, firstOrder);
   return {
     steps,
     report: summarize(items, budgetExhaustedFrom(cutReason, cut.length)),
@@ -207,12 +208,12 @@ export async function expandDiscovery(input: {
   };
 }
 
-function rememberAbsentPriors(
-  input: { priorSteps: FlowStep[]; viewport: "desktop" | "mobile"; isMobile: boolean },
+async function rememberAbsentPriors(
+  input: { priorSteps: FlowStep[]; viewport: "desktop" | "mobile"; isMobile: boolean; page: Page },
   steps: FlowStep[],
   items: DiscoveryItem[],
   firstOrder: number
-): void {
+): Promise<void> {
   const kept = new Set(steps.map((step) => step.selector));
   // A control the flow already handles is not "absent": it stopped being a
   // discovery candidate because its own step owns it.
@@ -236,13 +237,18 @@ function rememberAbsentPriors(
       continue;
     }
     if (kept.has(prior.selector)) continue;
+    // "The selector is gone" and "we did not re-probe it" are different claims.
+    // A prior that the top-3 cap left out still exists on the page: calling it
+    // absent let the recheck read it as a resolved repair.
+    const count = await input.page.locator(prior.selector).count().catch(() => 0);
+    const reason: SkipReason = count === 0 ? "absent" : "unverified";
     const step: FlowStep = {
       ...prior,
       order: firstOrder + steps.length,
       status: "OMITIDO",
-      skipReason: "absent",
+      skipReason: reason,
       probeEffect: undefined,
-      errorMsg: skipReasonLabel("absent"),
+      errorMsg: skipReasonLabel(reason),
       durationMs: 1,
       // The previous pass measured something this pass did not. Keeping that
       // number would report a defect nobody observed today.
@@ -680,9 +686,9 @@ async function runFocusSeries(
 
 function probeChanged(before: GeometrySnap, after: GeometrySnap): boolean {
   if (Math.abs(after.scrollWidth - before.scrollWidth) > 1) return true;
-  const prior = new Map(before.nodes.map((node) => [node.selector, node]));
+  const prior = new Map(before.nodes.map((node) => [nodeKey(node), node]));
   return after.nodes.some((node) => {
-    const previous = prior.get(node.selector);
+    const previous = prior.get(nodeKey(node));
     if (!previous) return node.display !== "none" && node.width > 1;
     return (
       previous.display !== node.display ||
@@ -813,13 +819,7 @@ function originOf(url: string): string {
 }
 
 async function leftRoute(page: Page, returnUrl: string): Promise<boolean> {
-  try {
-    const current = new URL(page.url());
-    const expected = new URL(returnUrl);
-    return current.origin !== expected.origin || current.pathname !== expected.pathname;
-  } catch {
-    return false;
-  }
+  return !isSameRoute(page.url(), returnUrl);
 }
 
 export function excludeDescendants(args: { buttons: string[]; ancestors: string[]; taken?: string[] }): string[] {

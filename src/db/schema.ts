@@ -80,6 +80,7 @@ export const SKIP_REASONS = [
   "touch",
   "absent",
   "unactionable",
+  "unverified",
   "not-safe",
   "budget",
   "repeat",
@@ -111,6 +112,7 @@ export interface DiscoveryItem {
     | "budget"
     | "absent"
     | "unactionable"
+    | "unverified"
     | "not-safe"
     | "touch"
     | "not-applicable"

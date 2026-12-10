@@ -51,6 +51,7 @@ export function discoveryOutcome(
     skip === "budget" ||
     skip === "absent" ||
     skip === "unactionable" ||
+    skip === "unverified" ||
     skip === "not-safe" ||
     skip === "touch" ||
     skip === "not-applicable" ||
@@ -177,26 +178,6 @@ export function planProbes(input: PlanInput): PlannedProbe[] {
  * When the clock is already spent, document scroll goes before any hover.
  * Hovers that already ran are not un-run; this only drops what has not started.
  */
-export function cutPlanForClock(plan: PlannedProbe[], remainingMs: number): { keep: PlannedProbe[]; cut: PlannedProbe[] } {
-  if (remainingMs >= 200) return { keep: plan, cut: [] };
-  const cut = new Set<PlannedProbe>();
-  for (const probe of plan) {
-    if (probe.dropFirst) cut.add(probe);
-  }
-  if (cut.size === 0) {
-    for (const probe of [...plan].reverse()) {
-      if (probe.kind === "hover") {
-        cut.add(probe);
-        break;
-      }
-    }
-  }
-  return {
-    keep: plan.filter((probe) => !cut.has(probe)),
-    cut: plan.filter((probe) => cut.has(probe)),
-  };
-}
-
 export function ensureDiscoverStep(steps: FlowStep[]): FlowStep[] {
   if (steps.some((step) => step.action === "discover")) return steps;
   const order = steps.length + 1;

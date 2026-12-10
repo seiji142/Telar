@@ -60,14 +60,19 @@ export function readSnap(args: { selector: string; deviceWidth: number; cap: num
     return role === "button" || role === "link" || role === "checkbox" || role === "tab" || role === "switch";
   };
   const nodes: NodeSnap[] = [];
+  const occurrences = new Map<string, number>();
   const push = (element: Element) => {
     if (nodes.length >= args.cap) return;
     const described = describe(element);
+    // Two `.card` nodes share the selector; the ordinal is what tells them apart.
+    const index = occurrences.get(described.selector) ?? 0;
+    occurrences.set(described.selector, index + 1);
     const style = getComputedStyle(element);
     const rect = (element as HTMLElement).getBoundingClientRect();
     const width = Math.round(Math.max(element.scrollWidth, rect.width));
     nodes.push({
       selector: described.selector,
+      index,
       tag: described.tag,
       display: style.display,
       width,

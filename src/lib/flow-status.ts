@@ -47,6 +47,20 @@ export function isSameOriginRequest(baseUrl: string, requestUrl: string): boolea
   }
 }
 
+/**
+ * Did the page stay on the same route? Origin, path **and query**: a query
+ * change reloads the DOM too, so the census it produced is stale.
+ */
+export function isSameRoute(before: string, after: string): boolean {
+  try {
+    const left = new URL(before);
+    const right = new URL(after);
+    return left.origin === right.origin && left.pathname === right.pathname && left.search === right.search;
+  } catch {
+    return false;
+  }
+}
+
 export interface CounterSnapshot {
   failures: number;
   uncaught: number;

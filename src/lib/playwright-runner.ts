@@ -34,6 +34,7 @@ import {
   deriveFlowStatus,
   isLikelyBlank,
   isSameOriginRequest,
+  isSameRoute,
 } from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
@@ -475,7 +476,7 @@ async function runViewport(
           steps.push({
             ...step,
             status: "OMITIDO",
-            skipReason: "not-safe",
+            skipReason: "navigation",
             errorMsg: "navegó fuera de la ruta; se volvió con goto",
             durationMs: Date.now() - stepStartedAt,
           });
@@ -632,13 +633,7 @@ async function runViewport(
 }
 
 function navigatedAway(before: string, after: string): boolean {
-  try {
-    const left = new URL(before);
-    const right = new URL(after);
-    return left.origin !== right.origin || left.pathname !== right.pathname;
-  } catch {
-    return false;
-  }
+  return !isSameRoute(before, after);
 }
 
 async function capture(
