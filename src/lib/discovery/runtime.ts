@@ -27,11 +27,13 @@ import { describeSignals, signalDelta, type ProbeSignals } from "@/lib/discovery
 import {
   COVERAGE_CHECKS_PER_PROBE,
   DISCOVERY_LIMITS,
+  PROBE_ACTION_TIMEOUT_MS,
   budgetExhaustedFrom,
   discoveryOutcome,
   discoveryStepId,
   planProbes,
   priorFindingSelectors,
+  probeTimeoutMs,
   type PlannedProbe,
 } from "@/lib/discovery/plan";
 import { rankHoverCandidates } from "@/lib/discovery/ranker";
@@ -136,7 +138,7 @@ export async function expandDiscovery(input: {
       break;
     }
     const [next] = queue.splice(nextIndex, 1);
-    const ran = await runProbe(input, next);
+    const ran = await runProbe(input, next, left());
     ran.step.order = firstOrder + steps.length;
     steps.push(ran.step);
     items.push(ran.item);
@@ -269,7 +271,8 @@ async function runProbe(
     restTapTargets: number;
     signals?: () => ProbeSignals;
   },
-  probe: PlannedProbe
+  probe: PlannedProbe,
+  remainingMs: number
 ): Promise<{
   step: FlowStep;
   item: DiscoveryItem;
@@ -330,8 +333,9 @@ async function runProbe(
     }
   }
 
+  const actionTimeout = probeTimeoutMs(remainingMs);
   try {
-    await applyProbe(input.page, probe);
+    await applyProbe(input.page, probe, actionTimeout);
   } catch (error) {
     // The control exists (`count > 0` above): the action could not land. That is
     // not "the selector is absent", and calling it absent made the recheck read
@@ -387,7 +391,7 @@ async function runProbe(
     matchNote = matchNote ? `${matchNote} · ${note}` : note;
   }
   if (toggleBefore !== null) {
-    await input.page.locator(probe.selector).first().click({ timeout: 4000 }).catch(() => undefined);
+    await input.page.locator(probe.selector).first().click({ timeout: actionTimeout }).catch(() => undefined);
     await input.page.waitForTimeout(SHORT_WAIT_MS);
     const restored = await input.page.evaluate(readToggleState, probe.selector).catch(() => null);
     if (restored !== toggleBefore) {
@@ -615,6 +619,9 @@ async function runFocusSeries(
   let previous: string | null = null;
   let repeats = 0;
   for (let index = 1; index <= DISCOVERY_LIMITS.tabs; index += 1) {
+    // The clock bounds the whole series too: each press costs a wait plus an
+    // evaluate, and the series used to check the budget only once, before it.
+    if (DISCOVERY_LIMITS.clockMs - (Date.now() - started) < 200) break;
     try {
       await input.page.keyboard.press("Tab");
     } catch {
@@ -695,9 +702,9 @@ async function resetPointer(page: Page): Promise<void> {
   await page.waitForTimeout(60);
 }
 
-async function applyProbe(page: Page, probe: PlannedProbe): Promise<void> {
+async function applyProbe(page: Page, probe: PlannedProbe, timeoutMs = PROBE_ACTION_TIMEOUT_MS): Promise<void> {
   if (probe.kind === "hover") {
-    await page.locator(probe.selector).first().hover({ timeout: 4000 });
+    await page.locator(probe.selector).first().hover({ timeout: timeoutMs });
   } else if (probe.kind === "scroll") {
     if (probe.selector === "document") {
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -707,7 +714,7 @@ async function applyProbe(page: Page, probe: PlannedProbe): Promise<void> {
       });
     }
   } else {
-    await page.locator(probe.selector).first().click({ timeout: 4000 });
+    await page.locator(probe.selector).first().click({ timeout: timeoutMs });
   }
   const animated = await page
     .evaluate((selector) => {

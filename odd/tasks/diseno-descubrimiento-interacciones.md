@@ -453,6 +453,11 @@ cierre exige el fix, una corrida medida y la aceptación humana, como cualquier 
 > builds: proyecto 94 (viejo) `OK` con un 404 declarado ignorado; proyecto 95 (rama)
 > `FALLIDO`. Quedan P2-3, P2-6 y cuatro P3.
 
+> **P2-3 corregido** en `feature/clock-budget` (I-13). Cada acción espera como máximo
+> lo que queda del reloj y la serie de Tabs chequea el presupuesto en cada vuelta.
+> Medido con dos builds sobre tres hovers tapados: `hover .h1` 4115 ms → 2618 ms y
+> flujo 8054 ms → 6737 ms. Quedan P2-6 y cuatro P3.
+
 ---
 
 ## Correcciones de la revisión (2026-12-01)

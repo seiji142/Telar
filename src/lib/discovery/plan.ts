@@ -22,6 +22,19 @@ export const DISCOVERY_LIMITS = {
 /** A covered control costs one evaluate per candidate; three is plenty per probe. */
 export const COVERAGE_CHECKS_PER_PROBE = 3;
 
+/** Upper bound for one probe's action (hover, click, scroll). */
+export const PROBE_ACTION_TIMEOUT_MS = 4000;
+
+/**
+ * How long a probe may wait for its action: never longer than the clock that is
+ * left, never more than the normal action timeout. Without it the clock only
+ * stopped the queue between probes and three expiring hovers cost 12 s against a
+ * budget of 2.5 s. The floor keeps a probe from being given an impossible zero.
+ */
+export function probeTimeoutMs(remainingMs: number): number {
+  return Math.max(250, Math.min(PROBE_ACTION_TIMEOUT_MS, Math.floor(remainingMs)));
+}
+
 /**
  * What the discovery panel says about a probe.
  *

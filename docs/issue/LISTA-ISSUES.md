@@ -24,10 +24,10 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 11 |
+| arreglado | 12 |
 | cerrado | 1 |
 | descartado | 0 |
-| **total** | 12 |
+| **total** | 13 |
 
 ### Abiertos
 
@@ -49,12 +49,29 @@ cerrar se borran del árbol: git conserva la historia.
 | I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
 | I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
 | I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
+| I-13 | P2 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
+
+## I-13 · El reloj de 2,5 s no acota la corrida
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que el presupuesto de 2,5 s por viewport acotara de verdad el descubrimiento: ninguna acción individual debería poder consumir más que el reloj restante.
+paso: `left()` se consultaba solo entre probes y cada hover o click esperaba hasta 4 s, así que un probe tapado se comía el presupuesto entero; la serie de 8 Tabs arrancaba con un único chequeo y corría completa.
+repro: real-20261210-144304 — fixture de tres hovers tapados: build viejo (proyecto 96) → `hover .h1` 4115 ms y flujo 8054 ms; build de la rama (proyecto 97) → 2618 ms y 6737 ms, con las otras dos colas cortadas por `budget`.
+evidencia: 2026-12-10-reloj-no-acota.md
+test: tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda
+sha: fddedf5
+aceptado: —
+
+Hallazgo P2-3 de la auditoría antagonista de las etapas 0-1. `probeTimeoutMs` recorta
+la espera al reloj restante y la serie de Tabs chequea por iteración; ese último
+corte está en el código pero no tiene corrida propia. Falta la prueba del humano.
 
 ## I-12 · Un paso declarado después del bloque `discover` queda fuera del veredicto
 sev: P2

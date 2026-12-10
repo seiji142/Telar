@@ -20,6 +20,14 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El reloj del descubrimiento acota cada probe (I-13)
+
+- **Cambió:** cada acción espera como máximo lo que queda del presupuesto de 2,5 s (`probeTimeoutMs`), y la serie de Tabs chequea el reloj en cada iteración en vez de una sola vez al entrar.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-3) midió que el reloj solo se consultaba entre probes: un hover tapado esperaba sus 4 s completos aunque el presupuesto fuera 2,5 s, y los 8 Tabs corrían después de un único chequeo.
+- **Fix:** `PROBE_ACTION_TIMEOUT_MS` y `probeTimeoutMs(remainingMs)` en `plan.ts`; `applyProbe` recibe el timeout y el segundo click del toggle también lo usa; `runFocusSeries` corta por reloj en cada vuelta.
+- **Medido:** mismo fixture de tres hovers tapados — proyecto 96 (build viejo): `hover .h1` 4115 ms, flujo 8054 ms; proyecto 97 (rama): 2618 ms, flujo 6737 ms, con las otras dos colas cortadas por `budget`. `npm run test` 158/158, typecheck y build limpios.
+- **REPLAN:** P2-3 cerrado en la rama; **I-13 queda en verificación**. El corte por iteración de los Tabs no tiene corrida propia. Quedan P2-6 y cuatro P3.
+
 ### 2026-12-10 — Un paso declarado después del descubrimiento vuelve al veredicto (I-12)
 
 - **Cambió:** los contadores del flow se calculan como total menos lo que produjo el bloque `discover`, en vez de una foto tomada al entrar. Un paso declarado ordenado después del marcador cuenta, y un flow sin marcador también.
