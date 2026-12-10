@@ -33,7 +33,12 @@ import { deriveFlowStatus, isLikelyBlank, isSameOriginRequest } from "@/lib/flow
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
-import { screenFileName, screensDirectory } from "@/lib/screens";
+import {
+  evidenceTargetsFromSteps,
+  mergeEvidenceTargets,
+  type EvidenceTarget,
+} from "@/lib/discovery/evidence";
+import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -61,6 +66,12 @@ export interface PlaywrightRunInput {
   projectId: number;
   baseUrl: string;
   files: ProjectFileRecord[];
+  /**
+   * Findings of a previous run that must be photographed again even if this
+   * run no longer reports them. A repair that worked removes the finding, and
+   * the "after" frame is exactly what proves the change.
+   */
+  evidenceTargets?: EvidenceTarget[];
 }
 
 export interface PlaywrightRunResult {
@@ -118,6 +129,8 @@ interface ViewportRun {
   overflowPx: number;
   offender: { selector: string; widthPx: number; tag: string } | null;
   tapTargetViolations: number;
+  /** The elements behind the count, so a repair has something to aim at. */
+  tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -402,7 +415,7 @@ async function runViewport(
         // window is the honest signal here.
         await page.goto(target, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
         await settle(page);
-        beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+        beforePath = await capture(page, screens, input.flow.code, "inicio", viewport.name);
         measurement = await measureAfterStep();
       } else if (step.action === "fill") {
         await locatorFor(page, step.selector).fill(step.value ?? "", { timeout: ACTION_TIMEOUT_MS });
@@ -533,10 +546,10 @@ async function runViewport(
   }
 
   if (!beforePath) {
-    beforePath = await capture(page, screens, input.flow.code, "antes", viewport.name);
+    beforePath = await capture(page, screens, input.flow.code, "inicio", viewport.name);
   }
   if (worstReplay) await replayProbe(page, worstReplay);
-  afterPath = await capture(page, screens, input.flow.code, "despues", viewport.name);
+  afterPath = await capture(page, screens, input.flow.code, "fin", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
 
@@ -552,6 +565,22 @@ async function runViewport(
     });
   }
 
+  // Visual proof of every finding, cropped to the element it is about. It runs
+  // with the page at rest and after the worst probe was replayed, so a tooltip
+  // that caused the finding is still open in its own frame. Evidence never
+  // sinks the run: a failed shot is silence, not a failed flow.
+  try {
+    // This run's findings and the previous run's targets are the same probe
+    // when a repair did not resolve it: one frame per step, not two.
+    const targets = mergeEvidenceTargets(
+      evidenceTargetsFromSteps(steps, viewport.name),
+      (input.evidenceTargets ?? []).filter((target) => target.viewport === viewport.name)
+    );
+    await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, targets);
+  } catch (error) {
+    console.error("No se pudieron capturar las evidencias por hallazgo:", error);
+  }
+
   await context.close();
 
   return {
@@ -563,6 +592,7 @@ async function runViewport(
     overflowPx: geometry.overflowPx,
     offender: geometry.offender,
     tapTargetViolations: geometry.tapTargetViolations,
+    tapTargetOffenders: geometry.tapTargetOffenders,
     minInputFontPx: geometry.minInputFontPx,
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
@@ -593,7 +623,7 @@ async function capture(
   page: Page,
   directory: string,
   flowCode: string,
-  phase: "antes" | "despues",
+  phase: "inicio" | "fin",
   viewport: "desktop" | "mobile"
 ): Promise<string | null> {
   const file = path.join(directory, screenFileName(flowCode, phase, viewport));
@@ -605,10 +635,100 @@ async function capture(
   }
 }
 
+/**
+ * One crop per finding, written under the flow's evidence folder. The caller
+ * decides the phase: a plain run writes the current state, and the repair route
+ * keeps the copy made before the patch as `antes`.
+ */
+async function captureFindingEvidence(
+  page: Page,
+  projectId: number,
+  flowCode: string,
+  viewport: "desktop" | "mobile",
+  targets: EvidenceTarget[]
+): Promise<void> {
+  if (targets.length === 0) return;
+  const directory = findingsDirectory(projectId);
+  await mkdir(directory, { recursive: true });
+  for (const target of targets) {
+    const clip = await page.evaluate(readEvidenceClip, { selectors: target.selectors, padding: 16 });
+    if (!clip) continue;
+    try {
+      await page.screenshot({
+        path: path.join(directory, findingFileName(flowCode, target.stepId, viewport)),
+        clip,
+        animations: "disabled",
+      });
+    } catch {
+      // The element may have moved after the scroll: this one has no frame.
+    }
+  }
+}
+
+/**
+ * Self-contained on purpose: `page.evaluate` serializes only the function, so a
+ * module helper would be renamed by the minifier and fail in the prod build.
+ */
+function readEvidenceClip(args: { selectors: string[]; padding: number }) {
+  const found: Element[] = [];
+  for (const selector of args.selectors) {
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(selector);
+    } catch {
+      element = null;
+    }
+    if (!element) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    if (rect.top < 0 || rect.bottom > window.innerHeight) {
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+    found.push(element);
+  }
+  if (found.length === 0) return null;
+
+  const boxes = found
+    .map((element) => element.getBoundingClientRect())
+    .map((box) => ({ left: box.left, top: box.top, right: box.right, bottom: box.bottom }));
+  const area = (box: { left: number; top: number; right: number; bottom: number }) =>
+    Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
+  const contains = (
+    outer: { left: number; top: number; right: number; bottom: number },
+    inner: { left: number; top: number; right: number; bottom: number }
+  ) => outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom;
+
+  let left = Math.min(...boxes.map((box) => box.left));
+  let top = Math.min(...boxes.map((box) => box.top));
+  let right = Math.max(...boxes.map((box) => box.right));
+  let bottom = Math.max(...boxes.map((box) => box.bottom));
+
+  if (boxes.length === 2) {
+    // A layer that sits on top of a control is far bigger than it. Cropping the
+    // union would turn the control into a pixel; the control is what has to be
+    // seen, with the layer tinting it.
+    const [first, second] = boxes;
+    if (contains(second, first) && area(second) > area(first) * 4) {
+      ({ left, top, right, bottom } = first);
+    } else if (contains(first, second) && area(first) > area(second) * 4) {
+      ({ left, top, right, bottom } = second);
+    }
+  }
+
+  const x = Math.max(0, Math.floor(left - args.padding));
+  const y = Math.max(0, Math.floor(top - args.padding));
+  const width = Math.min(window.innerWidth - x, Math.ceil(right - left + args.padding * 2));
+  const height = Math.min(window.innerHeight - y, Math.ceil(bottom - top + args.padding * 2));
+  if (width < 2 || height < 2) return null;
+  return { x, y, width, height };
+}
+
 interface GeometryReport {
   overflowPx: number;
   offender: { selector: string; widthPx: number; tag: string } | null;
   tapTargetViolations: number;
+  /** The elements behind the count, so a repair has something to aim at. */
+  tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -684,6 +804,7 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
     }
 
     let tapTargetViolations = 0;
+    const tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }> = [];
     for (const element of Array.from(
       document.querySelectorAll('button, a, input, select, textarea, [role="button"]')
     )) {
@@ -691,7 +812,19 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       if (element.tagName === "A" && getComputedStyle(element).display === "inline") continue;
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.width < minTapTarget || rect.height < minTapTarget) tapTargetViolations += 1;
+      if (rect.width < minTapTarget || rect.height < minTapTarget) {
+        tapTargetViolations += 1;
+        // Three is enough to act on; the rest would only repeat the same fix.
+        if (tapTargetOffenders.length < 3) {
+          const described = describe(element as HTMLElement, rect.width);
+          tapTargetOffenders.push({
+            selector: described.selector,
+            widthPx: described.widthPx,
+            heightPx: Math.round(rect.height),
+            tag: described.tag,
+          });
+        }
+      }
     }
 
     let minInputFontPx = 16;
@@ -708,6 +841,7 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       overflowPx,
       offender,
       tapTargetViolations,
+      tapTargetOffenders,
       minInputFontPx,
       clsScore: Number((window as unknown as { __qaCls?: number }).__qaCls ?? 0),
       metaViewportOk: /width\s*=\s*device-width/i.test(viewportMeta),
@@ -923,8 +1057,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     afterCapturedAt: evidenceRun.afterPath ? new Date().toISOString() : null,
     pixelDiffPercent: pixelDiff?.pixelDiffPercent ?? null,
     changedPixels: pixelDiff?.changedPixels ?? null,
-    captionBefore: `Captura real de ${input.flow.route} antes de ejecutar el flujo.`,
-    captionAfter: `Captura real de ${input.flow.route} al terminar el flujo.`,
+    captionBefore: `Captura real de ${input.flow.route} antes de ejecutar los pasos.`,
+    captionAfter: `Captura real de ${input.flow.route} al terminar la corrida, con el peor probe todavía activo.`,
   };
 
   return {
@@ -956,6 +1090,13 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       visualIssue,
       axeViolations,
       mobileAudit,
+      tapTargetOffenders: mobile.tapTargetOffenders.map((target) => {
+        const layout = findLayoutRoot(input.files, { selector: target.selector, tag: target.tag });
+        return {
+          ...target,
+          ...(layout ? { filePath: layout.filePath, line: layout.line } : {}),
+        };
+      }),
       visualEvidence: evidence,
       heuristicNotes: `Ejecución real con ${resolution.source} · ${resolution.executablePath}`,
     },

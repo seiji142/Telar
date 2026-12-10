@@ -20,6 +20,14 @@ interface ScreenshotCompareProps {
   captionBefore?: string;
   captionAfter?: string;
   compact?: boolean;
+  /**
+   * What the pair means. The default is a repair ("antes" / "después"); the
+   * run-level pair passes its own words because "después de la corrida" is not
+   * "después de reparar" and the two pairs used to look like the same thing.
+   */
+  heading?: string;
+  labelBefore?: string;
+  labelAfter?: string;
 }
 
 export function ScreenshotCompare({
@@ -32,6 +40,9 @@ export function ScreenshotCompare({
   captionBefore,
   captionAfter,
   compact = false,
+  heading,
+  labelBefore = "antes",
+  labelAfter = "después",
 }: ScreenshotCompareProps) {
   const hasAfter = Boolean(afterUrl);
   const [mode, setMode] = useState<"side" | "slider">("side");
@@ -40,6 +51,11 @@ export function ScreenshotCompare({
 
   const effectiveMode = hasAfter ? mode : "side";
   const filePrefix = flowCode.toLowerCase();
+  const fileNameBefore = `${filePrefix}-${labelBefore}.png`;
+  const fileNameAfter = `${filePrefix}-${labelAfter}.png`;
+  // `beforeUrl` may already carry `?viewport=`, so `?download=1` would be a
+  // second question mark and the download flag would be ignored.
+  const withDownload = (url: string) => `${url}${url.includes("?") ? "&" : "?"}download=1`;
 
   return (
     <div className="rounded-xl border border-[#1E2534] bg-[#0B0E15] overflow-hidden">
@@ -48,7 +64,7 @@ export function ScreenshotCompare({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Camera className="h-3.5 w-3.5 text-emerald-400" />
           <span className="font-medium text-slate-200">
-            Capturas PNG {hasAfter ? "antes y después" : "del issue"}
+            {heading ?? `Capturas PNG ${hasAfter ? "antes y después" : "del issue"}`}
           </span>
           {viewportLabel && (
             <span className="font-mono text-[10px] text-slate-500">{viewportLabel}</span>
@@ -100,7 +116,7 @@ export function ScreenshotCompare({
             {/* Base (DESPUÉS) */}
             <img
               src={afterUrl}
-              alt={`${flowCode} después de corregir`}
+              alt={`${flowCode}: ${labelAfter}`}
               className="block w-full h-auto"
               draggable={false}
             />
@@ -111,7 +127,7 @@ export function ScreenshotCompare({
             >
               <img
                 src={beforeUrl}
-                alt={`${flowCode} antes de corregir`}
+                alt={`${flowCode}: ${labelBefore}`}
                 className="block w-full h-auto"
                 draggable={false}
               />
@@ -127,41 +143,41 @@ export function ScreenshotCompare({
             </div>
             {/* Labels */}
             <span className="pointer-events-none absolute left-2.5 bottom-2.5 rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] text-red-200 border border-red-500/30">
-              ANTES (.png)
+              {labelBefore.toUpperCase()} (.png)
             </span>
             <span className="pointer-events-none absolute right-2.5 bottom-2.5 rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] text-emerald-200 border border-emerald-500/30">
-              DESPUÉS (.png)
+              {labelAfter.toUpperCase()} (.png)
             </span>
           </div>
 
           <div className="mx-auto flex max-w-[740px] items-center gap-3">
-            <span className="font-mono text-[10px] text-slate-400">Antes</span>
+            <span className="font-mono text-[10px] text-slate-400 capitalize">{labelBefore}</span>
             <input
               type="range"
               min={0}
               max={100}
               value={split}
               onChange={(e) => setSplit(Number(e.target.value))}
-              aria-label="Deslizador comparativo antes y después"
+              aria-label={`Deslizador comparativo ${labelBefore} y ${labelAfter}`}
               className="flex-1 accent-emerald-400 cursor-ew-resize"
             />
-            <span className="font-mono text-[10px] text-emerald-300">Después</span>
+            <span className="font-mono text-[10px] text-emerald-300 capitalize">{labelAfter}</span>
             <div className="flex items-center gap-2 pl-2 border-l border-[#222A3A]">
               <a
-                href={`${beforeUrl}?download=1`}
-                download={`${filePrefix}-antes.png`}
+                href={withDownload(beforeUrl)}
+                download={fileNameBefore}
                 className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400 hover:text-slate-100"
               >
                 <Download className="h-3 w-3" />
-                antes.png
+                {labelBefore}.png
               </a>
               <a
-                href={`${afterUrl}?download=1`}
-                download={`${filePrefix}-despues.png`}
+                href={withDownload(afterUrl ?? "")}
+                download={fileNameAfter}
                 className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-300 hover:text-emerald-200"
               >
                 <Download className="h-3 w-3" />
-                después.png
+                {labelAfter}.png
               </a>
             </div>
           </div>
@@ -172,20 +188,20 @@ export function ScreenshotCompare({
           <div className="flex flex-col rounded-lg border border-[#22293B] bg-[#080B10] overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#1A2130] px-3 py-1.5 font-mono text-[10px]">
               <span className="text-slate-300">
-                1. {filePrefix}-antes.png
+                1. {fileNameBefore}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setZoomImg({ url: beforeUrl, title: `${filePrefix}-antes.png` })}
-                  aria-label="Ampliar captura antes"
+                  onClick={() => setZoomImg({ url: beforeUrl, title: fileNameBefore })}
+                  aria-label={`Ampliar captura ${labelBefore}`}
                   className="text-slate-400 hover:text-slate-100"
                 >
                   <Maximize2 className="h-3 w-3" />
                 </button>
                 <a
-                  href={`${beforeUrl}?download=1`}
-                  download={`${filePrefix}-antes.png`}
+                  href={withDownload(beforeUrl)}
+                  download={fileNameBefore}
                   className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-300"
                 >
                   <Download className="h-3 w-3" />
@@ -195,12 +211,12 @@ export function ScreenshotCompare({
             </div>
             <button
               type="button"
-              onClick={() => setZoomImg({ url: beforeUrl, title: `${filePrefix}-antes.png` })}
+              onClick={() => setZoomImg({ url: beforeUrl, title: fileNameBefore })}
               className="group relative block w-full overflow-hidden bg-[#0A0D14] text-left"
             >
               <img
                 src={beforeUrl}
-                alt={`Captura antes de ${flowCode}`}
+                alt={`Captura de ${flowCode} (${labelBefore})`}
                 className="w-full h-auto max-h-[260px] object-contain mx-auto transition group-hover:opacity-95"
               />
             </button>
@@ -215,21 +231,21 @@ export function ScreenshotCompare({
           <div className="flex flex-col rounded-lg border border-[#22293B] bg-[#080B10] overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#1A2130] px-3 py-1.5 font-mono text-[10px]">
               <span className={hasAfter ? "text-emerald-300" : "text-slate-500"}>
-                2. {filePrefix}-despues.png
+                2. {fileNameAfter}
               </span>
               {afterUrl ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setZoomImg({ url: afterUrl, title: `${filePrefix}-despues.png` })}
-                    aria-label="Ampliar captura después"
+                    onClick={() => setZoomImg({ url: afterUrl, title: fileNameAfter })}
+                    aria-label={`Ampliar captura ${labelAfter}`}
                     className="text-slate-400 hover:text-slate-100"
                   >
                     <Maximize2 className="h-3 w-3" />
                   </button>
                   <a
-                    href={`${afterUrl}?download=1`}
-                    download={`${filePrefix}-despues.png`}
+                    href={withDownload(afterUrl)}
+                    download={fileNameAfter}
                     className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200"
                   >
                     <Download className="h-3 w-3" />
@@ -245,12 +261,12 @@ export function ScreenshotCompare({
               <>
                 <button
                   type="button"
-                  onClick={() => setZoomImg({ url: afterUrl, title: `${filePrefix}-despues.png` })}
+                  onClick={() => setZoomImg({ url: afterUrl, title: fileNameAfter })}
                   className="group relative block w-full overflow-hidden bg-[#0A0D14] text-left"
                 >
                   <img
                     src={afterUrl}
-                    alt={`Captura después de reparar ${flowCode}`}
+                    alt={`Captura de ${flowCode} (${labelAfter})`}
                     className="w-full h-auto max-h-[260px] object-contain mx-auto transition group-hover:opacity-95"
                   />
                 </button>
@@ -264,12 +280,12 @@ export function ScreenshotCompare({
               <div className="flex flex-1 min-h-[190px] flex-col items-center justify-center px-6 py-8 text-center">
                 <Camera className="mb-2 h-6 w-6 text-slate-600" />
                 <p className="text-xs font-medium text-slate-400">
-                  Pendiente de reparación
+                  Sin segunda captura
                 </p>
                 <p className="mt-1 max-w-[230px] text-[11px] text-slate-500 leading-relaxed">
-                  Tras aplicar el parche en Capa 3A, Playwright re-ejecuta y guarda{" "}
-                  <code className="font-mono text-slate-400">{filePrefix}-despues.png</code>{" "}
-                  con diff visual (0 tokens).
+                  Se genera al volver a ejecutar el flujo y guardar la corrida:{" "}
+                  <code className="font-mono text-slate-400">{fileNameAfter}</code>{" "}
+                  (0 tokens IA).
                 </p>
               </div>
             )}
@@ -291,7 +307,7 @@ export function ScreenshotCompare({
               <span className="font-mono text-xs text-slate-200">{zoomImg.title}</span>
               <div className="flex items-center gap-3">
                 <a
-                  href={`${zoomImg.url}?download=1`}
+                  href={withDownload(zoomImg.url)}
                   download={zoomImg.title}
                   className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] text-emerald-300 hover:bg-emerald-500/25"
                 >

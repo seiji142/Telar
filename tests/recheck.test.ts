@@ -12,7 +12,7 @@ const measurement = (overflowPx: number) => ({
   tapTargetViolations: 0,
 });
 
-const step = (id: string, status: "OK" | "ADVERTENCIA" | "FALLIDO", overflowPx: number, origin: "discovered" | "declared" = "discovered") => ({
+const step = (id: string, status: "OK" | "ADVERTENCIA" | "FALLIDO" | "OMITIDO", overflowPx: number, origin: "discovered" | "declared" = "discovered") => ({
   id,
   order: 1,
   action: "hover" as const,
@@ -72,4 +72,16 @@ test("un probe que desaparece no se declara resuelto", () => {
   assert.equal(recheck.afterStatus, "absent");
   assert.equal(recheck.resolved, false);
   assert.equal(recheckProbe(null, []), null);
+});
+
+test("un probe que dejó de reproducirse sí cuenta como resuelto", () => {
+  const before = step("disc-focus-buy-cover", "ADVERTENCIA", 0);
+  const after = [{ ...step("disc-focus-buy-cover", "OMITIDO", 0), skipReason: "absent" as const }];
+
+  const recheck = recheckProbe(before, after);
+  assert.ok(recheck);
+  assert.equal(recheck.afterStatus, "OMITIDO");
+  assert.equal(recheck.notReproduced, true);
+  // The finding is gone; calling it "still failing" reported a fix as a failure.
+  assert.equal(recheck.resolved, true);
 });

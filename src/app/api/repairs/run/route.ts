@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { copyFile } from "node:fs/promises";
+import { copyFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { db } from "@/db";
@@ -7,9 +7,11 @@ import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
 import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { writeProjectFile } from "@/lib/project-writer";
-import { screenFileName, screensDirectory } from "@/lib/screens";
+import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
+import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
+import { remainingTargets } from "@/lib/repair-targets";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -68,8 +70,8 @@ export async function POST(request: Request) {
     // Verification rewrites the "antes" capture with the patched page. Keep a
     // copy of the pre-repair frame so the evidence pair keeps its meaning.
     const screens = screensDirectory(project.id);
-    const beforeFile = path.join(screens, screenFileName(flow.code, "antes", "mobile"));
-    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-antes-reparacion.png`);
+    const beforeFile = path.join(screens, screenFileName(flow.code, "inicio", "mobile"));
+    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-inicio-reparacion.png`);
     let preserved = false;
     try {
       await copyFile(beforeFile, preservedBefore);
@@ -77,6 +79,15 @@ export async function POST(request: Request) {
     } catch {
       preserved = false;
     }
+
+    // Same rule for the per-finding crops: what the page looked like before the
+    // patch is the half of the pair that cannot be recreated afterwards. The
+    // discovery report keeps both viewports; the merged steps only keep one.
+    const evidenceTargets = mergeEvidenceTargets(
+      evidenceTargetsFromDiscovery(flow.diagnostics.discovery),
+      evidenceTargetsFromSteps(flow.steps)
+    );
+    await copyFindingPhase(project.id, flow.code, "antes");
 
     const result = await runSurgicalRepair({
       project,
@@ -103,6 +114,7 @@ export async function POST(request: Request) {
             engine: verification.engine,
             summary: verification.diagnostics.summary,
             durationMs: verification.durationMs,
+            pending: remainingTargets(verification),
           };
         },
         // The verification persisted the flow again, but the route reads the
@@ -145,6 +157,10 @@ export async function POST(request: Request) {
       baseUrl: project.baseUrl,
       useFixtureRules: isFixtureProject(project.slug),
       diffInfo: diffArg,
+      // A finding the patch resolved disappears from the new steps: ask for its
+      // frame explicitly so the "after" half of the pair exists for every
+      // finding the repair aimed at, not only for the ones that still fail.
+      evidenceTargets,
     });
 
     if (preserved) {
@@ -154,6 +170,21 @@ export async function POST(request: Request) {
         console.error("No se pudo restaurar la captura previa a la reparación:", error);
       }
     }
+
+    // The final verification just wrote the fresh frame over the current one.
+    // Keep it as `despues` before any other run can overwrite it.
+    await copyFindingPhase(project.id, flow.code, "despues");
+    // A resolved finding disappears from the steps, but its frame was asked for
+    // explicitly: the pair is only claimed for the files that really exist.
+    const afterFiles = await listFindingFiles(project.id, flow.code, "despues");
+    const findingEvidence = findingEvidenceFrom({
+      targets: evidenceTargets,
+      before: flow.steps,
+      after: verified.steps,
+      flowId: flow.id,
+      afterCaptured: (target) =>
+        afterFiles.has(findingFileName(flow.code, target.stepId, target.viewport, "despues")),
+    });
 
     const [updatedFlow] = await db
       .update(qaFlows)
@@ -177,6 +208,15 @@ export async function POST(request: Request) {
       .where(eq(projects.id, project.id));
 
     // Persist exact token audit & diff history
+    // A patch that fixed some findings while others remain is not a failure:
+    // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
+    const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
+    const repairStatus =
+      verified.status === "OK" && result.patches.length > 0
+        ? "verified"
+        : result.patches.length > 0 && resolvedTargets > 0
+          ? "partial"
+          : "failed";
     const [savedRun] = await db
       .insert(repairRuns)
       .values({
@@ -186,7 +226,7 @@ export async function POST(request: Request) {
         flowName: flow.name,
         provider: result.provider,
         model: result.model,
-        status: verified.status === "OK" && result.patches.length > 0 ? "verified" : "failed",
+        status: repairStatus,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
         totalTokens: result.totalTokens,
@@ -200,11 +240,19 @@ export async function POST(request: Request) {
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
         beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,
+        // A partial fix still produced an after frame: the verdict is about the
+        // whole flow, the frame is evidence about this patch. Hiding it because
+        // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
         afterSnapshotUrl:
-          verified.status === "OK"
+          repairStatus !== "failed" && verified.engine === "playwright"
             ? result.afterSnapshotUrl ?? `/api/snapshots/${flow.id}/after.png`
             : null,
-        pixelDiffPercent: verified.status === "OK" ? result.pixelDiffPercent ?? null : null,
+        pixelDiffPercent:
+          repairStatus !== "failed" && verified.engine === "playwright"
+            ? // The agent skips the synthetic diff on a real run; the final
+              // verification already measured the frame difference.
+              result.pixelDiffPercent ?? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? null
+            : null,
       })
       .returning();
 
@@ -215,10 +263,16 @@ export async function POST(request: Request) {
     // Persist it with the flow: the repair history cannot hold it, and the panel
     // has to survive a refresh instead of depending on the request that ran it.
     let finalFlow = updatedFlow;
-    if (probeRecheck) {
+    if (probeRecheck || findingEvidence.length > 0) {
       const [stored] = await db
         .update(qaFlows)
-        .set({ diagnostics: { ...updatedFlow.diagnostics, probeRecheck } })
+        .set({
+          diagnostics: {
+            ...updatedFlow.diagnostics,
+            ...(probeRecheck ? { probeRecheck } : {}),
+            ...(findingEvidence.length > 0 ? { findingEvidence } : {}),
+          },
+        })
         .where(eq(qaFlows.id, flow.id))
         .returning();
       finalFlow = stored ?? updatedFlow;
@@ -231,6 +285,7 @@ export async function POST(request: Request) {
       verifiedBy: verified.engine,
       verifiedAfter: verified.status,
       probeRecheck,
+      findingEvidence,
       fallbackVerificationReason: verified.fallbackReason ?? null,
     });
   } catch (error) {
@@ -239,5 +294,47 @@ export async function POST(request: Request) {
       { error: "Error ejecutando el agente reparador de Capa 3." },
       { status: 500 }
     );
+  }
+}
+
+/**
+ * Copies every current crop of a flow to its `-antes` or `-despues` sibling.
+ * Already-suffixed files are skipped so running a repair twice does not build
+ * `-antes-antes`. A missing folder is not an error: discovery may have produced
+ * no findings at all.
+ */
+async function copyFindingPhase(
+  projectId: number,
+  flowCode: string,
+  phase: "antes" | "despues"
+): Promise<void> {
+  const directory = findingsDirectory(projectId);
+  let entries: string[];
+  try {
+    entries = await readdir(directory);
+  } catch {
+    return;
+  }
+  const prefix = `${flowCode.toLowerCase()}-`;
+  for (const name of entries) {
+    if (!name.startsWith(prefix) || !name.endsWith(".png")) continue;
+    if (name.endsWith("-antes.png") || name.endsWith("-despues.png")) continue;
+    const target = path.join(directory, `${name.slice(0, -4)}-${phase}.png`);
+    await copyFile(path.join(directory, name), target).catch(() => undefined);
+  }
+}
+
+/** File names on disk for one phase of a flow's findings. */
+async function listFindingFiles(
+  projectId: number,
+  flowCode: string,
+  phase: "antes" | "despues"
+): Promise<Set<string>> {
+  try {
+    const entries = await readdir(findingsDirectory(projectId));
+    const prefix = `${flowCode.toLowerCase()}-`;
+    return new Set(entries.filter((name) => name.startsWith(prefix) && name.endsWith(`-${phase}.png`)));
+  } catch {
+    return new Set();
   }
 }

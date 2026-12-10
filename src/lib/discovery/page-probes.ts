@@ -184,6 +184,11 @@ export function readClippedText(args: { containers: string[]; cap: number }): Cl
       const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
       if (style.overflowX === "auto" || style.overflowX === "scroll") continue;
+      // An ellipsis is truncation that announces itself: the user sees the text
+      // was cut. Demanding the agent undo a legitimate design is not a finding.
+      if (style.textOverflow === "ellipsis" && (style.overflowX === "hidden" || style.overflowX === "clip")) {
+        continue;
+      }
       const excess = element.scrollWidth - element.clientWidth;
       if (excess <= 1) continue;
       const rect = (element as HTMLElement).getBoundingClientRect();

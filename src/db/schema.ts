@@ -37,19 +37,55 @@ export interface StepMeasurement {
   axeSkipped?: boolean;
 }
 
-export type ProbeKind = "hover" | "scroll" | "click" | "tab" | "focus" | "text";
-export type ProbeSource =
-  | "css-hover"
-  | "source-hover"
-  | "scroll-container"
-  | "disclosure"
-  | "document-scroll"
-  | "residual-button"
-  | "keyboard-tab"
-  | "covered-control"
-  | "unreachable-control"
-  | "clipped-text";
-export type SkipReason = "touch" | "absent" | "not-safe" | "budget" | "repeat" | "not-applicable" | "navigation";
+/**
+ * The vocabularies live in arrays so the TypeScript union and the Zod schema that
+ * validates a PATCH are built from the same list. They drifted once: the route
+ * rejected every flow with a discovered `inspect` step, which the UI showed as a
+ * red toast on "Guardar y verificar".
+ */
+export const FLOW_ACTIONS = [
+  "goto",
+  "fill",
+  "click",
+  "select",
+  "hover",
+  "scroll",
+  "press",
+  "assert_text",
+  "assert_network",
+  "assert_visual",
+  "inspect",
+  "discover",
+] as const;
+export type FlowAction = (typeof FLOW_ACTIONS)[number];
+
+export const PROBE_KINDS = ["hover", "scroll", "click", "tab", "focus", "text"] as const;
+export type ProbeKind = (typeof PROBE_KINDS)[number];
+
+export const PROBE_SOURCES = [
+  "css-hover",
+  "source-hover",
+  "scroll-container",
+  "disclosure",
+  "document-scroll",
+  "residual-button",
+  "keyboard-tab",
+  "covered-control",
+  "unreachable-control",
+  "clipped-text",
+] as const;
+export type ProbeSource = (typeof PROBE_SOURCES)[number];
+
+export const SKIP_REASONS = [
+  "touch",
+  "absent",
+  "not-safe",
+  "budget",
+  "repeat",
+  "not-applicable",
+  "navigation",
+] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
 
 export interface ProbeMeta {
   kind: ProbeKind;
@@ -59,6 +95,12 @@ export interface ProbeMeta {
 /** What the discovery pass did and, more importantly, what it left out. */
 export interface DiscoveryItem {
   selector: string;
+  /**
+   * Id of the flow step this item came from. The evidence capture names its
+   * files after it, so the panel can ask for "the image of this finding".
+   * Optional because rows stored before the field existed do not carry it.
+   */
+  stepId?: string;
   kind: ProbeKind;
   source: ProbeSource;
   viewport: "desktop" | "mobile";
@@ -72,6 +114,8 @@ export interface DiscoveryItem {
     | "not-applicable"
     | "navigation"
     | "repeat";
+  /** True when the step behind this row ended in ADVERTENCIA or FALLIDO. */
+  finding?: boolean;
   note?: string;
   offenderSelector?: string | null;
   filePath?: string | null;
@@ -91,19 +135,7 @@ export interface DiscoveryReport {
 export interface FlowStep {
   id: string;
   order: number;
-  action:
-    | "goto"
-    | "fill"
-    | "click"
-    | "select"
-    | "hover"
-    | "scroll"
-    | "press"
-    | "assert_text"
-    | "assert_network"
-    | "assert_visual"
-    | "inspect"
-    | "discover";
+  action: FlowAction;
   selector: string;
   selectorStrategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "url" | "css";
   label: string;
@@ -228,6 +260,18 @@ export interface FlowDiagnostics {
   mobileAudit?: MobileAuditResult;
   visualEvidence?: VisualEvidence;
   heuristicNotes?: string;
+  /**
+   * Controls under the 24px tap-target minimum, with the element that failed
+   * and its source line. A count alone gives the repair agent nothing to aim at.
+   */
+  tapTargetOffenders?: Array<{
+    selector: string;
+    widthPx: number;
+    heightPx: number;
+    tag: string;
+    filePath?: string;
+    line?: number;
+  }>;
   discovery?: DiscoveryReport;
   /**
    * Stage 4: the probe a repair aimed at, measured again by the verification.
@@ -235,6 +279,26 @@ export interface FlowDiagnostics {
    * panel must survive a refresh, not only the request that produced it.
    */
   probeRecheck?: ProbeRecheck | null;
+  /**
+   * Visual proof of every finding a repair aimed at: the same region of the
+   * page before and after the patch. A visual change has to be seen, not only
+   * described by a number.
+   */
+  findingEvidence?: FindingEvidence[];
+}
+
+/** One finding, as the page looked before and after the repair. */
+export interface FindingEvidence {
+  stepId: string;
+  viewport: "desktop" | "mobile";
+  label: string;
+  selector: string;
+  beforeUrl: string;
+  afterUrl: string | null;
+  beforeStatus: FlowStep["status"];
+  afterStatus: FlowStep["status"] | "absent";
+  /** The finding no longer reproduces after the patch. */
+  resolved?: boolean;
 }
 
 /** The probe that motivated a repair, re-measured on the persisted flow. */
@@ -242,12 +306,18 @@ export interface ProbeRecheck {
   stepId: string;
   selector: string;
   kind: string;
+  viewport: "desktop" | "mobile";
   beforeStatus: FlowStep["status"];
   afterStatus: FlowStep["status"] | "absent";
   beforeOverflowPx: number;
   afterOverflowPx: number;
-  /** False when the probe disappeared: a missing probe proves nothing. */
+  /**
+   * False when the probe disappeared: a missing probe proves nothing. True when
+   * it ran OK or when it stopped reproducing the finding.
+   */
   resolved: boolean;
+  /** The new pass did not produce the probe: the defect is gone, not skipped. */
+  notReproduced?: boolean;
 }
 
 export interface RepairToolCall {
@@ -312,11 +382,11 @@ export const projects = pgTable("projects", {
     .default("chrome-headless-shell 134 · Playwright + @axe-core"),
   totalFiles: integer("total_files").notNull().default(0),
   totalRepoTokens: integer("total_repo_tokens").notNull().default(0),
-  lastMappedAt: timestamp("last_mapped_at").notNull().defaultNow(),
+  lastMappedAt: timestamp("last_mapped_at", { withTimezone: true }).notNull().defaultNow(),
   mapDurationMs: integer("map_duration_ms").notNull().default(0),
   mapperTokensUsed: integer("mapper_tokens_used").notNull().default(0),
   status: text("status").notNull().default("needs_repair"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const projectFiles = pgTable("project_files", {
@@ -336,7 +406,7 @@ export const projectFiles = pgTable("project_files", {
     .notNull()
     .default([]),
   isPatched: boolean("is_patched").notNull().default(false),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const qaFlows = pgTable("qa_flows", {
@@ -356,8 +426,8 @@ export const qaFlows = pgTable("qa_flows", {
   diagnostics: jsonb("diagnostics").$type<FlowDiagnostics>().notNull(),
   involvedFiles: jsonb("involved_files").$type<string[]>().notNull().default([]),
   estimatedRepairTokens: integer("estimated_repair_tokens").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const repairRuns = pgTable("repair_runs", {
@@ -388,7 +458,7 @@ export const repairRuns = pgTable("repair_runs", {
   beforeSnapshotUrl: text("before_snapshot_url"),
   afterSnapshotUrl: text("after_snapshot_url"),
   pixelDiffPercent: real("pixel_diff_percent"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const improvementSuggestions = pgTable("improvement_suggestions", {
@@ -412,8 +482,8 @@ export const improvementSuggestions = pgTable("improvement_suggestions", {
   provider: text("provider").notNull().default("groq-advisor-local"),
   model: text("model").notNull().default("llama-3.3-70b-versatile"),
   tokensUsed: integer("tokens_used").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const auditTasks = pgTable("audit_tasks", {
@@ -428,7 +498,7 @@ export const auditTasks = pgTable("audit_tasks", {
   effort: text("effort").notNull().default("2 días"),
   completed: boolean("completed").notNull().default(false),
   notes: text("notes").notNull().default(""),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type ProjectRecord = typeof projects.$inferSelect;

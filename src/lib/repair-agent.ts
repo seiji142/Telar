@@ -58,6 +58,19 @@ export interface RepairVerification {
   engine: VerificationEngine;
   summary: string;
   durationMs: number;
+  /**
+   * Findings the verification still measures. The agent gets them back after
+   * each check so it cannot call the work done with targets still open.
+   */
+  pending?: RepairTarget[];
+}
+
+/** One thing a repair must close, with where it was measured. */
+export interface RepairTarget {
+  label: string;
+  selector: string;
+  filePath?: string;
+  line?: number;
 }
 
 /**
@@ -154,7 +167,82 @@ function groqFetch(key: string, body: string): Promise<Response> {
   });
 }
 
-function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
+/**
+ * What the model is told after a check that still finds defects. The list comes
+ * from the verification, not from the model's own summary, and each target
+ * carries its current fragment: after a patch the old one is stale, and asking
+ * the model to read again is how it ran out of turns.
+ */
+function pendingPrompt(pending: RepairTarget[], files: ProjectFileRecord[]): string {
+  const list = pending
+    .map((target) => {
+      const where = target.filePath
+        ? ` · ${target.filePath}${target.line ? `:${target.line}` : ""}`
+        : "";
+      const fragment = sourceFragment(files, target.filePath, target.line);
+      const block = fragment ? `\n  fragmento actual:\n${fragment}` : "";
+      return `- ${target.label} (${target.selector}${where})${block}`;
+    })
+    .join("\n");
+  return `La verificación sigue con ${pending.length} hallazgo(s) pendiente(s):\n${list}\nAplicá el parche sobre ese fragmento sin volver a leer, y que el bloque \`search\` incluya el selector del hallazgo. Si de verdad no se puede tocar, explicá por qué. No cierres el trabajo.`;
+}
+
+/**
+ * The lines around a finding, so the agent can patch without spending a turn
+ * on a read. Reading whole files was eating the whole turn budget.
+ */
+function sourceFragment(
+  files: ProjectFileRecord[],
+  filePath: string | null | undefined,
+  line: number | null | undefined,
+  radius = 8
+): string | undefined {
+  if (!filePath || !line || line < 1) return undefined;
+  const file = files.find((candidate) => candidate.filePath === filePath);
+  if (!file) return undefined;
+  const lines = file.content.split("\n");
+  const from = Math.max(0, line - 1 - radius);
+  const to = Math.min(lines.length, line + radius);
+  return lines.slice(from, to).join("\n");
+}
+
+function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRecord[]): string {
+  // The per-probe findings carry the offender and the file:line that has to
+  // change. Without them the agent only sees flow-level diagnostics, and a
+  // covered control or a clipped text (no overflow) leaves it with no target.
+  const seen = new Set<string>();
+  const hallazgos = (flow.diagnostics.discovery?.items ?? [])
+    // `finding` is the flag written by the current discovery pass; older rows
+    // predate it, so a measured offender is the honest fallback.
+    .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
+    .filter((item) => {
+      // Desktop and mobile report the same probe: the target is the selector.
+      const key = `${item.kind}:${item.selector}:${item.offenderSelector ?? ""}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 6)
+    .map((item) => ({
+      viewport: item.viewport,
+      tipo: item.kind,
+      selector: item.selector,
+      offender: item.offenderSelector ?? undefined,
+      archivo: item.filePath ?? undefined,
+      linea: item.line ?? undefined,
+      fragmento: sourceFragment(files, item.filePath, item.line),
+      nota: item.note ?? undefined,
+    }));
+  // The mobile audit used to travel as a count ("1 elemento < 24px"), which
+  // gives the agent nothing to patch. The offenders carry selector and source.
+  const auditoria = (flow.diagnostics.tapTargetOffenders ?? []).slice(0, 3).map((target) => ({
+    selector: target.selector,
+    medida: `${target.widthPx}×${target.heightPx}px`,
+    minimo: "24×24px (WCAG 2.5.8)",
+    archivo: target.filePath ?? undefined,
+    linea: target.line ?? undefined,
+    fragmento: sourceFragment(files, target.filePath, target.line),
+  }));
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -168,6 +256,8 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord): string {
       consola: flow.diagnostics.consoleErrors,
       red: flow.diagnostics.networkEvents.filter((e) => e.status >= 400 || e.payloadPreview),
       visual: flow.diagnostics.visualIssue || undefined,
+      hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
+      auditoria: auditoria.length > 0 ? auditoria : undefined,
     },
   };
   return JSON.stringify(payload, null, 2);
@@ -361,7 +451,7 @@ export async function runSurgicalRepair(params: {
   const workingFiles = files.map((f) => ({ ...f }));
   const allowedSet = new Set(flow.involvedFiles);
   if (flow.diagnostics?.rootFile) allowedSet.add(flow.diagnostics.rootFile);
-  const compactDiag = buildCompactDiagnosticPayload(flow);
+  const compactDiag = buildCompactDiagnosticPayload(flow, files);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 12000);
 
   // Kept outside the try so a failure mid-conversation can still report what
@@ -372,12 +462,18 @@ export async function runSurgicalRepair(params: {
   const patches: RepairPatch[] = [];
   const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
   let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
+  let latestPending: RepairTarget[] = [];
+  let nudgedToPatch = false;
+  // The payload already carries a fragment per target. The first runs spent
+  // most turns re-reading the same files and never reached the last finding.
+  let readCalls = 0;
+  const MAX_READ_CALLS = 6;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes únicamente el diagnóstico de un flujo fallido y los archivos involucrados. Empieza por `diagnostico.archivoRaiz`: es el archivo donde se midió el defecto. Los demás archivos permitidos son contexto, y un archivo que la app no importa no puede causar el defecto aunque contenga el mismo patrón. Usa `read_file` para leerlo, `apply_surgical_patch` con búsqueda y reemplazo exactos mínimos, y luego `run_deterministic_mapper` para verificar en un navegador real. Si la verificación no pasa a OK, corrige el parche; no des el trabajo por terminado. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -415,7 +511,7 @@ export async function runSurgicalRepair(params: {
       let previousCompletionTokens = 0;
       const MAX_TOTAL_WAIT_MS = 180_000;
 
-      for (let turn = 0; turn < 8; turn++) {
+      for (let turn = 0; turn < 14; turn++) {
         const pruned = pruneToolOutputs(messages, promptBudget);
         if (pruned.prunedCount > 0) {
           messages.splice(0, messages.length, ...pruned.messages);
@@ -514,6 +610,15 @@ export async function runSurgicalRepair(params: {
 
             if (fnName === "read_file") {
               const fp = String(args.file_path || "");
+              if (readCalls >= MAX_READ_CALLS) {
+                toolOutput = JSON.stringify({
+                  ok: false,
+                  error:
+                    "Lectura bloqueada: el diagnóstico ya trae el fragmento de cada hallazgo. Aplicá apply_surgical_patch con ese bloque; si falta un tramo exacto, pedilo en una sola lectura más.",
+                });
+                resultSummary = "Lectura bloqueada: usá el fragmento del diagnóstico";
+              } else {
+              readCalls += 1;
               const found = workingFiles.find((f) => f.filePath === fp && allowedSet.has(f.filePath));
               if (!found) {
                 toolOutput = JSON.stringify({ error: "Archivo fuera del alcance permitido para minimizar tokens." });
@@ -561,6 +666,7 @@ export async function runSurgicalRepair(params: {
                     (window.truncated ? " (recortado al presupuesto)" : "")
                   : `Leídas líneas ${window.startLine}-${window.endLine} de ${window.totalLines} en ${fp}` +
                     (window.truncated ? " (recortado al presupuesto)" : "");
+              }
               }
             } else if (fnName === "apply_surgical_patch") {
               const fp = String(args.file_path || "");
@@ -614,11 +720,13 @@ export async function runSurgicalRepair(params: {
             } else if (fnName === "run_deterministic_mapper") {
               const verification = await verifyWithHooks(hooks, flow, workingFiles);
               latestStatus = verification.status;
+              latestPending = verification.pending ?? [];
               toolOutput = JSON.stringify({
                 flow: flow.code,
                 status: verification.status,
                 summary: verification.summary,
                 engine: verification.engine,
+                pendientes: latestPending,
                 mapperTokens: 0,
               });
               resultSummary = `Re-verificación ${verification.engine === "playwright" ? "en Chromium real" : "heurística"} → ${verification.status}`;
@@ -648,7 +756,30 @@ export async function runSurgicalRepair(params: {
               content: toolOutput,
             });
           }
+
+          // A check that still measures findings cannot be the end of the work:
+          // the list comes from the verification, not from the model's summary.
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
+          }
+
+          // Reading forever is a failure mode of its own: the first run spent
+          // all eight turns on read_file and applied nothing.
+          if (!nudgedToPatch && patches.length === 0 && turn >= 2) {
+            messages.push({
+              role: "user",
+              content:
+                "Ya leíste suficiente. Aplicá ahora el primer `apply_surgical_patch` con el bloque exacto que ya viste; si no coincide, pedí solo las líneas exactas que faltan.",
+            });
+            nudgedToPatch = true;
+          }
         } else {
+          // The model may want to stop after two patches; if targets are still
+          // open, hand the list back and give it another turn.
+          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
+            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
+            continue;
+          }
           finalSummary = String(msg.content || "").trim();
           break;
         }

@@ -21,7 +21,10 @@ param(
   [switch]$Status,
   [switch]$Rebuild,
   [switch]$NoMap,
-  [switch]$SkipDemo
+  [switch]$SkipDemo,
+  # No crea ni mapea los proyectos de fixture: la app y los servidores quedan
+  # arriba y el humano conecta la carpeta como en un uso real.
+  [switch]$NoProjects
 )
 
 # Native commands (node, npm) write progress to stderr: with "Stop" PowerShell
@@ -32,6 +35,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $statePath = Join-Path $root ".qa-env.json"
 $appPort = 3110
 $demoPort = 3200
+$dbPort = 5432
 $fixtures = @(
   @{ name = "interacciones"; port = 3314 },
   @{ name = "teclado-tapado"; port = 3316 },
@@ -76,6 +80,15 @@ function Wait-Health([string]$url, [int]$timeoutSeconds) {
   return $false
 }
 
+function Wait-Port([int]$port, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-Port $port) { return $true }
+    Start-Sleep -Milliseconds 500
+  }
+  return $false
+}
+
 function Stop-Env($state) {
   $stopped = 0
   foreach ($pidValue in @($state.pids)) {
@@ -88,6 +101,7 @@ function Stop-Env($state) {
 }
 
 function Show-Status($state) {
+  Write-Host "Postgres   :$dbPort  -> $(Get-PortOwner $dbPort)"
   Write-Host "App        :$appPort  -> $(Get-PortOwner $appPort)"
   foreach ($fixture in $fixtures) { Write-Host "Fixture $(($fixture.name).PadRight(14)) :$($fixture.port) -> $(Get-PortOwner $fixture.port)" }
   Write-Host "Demo       :$demoPort  -> $(Get-PortOwner $demoPort)"
@@ -137,6 +151,21 @@ function Start-Node([string]$workdir, [string[]]$arguments, [string]$label) {
 
 # --- Procesos ------------------------------------------------------------
 Write-Host "Levantando el entorno..." -ForegroundColor Cyan
+
+# The app cannot answer /api/health without its database, and requiring a
+# second terminal for `npm run db` was the ceremony this script exists to kill.
+# A Postgres already listening is reused: it may be another session's.
+if (-not (Test-Port $dbPort)) {
+  Start-Node $root @("scripts/dev-db.mjs") "db embedded-postgres :$dbPort" | Out-Null
+  if (-not (Wait-Port $dbPort 45)) {
+    Write-Host "ROJO: Postgres no respondió en :$dbPort." -ForegroundColor Red
+    foreach ($pidValue in $pids) { Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue }
+    exit 1
+  }
+} else {
+  Write-Host "  db: :$dbPort ya estaba arriba, se reutiliza" -ForegroundColor DarkGray
+}
+
 Start-Node $root @("node_modules/next/dist/bin/next", "start", "-p", "$appPort") "app next start :$appPort" | Out-Null
 
 foreach ($fixture in $fixtures) {
@@ -162,6 +191,18 @@ if (-not (Wait-Health "http://127.0.0.1:$appPort/api/health" 60)) {
 Write-Host "App lista." -ForegroundColor Green
 
 # --- Proyectos de fixture ------------------------------------------------
+if ($NoProjects) {
+  Write-Host ""
+  Write-Host "Entorno listo sin proyectos precargados. Conectá la carpeta en la app:" -ForegroundColor Green
+  Write-Host "  http://127.0.0.1:$appPort"
+  foreach ($fixture in $fixtures) {
+    Write-Host ("  {0,-18} carpeta {1}  ·  baseUrl http://127.0.0.1:{2}" -f $fixture.name, (Join-Path $root "tests\fixtures\$($fixture.name)"), $fixture.port)
+  }
+  Write-Host ""
+  Write-Host "Para bajar todo: .\scripts\qa-env.ps1 -Stop" -ForegroundColor DarkGray
+  return
+}
+
 function Find-ProjectId([string]$name) {
   $projects = (Invoke-RestMethod -Uri "http://127.0.0.1:$appPort/api/projects" -TimeoutSec 30).projects
   $match = $projects | Where-Object { $_.name -eq $name } | Select-Object -First 1

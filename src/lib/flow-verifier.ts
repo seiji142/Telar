@@ -6,6 +6,7 @@ import type {
 } from "@/db/schema";
 import { isBrowserAvailable } from "@/lib/browser";
 import { evaluateFlowDeterministically } from "@/lib/mapper-engine";
+import type { EvidenceTarget } from "@/lib/discovery/evidence";
 import { runFlowWithPlaywright } from "@/lib/playwright-runner";
 
 export type VerificationEngine = "playwright" | "heuristic";
@@ -48,6 +49,8 @@ export interface VerifyFlowParams {
   baseUrl: string;
   useFixtureRules: boolean;
   diffInfo?: { pixelDiffPercent: number; changedPixels: number };
+  /** Findings from before a repair: photographed again even if now resolved. */
+  evidenceTargets?: EvidenceTarget[];
 }
 
 /**
@@ -78,6 +81,7 @@ export async function verifyFlow(params: VerifyFlowParams): Promise<Verification
       projectId: params.projectId,
       baseUrl: params.baseUrl,
       files: params.files,
+      evidenceTargets: params.evidenceTargets,
     });
     return { engine: "playwright", ...result };
   } catch (error) {

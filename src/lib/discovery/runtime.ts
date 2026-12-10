@@ -761,10 +761,12 @@ function itemFrom(step: FlowStep, viewport: "desktop" | "mobile"): DiscoveryItem
   const outcome = discoveryOutcome(step);
   return {
     selector: step.selector,
+    stepId: step.id,
     kind: step.probe?.kind ?? "hover",
     source: step.probe?.source ?? "css-hover",
     viewport,
     outcome,
+    finding: step.status === "ADVERTENCIA" || step.status === "FALLIDO",
     ...(step.matchNote ? { note: step.matchNote } : {}),
     offenderSelector: step.measurement?.offenderSelector ?? null,
   };

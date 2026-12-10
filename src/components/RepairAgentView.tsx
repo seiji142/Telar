@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
+import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 import {
   GROQ_MODELS,
@@ -85,6 +86,37 @@ export function RepairAgentView({
   const selectedFilesDetail = selectedFlow
     ? files.filter((f) => selectedFlow.involvedFiles.includes(f.filePath))
     : [];
+
+  // What the agent will aim at: each discovery finding with its selector, the
+  // offender and the file:line. The flow summary alone ("1 mobile alert") made
+  // it look like that was the only defect worth repairing.
+  const repairTargets = [
+    ...(selectedFlow?.diagnostics.discovery?.items ?? [])
+      .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
+      .map((item) => {
+        const step = selectedFlow?.steps.find((candidate) => candidate.id === item.stepId);
+        return {
+          stepId: item.stepId ?? item.selector,
+          viewport: item.viewport,
+          label: step?.label ?? item.selector,
+          selector: item.selector,
+          offender: item.offenderSelector ?? null,
+          filePath: item.filePath ?? null,
+          line: item.line ?? null,
+        };
+      }),
+    // The mobile audit used to travel as a bare count; the offender now carries
+    // the element, so the agent (and this list) have something to aim at.
+    ...(selectedFlow?.diagnostics.tapTargetOffenders ?? []).map((target) => ({
+      stepId: `tap-${target.selector}`,
+      viewport: "mobile" as const,
+      label: `Tap target ${target.selector} (${target.widthPx}×${target.heightPx}px)`,
+      selector: target.selector,
+      offender: null,
+      filePath: target.filePath ?? null,
+      line: target.line ?? null,
+    })),
+  ];
 
   const estimatedTokens = selectedFlow?.estimatedRepairTokens ?? 0;
   const repoBaseline = Math.max(project.totalRepoTokens, 12000);
@@ -316,6 +348,42 @@ export function RepairAgentView({
                 <p className="text-xs text-slate-400 leading-relaxed">
                   {selectedFlow.diagnostics.summary}
                 </p>
+
+                {repairTargets.length > 0 && (
+                  <div className="rounded-md border border-amber-500/25 bg-amber-500/[0.05] px-3 py-2">
+                    <p className="font-mono text-[10px] uppercase tracking-wide text-amber-300/90">
+                      Qué se va a reparar
+                    </p>
+                    <ul className="mt-1.5 space-y-1">
+                      {repairTargets.map((target) => (
+                        <li
+                          key={`${target.stepId}:${target.viewport}`}
+                          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-slate-300"
+                        >
+                          <span className="font-medium">{target.label}</span>
+                          <code className="font-mono text-[10px] text-emerald-300/90">{target.selector}</code>
+                          {target.offender && target.offender !== target.selector && (
+                            <span className="font-mono text-[10px] text-slate-500">
+                              tapado por {target.offender}
+                            </span>
+                          )}
+                          {target.filePath && (
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {target.filePath}
+                              {target.line ? `:${target.line}` : ""}
+                            </span>
+                          )}
+                          <span className="font-mono text-[9px] uppercase text-slate-600">
+                            {target.viewport}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[10px] text-slate-500">
+                      El agente recibe estos blancos con selector, offender y archivo:línea, no solo el resumen.
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-4 text-xs text-emerald-100">
@@ -426,20 +494,29 @@ export function RepairAgentView({
                         Probe re-medido
                       </span>
                       <p className="mt-1 font-mono text-[11px]">
-                        {probeRecheck.selector} · {probeRecheck.beforeOverflowPx}px → {probeRecheck.afterOverflowPx}px
+                        {probeRecheck.selector} · {probeRecheck.viewport} · {probeRecheck.beforeOverflowPx}px →{" "}
+                        {probeRecheck.afterOverflowPx}px
                       </p>
                       <p className="mt-0.5 text-[11px]">
                         {probeRecheck.resolved
-                          ? "El defecto que el probe mide quedó resuelto."
+                          ? probeRecheck.notReproduced
+                            ? "El probe ya no reproduce el hallazgo: el defecto no está en la página."
+                            : "El defecto que el probe mide quedó resuelto."
                           : probeRecheck.afterStatus === "absent"
                             ? "El probe ya no está en el flujo: el parche no prueba nada sobre él."
                             : "El probe sigue fallando: el parche no tocó el defecto que mide."}
                       </p>
                     </div>
                   )}
+                  {(displayedFlow?.diagnostics.findingEvidence?.length ?? 0) > 0 && (
+                    <p className="mt-2 text-[11px] text-slate-400">
+                      La evidencia antes/después de cada hallazgo está en{" "}
+                      <span className="font-medium text-slate-200">Mapeador → UI · PNG</span>.
+                    </p>
+                  )}
                 </div>
 
-                {displayedRepair.status === "verified" && displayedRepair.patches.length > 0 && (
+                {displayedRepair.status !== "failed" && displayedRepair.patches.length > 0 && (
                   <button
                     onClick={() => handleRollback(displayedRepair.id)}
                     disabled={revertingId === displayedRepair.id}
@@ -517,17 +594,27 @@ export function RepairAgentView({
                   flowCode={displayedRepair.flowCode}
                   beforeUrl={displayedRepair.beforeSnapshotUrl}
                   afterUrl={
-                    displayedRepair.status === "verified"
+                    displayedRepair.status !== "failed"
                       ? displayedRepair.afterSnapshotUrl ?? null
                       : null
                   }
                   pixelDiffPercent={
-                    displayedRepair.status === "verified"
+                    displayedRepair.status !== "failed"
                       ? displayedRepair.pixelDiffPercent ?? null
                       : null
                   }
                   captionBefore="Estado capturado por Playwright al detectar el issue."
                   captionAfter="Estado verificado tras aplicar el parche y re-ejecutar Desktop + Mobile + @axe-core (0 tokens)."
+                />
+              )}
+
+              {displayedFlow && (displayedFlow.diagnostics.findingEvidence?.length ?? 0) > 0 && (
+                <FindingEvidenceGallery
+                  flowId={displayedFlow.id}
+                  steps={displayedFlow.steps}
+                  items={displayedFlow.diagnostics.discovery?.items ?? []}
+                  evidence={displayedFlow.diagnostics.findingEvidence ?? []}
+                  title="Qué cambió este parche"
                 />
               )}
 

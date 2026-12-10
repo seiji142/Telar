@@ -19,6 +19,46 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-10 — El reparador recibe el checklist completo y no cierra con pendientes
+
+- **Cambió:** la auditoría móvil ahora nombra el control que mide menos de 24 px (`#safe`, 83×21 px, `style.css:40`) en vez de solo contarlo. Cada hallazgo y cada control de auditoría viaja con un `fragmento` de las líneas alrededor del defecto. El prompt trata `hallazgos` como checklist y el loop devuelve los pendientes medidos después de cada verificación, hasta que se resuelvan o el modelo explique por qué no puede. También se excluye `text-overflow: ellipsis` del probe de texto recortado: truncar avisando no es el corte silencioso que el probe busca.
+- **Por qué:** el humano preguntó por qué el agente dejó pendientes dos defectos que el diagnóstico ya conocía. La traza mostró 9 `read_file`, dos parches y un corte con `ADVERTENCIA`; el tap target viajaba como "1 elemento < 24px", sin selector, y el prompt anclaba en `archivoRaiz`, que para estos hallazgos está vacío.
+- **Fix:** `tapTargetOffenders` en la geometría y en el diagnóstico, `auditoria` + `fragmento` en el payload, prompt de checklist, `pendingPrompt` y nudge tras dos turnos sin parche, tope de turnos 8→10, exclusión de elipsis en `readClippedText`.
+- **Medido:** reparación real (5 parches, 143 s): `#buy`, `.clipped`, `[data-testid="skipped"]` y `#safe` recibieron parche; `tapTargetOffenders` quedó vacío. El `.clipped` siguió `ADVERTENCIA` con `overflow:auto` y con elipsis; la elipsis pasa ahora por el probe (test de DOM nuevo). 149 tests.
+- **REPLAN:** el estado del run sigue siendo `partial` mientras quede un hallazgo real; no se fuerza `verified`.
+
+### 2026-12-10 — El entorno de verificación levanta también la base
+
+- **Cambió:** `scripts/qa-env.ps1` arranca el Postgres embebido cuando `:5432` no está escuchando, espera el puerto y lo anota entre sus PIDs; si ya está arriba, lo reutiliza y `-Stop` no lo baja.
+- **Por qué:** el pedido original era "un comando y un link". Con la base aparte, cada prueba empezaba con una terminal extra (`npm run db`) que además moría cuando se reiniciaba el servidor.
+- **Fix:** bloque de base antes de la app en `qa-env.ps1`, helper `Wait-Port`, `-Status` muestra `:5432`.
+- **Medido:** con todo abajo, `.\scripts\qa-env.ps1 -NoProjects` levantó 6 procesos (db incluida), la app respondió `health=true` y el puerto quedó escuchando. 143 tests.
+- **REPLAN:** nada pendiente; el resto del entorno no cambió.
+
+### 2026-12-02 — "Inicio y fin de la corrida" no es "antes y después de reparar"
+
+- **Cambió:** el par de capturas de nivel flujo ahora se llama `inicio`/`fin` en disco y "Inicio y fin de la corrida" en pantalla. El par `antes`/`después` queda reservado para la evidencia de una reparación, en la galería por hallazgo.
+- **Por qué:** el humano leyó "después" como "el estado esperado tras reparar". No lo era: `inicio` es la página al llegar y `fin` es cómo la dejaron los pasos del flujo, con el peor probe todavía activo. Los dos pares compartían palabras y parecían lo mismo.
+- **Fix:** `screenFileName` con fases `inicio|fin`, las dos capturas del runner, la preservación previa a reparar y la ruta de snapshots. `ScreenshotCompare` acepta `heading`, `labelBefore` y `labelAfter`; el caso de reparación conserva "antes/después".
+- **Medido:** mapeo del fixture → `flw-01-inicio.png` y `flw-01-fin.png` en disco, cabecera "Inicio y fin de la corrida" y nombres `1. flw-01-inicio.png` / `2. flw-01-fin.png` en pantalla. 143 tests, lint 0 errores, build limpio.
+- **REPLAN:** las capturas viejas con nombre `-antes` no se migran; se regeneran en la próxima corrida y, mientras tanto, la ruta cae al PNG sintético como antes.
+
+### 2026-12-02 — Evidencia visual por hallazgo, no solo por flujo
+
+- **Cambió:** cada hallazgo del descubrimiento tiene su propio recorte real de la página (el elemento y, si lo tapa algo, también el offender), uno por viewport. Al reparar se conserva el recorte previo y se captura el posterior, y el par antes/después se ve en la galería de la pestaña **UI · PNG** (agrupada por viewport) y en el panel del Reparador. Además, los hallazgos viajan al reparador dentro de `diagnostico.hallazgos` con selector, offender y `archivo:línea`.
+- **Por qué:** el humano lo pidió al revisar: "si afecta lo visual debe verse eso de todo cambio que se proponga hacer". Antes había dos PNG por flujo, y "Reparar con IA" solo veía diagnóstico de nivel flujo: un control tapado o un texto recortado (sin overflow) lo dejaban sin blanco y contestaba "No se encontró parche automático".
+- **Fix:** `src/lib/discovery/evidence.ts` (blancos, URLs y emparejado por `id`+viewport), `captureFindingEvidence` en `playwright-runner.ts`, `diagnostics.findingEvidence` persistido por la ruta de reparación, `/api/snapshots/:id/:fase.png?step=...` para servir el recorte, y `FindingEvidenceGallery.tsx` en la pestaña UI · PNG.
+- **Medido:** fixture `teclado-tapado` → 6 recortes en el mapeo, uno por hallazgo y viewport (`#buy` tapado por `.overlay`, `.clipped`, `[data-testid="skipped"]`), API 200 para `antes` y 404 honesto para `después` antes de reparar. Reparación real con Groq (2-3 parches, ~82 s): 5 hallazgos con su par, incluidos los dos de mobile que los pasos fusionados ya no conservan; `.clipped` siguió `ADVERTENCIA` y sus dos recortes son idénticos, que es exactamente lo que el par tiene que mostrar cuando el parche no cambió lo visual. 143 tests.
+- **REPLAN:** el par se pide por archivo real; si no existe, la UI no inventa la captura. Nada pendiente.
+
+### 2026-12-02 — "Guardar y verificar" rechazaba todo flujo con pasos descubiertos
+
+- **Cambió:** el esquema Zod de `PATCH /api/flows/:id` se construye desde los arrays de `src/db/schema.ts`, así que no puede volver a quedarse atrás del vocabulario de pasos. Los toasts de error duran 12 s en vez de 4,2 s.
+- **Por qué:** lo encontró el humano revisando. Al extender los tipos con `inspect`, `focus`, `text` y los `skipReason` nuevos, el validador de la ruta siguió con las listas viejas: cualquier flujo mapeado con descubrimiento fallaba con 400 y la UI mostraba un cartel rojo que desaparecía antes de poder leerse.
+- **Fix:** `src/lib/flow-payload.ts` con los esquemas exportados y los enums derivados de `FLOW_ACTIONS`, `PROBE_KINDS`, `PROBE_SOURCES` y `SKIP_REASONS`; la ruta los importa. Test nuevo que valida un paso descubierto y todas las combinaciones de tipo/fuente.
+- **Medido:** el mismo `PATCH` que devolvía 400 en 30 ms ahora responde **200 en 7,64 s** con tiempos reales por paso (`goto 1325ms`, `click 1133ms`, `inspect 241ms`). 134 tests.
+- **REPLAN:** el vocabulario de pasos tiene una sola fuente. Nada pendiente.
+
 ### 2026-12-02 — Texto recortado: la tercera medida de la etapa 2
 
 - **Cambió:** el descubrimiento reporta texto que no entra en su caja (`scrollWidth > clientWidth`) dentro de los contenedores que el probe abrió, con el exceso en píxeles y la regla que lo causa.
