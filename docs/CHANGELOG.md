@@ -16,8 +16,17 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | La evidencia visual se mide con un número pero no decide: un tooltip correcto también cambia píxeles. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | El veredicto del flujo no prueba el probe: re-medí el mismo `id` antes de decir que un parche sirvió. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
+| 2026-12-10 | Un identificador no es prosa: `deleteAccount` no tiene límite de palabra. Normalizá camelCase y separadores antes de comparar un léxico. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-10 — El léxico destructivo ve camelCase y separadores (I-5)
+
+- **Cambió:** `hasDestructiveLexicon` normaliza camelCase y cualquier separador antes de comparar, y la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. `deleteAccount`, `delete_account` y `delete-account` ahora son la misma palabra para el filtro.
+- **Por qué:** la auditoría antagonista de las etapas 0-1 midió que `button#deleteAccount`, `[data-testid="removeItem"]` y un botón "Vaciar carrito" pasaban la política y se clickeaban: la comparación exigía `[^a-z0-9]` alrededor de la palabra, y un identificador camelCase no tiene ese separador.
+- **Fix:** `normalizeForLexicon` (camelCase → palabras, no alfanuméricos → espacio) y comparación por token con padding, en `src/lib/discovery/click-policy.ts`.
+- **Medido:** el test nuevo falló contra el código viejo (`deleteAccount` devolvía `false`) y pasa con el fix; cubre 14 identificadores y 5 negativos (`payload`, `dropdown`, `buyer`, `comprare`, `recomprar`). `npm run test` 150/150, typecheck y build limpios.
+- **REPLAN:** P1-2 cerrado en la rama; **I-5 queda en verificación** hasta que el humano lo pruebe. P1-1, P1-3 y los P2/P3 siguen abiertos.
 
 ### 2026-12-10 — Auditoría antagonista de las etapas 0-1: NO-APRUEBA
 

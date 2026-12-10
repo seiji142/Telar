@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 3 |
-| arreglado | 3 |
+| abierto | 2 |
+| arreglado | 4 |
 | cerrado | 1 |
 | descartado | 0 |
 | **total** | 7 |
@@ -33,7 +33,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-5 | P1 | El léxico destructivo no ve identificadores camelCase |
 | I-6 | P1 | `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto |
 | I-7 | P1 | `readCensus` no es autocontenida y depende del inlining del bundler |
 
@@ -44,26 +43,11 @@ cerrar se borran del árbol: git conserva la historia.
 | I-2 | P1 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-3 | P2 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
+| I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
 
 <!-- generado:fin -->
 
 ## Abiertos
-
-## I-5 · El léxico destructivo no ve identificadores camelCase
-sev: P1
-estado: abierto
-fecha: 2026-12-10
-esperaba: que un control de borrado (`deleteAccount`, `removeItem`) o de compra (`buyNow`, `payNow`) no se clickeara nunca; el léxico es el filtro que sostiene la etapa 0 del descubrimiento.
-paso: `hasDestructiveLexicon` exige un separador `[^a-z0-9]` alrededor de la palabra (`src/lib/discovery/click-policy.ts:52`), y un id o testid camelCase no lo tiene: `delete` seguido de `A` no matchea. Tampoco figuran en la lista `quitar`, `vaciar`, `cerrar sesión`, `sign out` ni `purchase`.
-repro: módulo real importado sin bundle — `deleteAccount`, `removeItem`, `buyNow`, `payNow`, `logoutAll`, `Quitar`, `Vaciar carrito`, `Cerrar sesión` y `Sign out` devuelven `false`; `classifyClick` devuelve `{ click: true }` para `button#deleteAccount`, `[data-testid="removeItem"]` y un botón "Vaciar carrito".
-evidencia: 2026-12-10-lexico-camelcase.md
-test: —
-sha: —
-aceptado: —
-
-Hallazgo P1-2 de la auditoría antagonista de las etapas 0-1. Anula la promesa
-central de la etapa 0: el click sin política que se quería impedir sigue pasando,
-solo que con otra forma de identificador.
 
 ## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
 sev: P1
@@ -97,6 +81,23 @@ corrida actual —el re-mapeo del proyecto 42 ejercitó el descubrimiento sobre
 `next start`—, pero deja la feature a merced del optimizador.
 
 ## En verificación
+
+## I-5 · El léxico destructivo no ve identificadores camelCase
+sev: P1
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que un control de borrado (`deleteAccount`, `removeItem`) o de compra (`buyNow`, `payNow`) no se clickeara nunca; el léxico es el filtro que sostiene la etapa 0 del descubrimiento.
+paso: `hasDestructiveLexicon` exigía un separador `[^a-z0-9]` alrededor de la palabra, y un id o testid camelCase no lo tiene: `delete` seguido de `A` no matcheaba. Tampoco figuraban en la lista `quitar`, `vaciar`, `cerrar sesión`, `sign out` ni `purchase`.
+repro: con el léxico viejo, `deleteAccount`, `removeItem`, `buyNow`, `payNow`, `logoutAll` y `Quitar` devolvían `false` y `classifyClick(button#deleteAccount)` devolvía `{ click: true }`. Con el fix, los catorce identificadores del test devuelven `true` y los cinco negativos (`payload`, `dropdown`, `buyer`, `comprare`, `recomprar`) siguen en `false`.
+evidencia: 2026-12-10-lexico-camelcase.md
+test: tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro
+sha: 89be69d
+aceptado: —
+
+Hallazgo P1-2 de la auditoría antagonista de las etapas 0-1. `normalizeForLexicon`
+separa camelCase y convierte cualquier separador en espacio antes de comparar, y
+la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. Falta
+la prueba del humano para pasar a cerrado.
 
 ## I-2 · "Guardar y verificar" devuelve OK sin ejecutar el navegador
 sev: P1

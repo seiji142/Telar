@@ -129,8 +129,11 @@ con `goto` a la ruta y el probe queda `OMITIDO` con motivo: no sabemos si la
 navegación era correcta.
 
 **Léxico destructivo**, en el nombre accesible, el `id` y el `testid`: borrar,
-eliminar, delete, remove, drop, pagar, comprar, buy, pay, checkout, confirmar,
-enviar, submit, logout, unsubscribe. ES y EN, con límite de palabra.
+eliminar, quitar, vaciar, delete, remove, drop, pagar, comprar, purchase, buy, pay,
+checkout, confirmar, enviar, submit, logout, sign out, cerrar sesión, unsubscribe.
+ES y EN, comparado por palabra completa. `deleteAccount`, `delete_account` y
+`delete-account` son la misma palabra para el filtro: se normaliza camelCase y
+cualquier separador antes de comparar (2026-12-10, I-5).
 
 **SUPUESTO.** Un botón de borrar que solo tiene un ícono no entra en el léxico. Por
 eso el léxico es un filtro, no un permiso. Lo que no clasifica, no se clickea.
@@ -399,6 +402,16 @@ reales con Chromium. **Dictamen: NO-APRUEBA.** Los doce puntos pedidos, con su e
 
 **Estado de los hallazgos: todos abiertos.** Ninguno se cierra por esta auditoría; el
 cierre exige el fix, una corrida medida y la aceptación humana, como cualquier issue.
+
+> Actualización 2026-12-10: **P1-2 corregido** en `feature/click-lexicon` (I-5). El
+> léxico normaliza camelCase y separadores y suma `quitar`, `vaciar`, `cerrar sesión`,
+> `sign out` y `purchase`; `tests/discovery.test.ts` cubre los catorce identificadores
+> que antes pasaban como seguros, un canal por caso y con el motivo `not-safe`. La
+> segunda pasada del auditor lo dio por cerrado y señaló dos P3: el fix sobreactúa
+> (`dropZone`, `undoDelete`, `PayPal` ahora se omiten —el filtro es filtro, no clickea
+> de más) y el test mezclaba dos canales, que se separaron. Los otros hallazgos siguen
+> abiertos.
+
 
 
 ---
