@@ -90,6 +90,14 @@ test("el léxico ve camelCase y separadores: deleteAccount no es un botón segur
   blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" });
 });
 
+test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {
+  // `absent` means the pass did not reproduce the probe. A probe that exists but
+  // could not run is its own reason, and its label has to say so.
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unactionable" }), "unactionable");
+  assert.match(skipReasonLabel("unactionable"), /no se pudo aplicar/);
+  assert.match(skipReasonLabel("absent"), /no se reprodujo/);
+});
+
 test("el mapeador rechaza el botón sin type que ve en el fuente", () => {
   const source = `<form><button id="send" data-testid="unsafe-submit">Enviar</button></form>`;
   const decision = classifySourceClick('[data-testid="unsafe-submit"]', [source]);

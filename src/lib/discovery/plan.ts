@@ -37,6 +37,7 @@ export function discoveryOutcome(
   if (
     skip === "budget" ||
     skip === "absent" ||
+    skip === "unactionable" ||
     skip === "not-safe" ||
     skip === "touch" ||
     skip === "not-applicable" ||
