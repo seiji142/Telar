@@ -35,8 +35,17 @@ Guard de rama (ver `.ai/rules.md` §10): al empezar, declarar
 principal, `git_ver_estado` antes de **cada** commit.
 
 Al cerrar la tarea, el worktree se borra con `git_worktree_eliminar`
-(MCP git_publisher): rehúsa por defecto (árbol sucio / carpeta no vacía) y
-`force` solo con OK humano. No borrar a mano con `Remove-Item`/`rm`.
+(MCP git_publisher): rehúsa por defecto (árbol sucio / carpeta no vacía). No
+borrar a mano con `Remove-Item`/`rm`.
+
+`force` está autorizado para un cierre limpio (decisión humana del 2026-12-10):
+tras el merge, con la rama ya integrada y el árbol sin cambios, la carpeta sigue
+teniendo `node_modules/`, `.env.local` y `.next/`, y sin `force` la tool no la
+borra. `force` **no** autoriza descartar trabajo: si hay cambios sin commitear o
+la rama no está mergeada, se investiga antes de tocar nada.
+
+Cada worktree necesita su propio `.env.local` (está en `.gitignore`): sin
+`DATABASE_URL`, `npm run build` falla con `DATABASE_URL is required`.
 
 **Antes** de borrar, la sesión vuelve a la carpeta principal con
 `session_move`. Si no, su cwd vive dentro del worktree y el borrado en Windows
