@@ -23,16 +23,17 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 1 |
 | arreglado | 2 |
 | cerrado | 19 |
 | descartado | 0 |
-| **total** | 21 |
+| **total** | 22 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-22 | P2 | Tras cancelar, el panel no refresca y deja el botón habilitado sobre un flujo en OK |
 
 ### En verificación
 
@@ -44,6 +45,18 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-22 · Tras cancelar, el panel no refresca y deja el botón habilitado sobre un flujo en OK
+sev: P2
+estado: abierto
+fecha: 2026-12-11
+esperaba: que después de cualquier intento (cancelado, rechazado o fallido) el panel relea el proyecto y muestre el estado real, deshabilitando el botón si el flujo ya pasó a OK.
+paso: al abortar la espera, `handleRunRepair` no recargaba el proyecto: el panel se quedaba con el estado de pantalla mientras la corrida seguía en el servidor y terminaba en OK. El segundo clic devolvía 400 "Este flujo ya está en estado OK", correcto del lado del servidor.
+repro: en `:3300`, reparar un flujo, cancelar la espera y volver a reparar: la primera corrida terminó sola y puso el flujo en OK; el panel seguía mostrando el botón habilitado y el segundo intento respondió "Este flujo ya está en estado OK. Capa 3 solo se activa sobre flujos FALLIDO o ADVERTENCIA para ahorrar tokens."
+evidencia: 2026-12-11-panel-sin-refresh-tras-cancelar.md
+test: —
+sha: —
+aceptado: —
 
 ## En verificación
 

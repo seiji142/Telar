@@ -215,28 +215,35 @@ export function WorkbenchClient({
 
   // Layer 3 surgical Groq repair
   const handleRunRepair = async (flowId: number, signal?: AbortSignal): Promise<RepairRunRecord | null> => {
-    const res = await fetch("/api/repairs/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify({
-        flowId,
-        model: selectedModel,
-        groqApiKey: customGroqKey.trim() || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      notify(data.error || "No se pudo ejecutar la reparación.", "err");
-      return null;
+    try {
+      const res = await fetch("/api/repairs/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          flowId,
+          model: selectedModel,
+          groqApiKey: customGroqKey.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || "No se pudo ejecutar la reparación.", "err");
+        return null;
+      }
+      const r: RepairRunRecord = data.repair;
+      notify(
+        `${r.flowCode} reparado y verificado OK · ${r.totalTokens.toLocaleString("es-ES")} tok (${r.savingsPercent}% ahorro)`,
+        "ai"
+      );
+      return r;
+    } finally {
+      // La corrida puede haber terminado en el servidor aunque el panel haya
+      // cortado la espera, o puede haber rechazado el pedido porque el flujo ya
+      // estaba en OK. En los dos casos el panel tiene que releer la verdad: si
+      // no, queda un botón habilitado sobre un flujo que ya no necesita Capa 3.
+      await loadProject(detail.project.id, true).catch(() => undefined);
     }
-    await loadProject(detail.project.id, true);
-    const r: RepairRunRecord = data.repair;
-    notify(
-      `${r.flowCode} reparado y verificado OK · ${r.totalTokens.toLocaleString("es-ES")} tok (${r.savingsPercent}% ahorro)`,
-      "ai"
-    );
-    return r;
   };
 
   // Layer 3B: Generate optional Code + UI/UX improvement suggestions (post-green)
