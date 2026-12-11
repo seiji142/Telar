@@ -10,7 +10,10 @@
     "target is already up and only checks baseUrl.",
     "ephemeral: true means the folder may disappear (C:\\dev\\wt worktrees); a missing one",
     "is a warning, and -Prune removes its project row. A missing non-ephemeral folder",
-    "fails the deploy before mapping anything."
+    "fails the deploy before mapping anything.",
+    "linkTypescript: true links the checkout's node_modules/typescript into the target so",
+    "the compile gate can run. Only for targets that live inside the checkout; a target",
+    "outside it is never touched."
   ],
   "targets": [
     {
@@ -57,6 +60,16 @@
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "teclado-tapado", "3324"], "port": 3324 },
       "ephemeral": false
+    },
+    {
+      "slug": "fixture-ts-badge",
+      "name": "QA · ts-badge",
+      "root": "tests/fixtures/ts-badge",
+      "baseUrl": "http://127.0.0.1:3325",
+      "framework": "HTML estático + TypeScript",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "ts-badge", "3325"], "port": 3325 },
+      "ephemeral": false,
+      "linkTypescript": true
     },
     {
       "slug": "demo-shop",
