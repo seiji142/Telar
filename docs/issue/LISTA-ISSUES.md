@@ -23,16 +23,17 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 1 |
 | arreglado | 15 |
 | cerrado | 2 |
 | descartado | 0 |
-| **total** | 17 |
+| **total** | 18 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-18 | P2 | Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse |
 
 ### En verificación
 
@@ -57,6 +58,22 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-18 · Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse
+sev: P2
+estado: abierto
+fecha: 2026-12-10
+esperaba: que el tooltip que la interacción abre entrara en el snapshot del hover aunque cuelgue de un hermano dentro de `main`, no solo cuando es un portal del `body`.
+paso: `readSnap` con `scope: "self"` toma el subtree del host, los nodos ocultos y (desde I-11) las ramas del `body` que parecen overlay. Un tooltip hermano dentro de `main` no está en el subtree, deja de estar oculto al abrirse y no es rama del `body`: no entra en ninguno de los tres conjuntos.
+repro: proyecto 100 (`I-3 hover overflow`) con el tooltip fuera del host → `hover .host OK · effect=none`, overflow 0, offender null, `visualEvidence: mobile`, diff 0. Con el mismo tooltip adentro del host → `ADVERTENCIA · overflow 222px · offender .tip`, `visualEvidence: desktop`, diff 8,6 %.
+evidencia: 2026-12-10-tooltip-hermano.md
+test: —
+sha: —
+aceptado: —
+
+Mismo falso "sin efecto" que I-11, con otra forma. Incluir "hermanos del root" en el
+snapshot puede meter medio layout en cada medición; la alternativa barata es sumar los
+nodos cuyo `display` pasó de `none` a visible, con el tope de 200.
 
 ## En verificación
 
