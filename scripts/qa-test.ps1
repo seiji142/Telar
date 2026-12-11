@@ -132,8 +132,10 @@ if ($Status) {
 # --- Puertos ----------------------------------------------------------------
 # Una corrida anterior del propio script deja la app arriba: se baja y se
 # vuelve a levantar, para que "correr dos veces" deje exactamente lo mismo.
+$restartedOwn = $false
 if (Test-Path $statePath) {
   Write-Dim "había un entorno de test de este script arriba; se reinicia"
+  $restartedOwn = $true
   # El hash del lockfile sobrevive al reinicio: sin esto, cada corrida volvería
   # a instalar dependencias aunque nada cambió.
   $previousLockHash = $state.lockHash
@@ -150,7 +152,12 @@ if (Test-Path $statePath) {
   }
 }
 
-if (-not (Assert-QaPortsFree $fixedPorts $statePath)) { exit 1 }
+if (-not (Assert-QaPortsFree $fixedPorts)) {
+  # El reinicio ya bajó lo propio: si el puerto es de otro proceso, el entorno
+  # queda abajo y el mensaje tiene que decirlo.
+  if ($restartedOwn) { Write-Host "El entorno de test que estaba arriba quedó abajo." -ForegroundColor Yellow }
+  exit 1
+}
 
 New-Item -ItemType Directory -Force -Path $Root, $logsDir | Out-Null
 

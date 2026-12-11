@@ -235,6 +235,36 @@ cuya carpeta desapareció. Lo confirma el humano en el chat antes del PR.
 
 ## 8. Lecciones del fix (DESPUES de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Que seccion de este spec cambia por el fix:
-- Test anti-regresion que lo cubre:
+- Fix aplicado [LOCAL]: `Stop-QaEnv` borra el archivo de estado y con él el hash
+  del lockfile, así que la segunda corrida reinstalaba dependencias aunque el
+  `package-lock.json` no hubiera cambiado. El reinicio ahora guarda el hash
+  antes de bajar los procesos y lo vuelve a poner. Medido en la tercera corrida:
+  `dependencias al día`.
+- Fix aplicado [LOCAL]: probar el guard de "puerto ocupado" con el propio
+  entorno arriba no prueba nada — el `:3320` lo tenía nuestro fixture, y el
+  script lo libera al reiniciar. La prueba válida necesita el entorno abajo y un
+  proceso ajeno escuchando (hecho con un listener aparte en `:3320`): el script
+  falló con `exit 1`, PID y comando, sin tocar nada más.
+- Fix aplicado [LOCAL]: cuando el guard aborta, el reinicio ya bajó lo propio.
+  El mensaje ahora dice "el entorno de test que estaba arriba quedó abajo" en
+  vez de dejar creer que sigue arriba.
+- Fix aplicado [GENERAL]: el MCP `git_publisher` no sigue a `session_move`:
+  `git_crear_rama` creó la rama en el worktree anterior y dejó la sesión
+  detached. Quedó documentado en `.ai/commands.md` §Worktrees y en memoria.
+- Qué sección de este spec cambia por el fix: §6 (las mediciones) y §8.
+- Test anti-regresión que lo cubre: la corrida 3 (no reinstala) y la corrida con
+  `:3320` ocupado (falla con PID y comando), ambas en §6.
+
+### Medido el 2026-12-11
+
+| Corrida | Resultado |
+|---|---|
+| 1ª (`-NoMap`) | clona, `npm ci`, `build`, cluster `:5433`, app `:3300`, 5 fixtures arriba, proyectos 4-8 creados. `QA · demo shop` salteado por `${QA_DEMO_ROOT}` sin definir |
+| 2ª (`-Prune`) | ids 4-8 intactos (sin duplicados), mismo sha, **mapeo real**: un flujo en ADVERTENCIA por fixture; poda borró los 3 zombis del seed (`~/proyectos/...`). Descubrió el `npm ci` repetido |
+| 3ª (`-NoMap`) | `dependencias al día` (fix), sha nuevo servido (`af8021f`) |
+| `-Stop` | bajó sus 7 procesos; `:3300`, `:5433` y `:3320-3324` libres; `:3110` (PID 15804) y `:5432` (PID 3708) intactos |
+| `:3320` ajeno | `exit 1` con `:3320 -> PID 8244 · node ...port-holder.cjs`; el resto no se tocó |
+
+Verificación posterior al deploy, por API: `GET /api/projects` devuelve solo los
+5 del catálogo, cada uno con un flujo en ADVERTENCIA (Playwright corrió de
+verdad), y `/api/health` OK.
