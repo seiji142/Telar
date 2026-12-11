@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 2 |
-| arreglado | 0 |
+| abierto | 0 |
+| arreglado | 2 |
 | cerrado | 19 |
 | descartado | 0 |
 | **total** | 21 |
@@ -33,43 +33,43 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-20 | P2 | La reparación larga no muestra progreso y parece colgada |
-| I-21 | P2 | La reparación no tiene deadline total ni forma de cancelarse |
 
 ### En verificación
 
 | # | sev | prueba |
 |---|---|---|
+| I-20 | P2 | tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque |
+| I-21 | P2 | tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
+## En verificación
+
 ## I-20 · La reparación larga no muestra progreso y parece colgada
 sev: P2
-estado: abierto
+estado: arreglado
 fecha: 2026-12-11
 esperaba: mientras una reparación corre, que el panel diga que sigue viva (tiempo transcurrido o paso en curso) y que el botón no sea la única señal.
-paso: el panel solo cambia el label del botón a "Aplicando parche y verificando…" y lo deshabilita; el request responde recién al final. Una corrida que espera turnos de Groq se ve exactamente igual que una colgada.
-repro: entorno de test `:3300`, proyecto 8 (`QA · teclado-tapado`), "Reparar con IA" → ~193 s con el texto estático; al terminar, `repair_runs` id 35 en `failed` por "El turno 9 necesita esperar 60s más y la espera acumulada supera 180s (límite de 8000 tok/min por organización)".
+paso: el panel solo cambiaba el label del botón a "Aplicando parche y verificando…" y lo deshabilitaba; el request respondía recién al final. Una corrida que espera turnos de Groq se veía exactamente igual que una colgada.
+repro: ui-20261211-151500 — en `:3300`, proyecto 9 (`QA · ts-badge`), "Reparar FLW-01 con IA": a los 3 s el botón dice `Aplicando parche… 00:02`, el reloj avanza y aparece `Cancelar`. Antes de este cambio, el texto era estático los 193 s de la corrida original.
 evidencia: 2026-12-11-reparacion-sin-progreso.md
-test: —
-sha: —
+test: tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque
+sha: 430e277
 aceptado: —
 
 ## I-21 · La reparación no tiene deadline total ni forma de cancelarse
 sev: P2
-estado: abierto
+estado: arreglado
 fecha: 2026-12-11
 esperaba: un tope de tiempo explícito para una reparación, en el cliente o en el servidor, y un mensaje claro cuando se corta.
-paso: el único límite es por turno (`MAX_TOTAL_WAIT_MS = 180_000`) dentro de un loop de 14 turnos, así que el peor caso teórico ronda los 42 minutos; el cliente hace `fetch` sin `AbortController` y el botón queda deshabilitado hasta que llega la respuesta.
-repro: la corrida id 35 tardó 193 s; con 14 turnos esperando el límite de turno el request podría superar la media hora sin que el humano pueda cortarlo.
+paso: el único límite era por turno (`MAX_TOTAL_WAIT_MS = 180_000`) dentro de un loop de 14 turnos, así que el peor caso teórico rondaba los 42 minutos; el cliente hacía `fetch` sin `AbortController` y el botón quedaba deshabilitado hasta que llegaba la respuesta.
+repro: ui-20261211-151500 — cancelar a los `00:07` muestra `Cancelaste la espera a los 00:07. La corrida puede seguir en el servidor: revisá el historial.` y el botón vuelve a "Reparar FLW-01 con IA" sin errores en consola. La corrida siguió igual: `repair_runs` id 2 quedó `verified`, `verifiedAfter OK`, `gate=ok` (5.613 tok) y el parche estaba en disco. El deadline de 10 min está cubierto por `tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes` (no se esperó en vivo).
 evidencia: 2026-12-11-reparacion-sin-deadline.md
-test: —
-sha: —
+test: tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes
+sha: 430e277
 aceptado: —
-
-## En verificación
 
 ## Cerrados
 
