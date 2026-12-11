@@ -27,3 +27,12 @@ deshabilita y el historial muestra la corrida que terminó sola.
 `finally`, así el refresh ocurre también cuando el request se aborta o responde
 400. La lección es la misma de I-21: abortar el fetch no aborta la corrida, y el
 panel tiene que asumirlo en vez de quedarse con la foto vieja.
+
+## Límite conocido (decisión del 2026-12-11)
+
+El refresh ocurre **al cortar**, y en ese momento la corrida puede seguir en
+vuelo. Si termina en `OK` medio minuto después, el panel lo refleja en el
+próximo clic o al recargar, no solo. Se decidió cerrarlo así: el síntoma
+original (quedarse con la foto vieja después de interactuar) está resuelto, y un
+chequeo periódico cada 15 s quedó como mejora opcional, no como requisito.
+

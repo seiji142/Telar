@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 1 |
-| cerrado | 21 |
+| arreglado | 0 |
+| cerrado | 22 |
 | descartado | 0 |
 | **total** | 22 |
 
@@ -38,25 +38,12 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | prueba |
 |---|---|---|
-| I-22 | P2 | corrida ui-20261211-183000 |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
-
-## I-22 · Tras cancelar, el panel no refresca y deja el botón habilitado sobre un flujo en OK
-sev: P2
-estado: arreglado
-fecha: 2026-12-11
-esperaba: que después de cualquier intento (cancelado, rechazado o fallido) el panel relea el proyecto y muestre el estado real, deshabilitando el botón si el flujo ya pasó a OK.
-paso: al abortar la espera, `handleRunRepair` no recargaba el proyecto: el panel se quedaba con el estado de pantalla mientras la corrida seguía en el servidor y terminaba en OK. El segundo clic devolvía 400 "Este flujo ya está en estado OK", correcto del lado del servidor.
-repro: ui-20261211-183000 — reparar, cancelar a los 2 s y esperar: el historial del panel muestra las dos ejecuciones (la cancelada que terminó sola y la siguiente) sin recargar la página, así que la relectura corre también en el camino abortado. El botón sigue habilitado solo cuando el flujo sigue en ADVERTENCIA, que es lo correcto.
-evidencia: 2026-12-11-panel-sin-refresh-tras-cancelar.md
-test: —
-sha: 300cf13
-aceptado: —
 
 ## Cerrados
 
@@ -74,6 +61,7 @@ aceptado: —
 | I-19 | 2026-12-10 | 6f1478c | — (real-20261210-220300) | 2026-12-10 "quedó genial" |
 | I-20 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
 | I-21 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
+| I-22 | 2026-12-11 | 300cf13 | — (ui-20261211-183000) | 2026-12-11 "1 cerramos asi." |
 | I-11 | 2026-12-10 | 6fdce57 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover | 2026-12-10 "ya los vi" |
 | I-10 | 2026-12-10 | 1652127 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado | 2026-12-10 "ya los vi" |
 | I-16 | 2026-12-10 | 665344b | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta | 2026-12-10 "ya los vi" |
