@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 1 |
-| arreglado | 8 |
-| cerrado | 10 |
+| arreglado | 2 |
+| cerrado | 16 |
 | descartado | 0 |
 | **total** | 19 |
 
@@ -41,12 +41,6 @@ cerrar se borran del árbol: git conserva la historia.
 |---|---|---|
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
 | I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
-| I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
-| I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
-| I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
-| I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
-| I-14 | P2 | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta |
-| I-16 | P3 | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta |
 
 <!-- generado:fin -->
 
@@ -69,101 +63,6 @@ snapshot puede meter medio layout en cada medición; la alternativa barata es su
 nodos cuyo `display` pasó de `none` a visible, con el tope de 200.
 
 ## En verificación
-
-## I-14 · Dos nodos con la misma clase son el mismo nodo en el delta
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que dos tarjetas con la misma clase no colapsaran en una sola identidad y que la que se ensancha fuera el offender.
-paso: el delta y `probeChanged` usaban el selector como clave; en una lista de tarjetas el `Map` se quedaba con una y la otra se perdía.
-repro: con dos `.card`, la primera oculta y luego de 1300 px: `offenderFromDelta` devolvía `null` en vez de `.card`. Ahora devuelve el nodo.
-evidencia: 2026-12-10-hallazgos-menores.md
-test: tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta
-sha: 665344b
-aceptado: —
-
-Hallazgo P2-6 de la auditoría. `NodeSnap.index` y `nodeKey()` separan la etiqueta
-(selector CSS válido) de la identidad del nodo.
-
-## I-16 · Una navegación por query no invalida el censo
-sev: P3
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que un click que cambia la query (`?page=2`) contara como navegación, porque recarga el DOM igual que otra ruta.
-paso: `leftRoute` y `navigatedAway` comparaban origen y pathname; la query quedaba fuera y el censo seguía usándose.
-repro: `isSameRoute("http://x/a?p=1", "http://x/a?p=2")` devuelve `false`; antes se consideraban la misma ruta.
-evidencia: 2026-12-10-hallazgos-menores.md
-test: tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta
-sha: 665344b
-aceptado: —
-
-Hallazgo P3-3 de la auditoría. `isSameRoute` compara origen, path y query, y lo
-usan el runner y el runtime.
-
-## I-12 · Un paso declarado después del bloque `discover` queda fuera del veredicto
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que un paso declarado, en cualquier orden respecto del bloque descubierto, pagara sus 4xx y excepciones en el veredicto del flow.
-paso: el runner congelaba los contadores al entrar al bloque `discover` y el veredicto miraba solo ese prefijo; un flow editado a mano puede ordenar un paso declarado después del marcador, y ese paso corría sin contar. Un flow sin marcador dejaba los contadores en cero.
-repro: real-20261210-143620 — misma página con un ancla que pide `/missing-404`, flow `[goto, discover, click #boom]` re-ejecutado: build viejo (proyecto 94) → `OK`, "3 pasos OK"; build de la rama (proyecto 95) → `FALLIDO`, "2 pedidos propios 404".
-evidencia: 2026-12-10-declarado-despues-del-discover.md
-test: tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento
-sha: 0308a06
-aceptado: —
-
-Hallazgo P2-7 de la auditoría antagonista de las etapas 0-1. `declaredCounters`
-resta lo que produjo el descubrimiento del total, sin depender del orden. Falta la
-prueba del humano.
-
-## I-11 · Un tooltip en portal se reporta "sin efecto" y el flujo queda OK
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que un tooltip montado fuera del subtree (portal en el body) entrara en la medición del hover, porque el descubrimiento promete cubrir la interacción.
-paso: `readSnap` medía el subtree del host más los nodos ocultos del body; al abrirse, el tooltip dejaba de ser oculto y quedaba fuera de los dos conjuntos, así que `probeChanged` no veía cambio y el probe quedaba `no-effect`. Radix y Headless UI montan así.
-repro: real-20261210-142502 — dos mapeos del mismo fixture: build viejo (proyecto 88) → `hover .host OK effect=none` con flujo `OK`; build de la rama (proyecto 89) → `hover .host ADVERTENCIA effect=changed` con flujo `ADVERTENCIA`.
-evidencia: 2026-12-10-tooltip-en-portal.md
-test: tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover
-sha: 6fdce57
-aceptado: —
-
-Hallazgo P2-4 de la auditoría antagonista de las etapas 0-1. Las ramas del body que
-parecen un overlay entran en el snapshot con el mismo tope. Falta la prueba del
-humano.
-
-## I-10 · El panel dice "reloj agotado" cuando el corte fue por navegación
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que "reloj agotado" apareciera solo cuando el reloj cortó la cola, y que un corte por navegación conservara su motivo sin contradecir a "cortados por presupuesto: 0".
-paso: `expandDiscovery` llenaba la misma lista `cut` al agotarse el reloj y al invalidarse el censo por navegación; `summarize(items, cut.length > 0)` marcaba `budgetExhausted` en los dos casos.
-repro: real-20261210-140241 — mismo fixture con un click que navega: build viejo (proyecto 86) → `budgetExhausted=true`; build de la rama (proyecto 87) → `budgetExhausted=false`, con el paso cortado igual en `OMITIDO navigation`.
-evidencia: 2026-12-10-reloj-agotado-por-navegacion.md
-test: tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado
-sha: 1652127
-aceptado: —
-
-Hallazgo P2-2 de la auditoría antagonista de las etapas 0-1. `budgetExhaustedFrom`
-en `plan.ts` decide con el motivo, no con el tamaño de la lista. Falta la prueba
-del humano.
-
-## I-8 · Un selector inválido del proyecto auditado degrada la corrida entera a la heurística
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que una clase de Tailwind usada como selector (`sm:px-4`, `w-[10px]`) no rompiera la corrida: es una clase válida y un selector inválido hasta escaparla.
-paso: el censo y los probes armaban `.${className}` sin escapar; `document.querySelector` y `page.locator` tiraban `SyntaxError`, el throw salía de `expandDiscovery` y `verifyFlow` reemplazaba la corrida real por la heurística estática, que el propio archivo define como "no es evidencia".
-repro: real-20261210-134851 — dos mapeos del mismo fixture Tailwind: build viejo (proyecto 83) → sin notas, 0 ítems de descubrimiento, flujo `OK`; build de la rama (proyecto 85) → Chromium real, 9 ítems, selectores `.sm\:px-4` y `.w-\[10px\]`, flujo `ADVERTENCIA`.
-evidencia: 2026-12-10-selector-invalido.md
-test: tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind
-sha: 751ef02
-aceptado: —
-
-Hallazgo P2-1 de la auditoría antagonista de las etapas 0-1. Clases e ids se
-escapan con `CSS.escape`, las comillas del testid se escapan, y un selector
-ilegible devuelve vacío/null en vez de tirar la corrida. Cubre también el P3-1.
-Falta la prueba del humano para pasar a cerrado.
 
 ## I-7 · `readCensus` no es autocontenida y depende del inlining del bundler
 sev: P1
@@ -216,6 +115,12 @@ ahora el log lo dice con la ruta concreta en vez de atribuirlo a la falta de nav
 | I-9 | 2026-12-10 | 1652127 | — (real-20261210-140241) | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-13 | 2026-12-10 | fddedf5 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-19 | 2026-12-10 | 6f1478c | — (real-20261210-220300) | 2026-12-10 "quedó genial" |
+| I-11 | 2026-12-10 | 6fdce57 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover | 2026-12-10 "ya los vi" |
+| I-10 | 2026-12-10 | 1652127 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado | 2026-12-10 "ya los vi" |
+| I-16 | 2026-12-10 | 665344b | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta | 2026-12-10 "ya los vi" |
+| I-8 | 2026-12-10 | 751ef02 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind | 2026-12-10 "ya los vi" |
+| I-14 | 2026-12-10 | 665344b | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta | 2026-12-10 "ya los vi" |
+| I-12 | 2026-12-10 | 0308a06 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento | 2026-12-10 "ya los vi" |
 
 ## Descartados
 
