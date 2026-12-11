@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 16 |
-| cerrado | 1 |
+| arreglado | 15 |
+| cerrado | 2 |
 | descartado | 0 |
 | **total** | 17 |
 
@@ -38,7 +38,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | prueba |
 |---|---|---|
-| I-2 | P1 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-3 | P2 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
 | I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
@@ -266,21 +265,6 @@ separa camelCase y convierte cualquier separador en espacio antes de comparar, y
 la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. Falta
 la prueba del humano para pasar a cerrado.
 
-## I-2 · "Guardar y verificar" devuelve OK sin ejecutar el navegador
-sev: P1
-estado: arreglado
-fecha: 2026-12-01
-esperaba: que el botón "Guardar y verificar (0 tok)" ejecutara el flujo en Chromium, como hace "Probar (0 tok)", y que un `assert_visual` que no se cumple dejara el flujo en FALLIDO.
-paso: con `rerun: true`, `PATCH /api/flows/:id` llamaba a `evaluateFlowDeterministically`, que solo tiene reglas para los slugs sembrados y para cualquier otro flujo retorna `status: "OK"` con todos los pasos en verde. El paso quedaba en `1ms` y el resumen afirmaba 0 violaciones axe que nadie midió.
-repro: real-20261201-151030 — PATCH con `rerun` sobre el flujo 46: 5.855 ms y FALLIDO (antes: 1 ms por paso y OK). Si no hay navegador o la app no responde, el diagnóstico dice "Sin ejecución real: <motivo>" en vez de presentar la heurística como corrida.
-evidencia: 2026-12-01-guardar-y-verificar-falso-verde.md
-test: tests/flow-actions.test.ts#chooseEvidenceViewport
-sha: 094c520
-aceptado: —
-
-`PATCH` con `rerun` ahora llama a `verifyFlow`, igual que `/map`: navegador real cuando
-hay binario y la app responde, y motivo explícito cuando no.
-
 ## I-3 · La evidencia PNG de la UI es mobile aunque el veredicto sea desktop
 sev: P2
 estado: arreglado
@@ -322,6 +306,7 @@ ahora el log lo dice con la ruta concreta en vez de atribuirlo a la falta de nav
 | # | fecha | sha | test | aceptado |
 |---|---|---|---|---|
 | I-1 | 2026-12-01 | 8de15cd | tests/flow-actions.test.ts#assert_visual | 2026-12-01 "ok" |
+| I-2 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ya lo corri y dice esto: Mapa actualizado y verificado (0 tokens IA)" |
 
 ## Descartados
 
