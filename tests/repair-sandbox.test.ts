@@ -105,7 +105,11 @@ test("las dependencias se instalan una vez y se repiten si cambia el lockfile", 
   const { calls, runner } = stubRunner();
   try {
     await ensureSandbox({ projectRoot: root, sandboxRoot, runner });
-    assert.equal(calls.filter((c) => c.program === "npm").length, 1);
+    const installs = calls.filter((c) => c.program === "npm");
+    assert.equal(installs.length, 1);
+    // TypeScript vive en devDependencies y la app corre con NODE_ENV=production:
+    // sin `--include=dev` el sandbox no tiene compilador y el gate dice skipped.
+    assert.ok(installs[0].args.includes("--include=dev"), "el install tiene que traer devDependencies");
 
     await ensureSandbox({ projectRoot: root, sandboxRoot, runner });
     assert.equal(calls.filter((c) => c.program === "npm").length, 1, "no reinstala sin cambios");

@@ -192,12 +192,16 @@ async function ensureDependencies(sandbox: string, runner: SandboxRunner, timeou
   if (!(await exists(path.join(sandbox, "package.json")))) return true;
 
   const lockPath = path.join(sandbox, "package-lock.json");
-  const hash = (await exists(lockPath)) ? await hashFile(lockPath) : "sin-lock";
+  const hasLock = await exists(lockPath);
+  // Telar runs with NODE_ENV=production, so npm would skip devDependencies — and
+  // the compiler lives there. The arguments are part of the marker: changing the
+  // flags has to force a reinstall.
+  const args = [hasLock ? "ci" : "install", "--include=dev", "--no-audit", "--no-fund"];
+  const hash = `${hasLock ? await hashFile(lockPath) : "sin-lock"}|${args.join(" ")}`;
   const marker = path.join(sandbox, ".qa-deps");
   const previous = (await exists(marker)) ? (await readFile(marker, "utf8")).trim() : "";
   if (previous === hash && (await exists(path.join(sandbox, "node_modules")))) return true;
 
-  const args = (await exists(lockPath)) ? ["ci", "--no-audit", "--no-fund"] : ["install", "--no-audit", "--no-fund"];
   const install = await runner({ program: "npm", args, cwd: sandbox, timeoutMs });
   if (install.code !== 0) return false;
   // A lockfile with zero packages leaves no `node_modules` behind. The marker is
