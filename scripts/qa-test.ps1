@@ -50,11 +50,36 @@ $dbName = "app_db_test"
 $dbUrl = "postgresql://postgres:postgres@127.0.0.1:$dbPort/$dbName"
 # 3301 demo y 3320-3324 fixtures: fuera del bloque del entorno de desarrollo
 # (3110/3200/3314/3316/3319), que puede estar arriba al mismo tiempo.
-$targetPorts = @(3301, 3320, 3321, 3322, 3323, 3324)
+$targetPorts = @(3301, 3320, 3321, 3322, 3323, 3324, 3325)
 $fixedPorts = @($appPort) + $targetPorts + @($dbPort)
 
 function Write-Step([string]$Text) { Write-Host $Text -ForegroundColor Cyan }function Write-Dim([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkGray }
 function Write-Warn([string]$Text) { Write-Host "  aviso: $Text" -ForegroundColor Yellow }
+
+<#
+  Enlaza el TypeScript del checkout dentro de un target que vive en el propio
+  checkout. El gate compila con el compilador del proyecto auditado (nunca el de
+  Telar), así que sin este link el veredicto sería "skipped ·
+  sin-typescript-instalado". Un target fuera del checkout no se toca jamás.
+#>
+function Add-QaTypescriptLink([string]$Name, [string]$TargetRoot, [string]$CheckoutRoot) {
+  $root = [System.IO.Path]::GetFullPath($TargetRoot)
+  $checkout = [System.IO.Path]::GetFullPath($CheckoutRoot)
+  if (-not $root.StartsWith($checkout, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Warn "'$Name' declara linkTypescript pero vive fuera del checkout; no se toca"
+    return
+  }
+  $link = Join-Path $root "node_modules\typescript"
+  if (Test-Path $link) { return }
+  $source = Join-Path $checkout "node_modules\typescript"
+  if (-not (Test-Path $source)) {
+    Write-Warn "no hay '$source' para enlazar en '$Name'; el gate dirá sin-typescript-instalado"
+    return
+  }
+  New-Item -ItemType Directory -Force -Path (Join-Path $root "node_modules") | Out-Null
+  New-Item -ItemType Junction -Path $link -Target $source | Out-Null
+  Write-Dim "typescript del checkout enlazado en '$Name' para el gate"
+}
 
 <#
   La API del producto devuelve JSON sin `charset`, y PowerShell 5.1 lo decodifica
@@ -385,7 +410,14 @@ foreach ($target in @($catalog.targets)) {
     root = $resolvedRoot
     baseUrl = [string]$target.baseUrl
     framework = [string]$target.framework
+    linkTypescript = [bool]$target.linkTypescript
   }
+}
+
+# Un target TypeScript del checkout necesita el compilador para que el gate
+# pueda aprobar el parche en vez de saltearse la verificación.
+foreach ($entry in $registered) {
+  if ($entry.linkTypescript) { Add-QaTypescriptLink $entry.name $entry.root $appDir }
 }
 
 $projects = @((Invoke-QaApi "$base/api/projects").projects)

@@ -173,6 +173,10 @@ Reglas:
 - `ephemeral: true` = puede desaparecer. Si falta: aviso, no se mapea, y `-Prune`
   lo borra de la base (DELETE con cascada). Si es `false` y falta: el deploy falla
   **antes** de mapear, para no auditar un fantasma.
+- `linkTypescript: true` enlaza (junction) el `node_modules/typescript` del
+  checkout dentro del target. Existe por el gate: compila con el `tsc` del
+  proyecto auditado, y un fixture del repo no puede traer `node_modules` en git.
+  Solo se aplica a un target **dentro** del checkout; uno externo no se toca.
 - El catálogo del repo es el piso; `projects.json` en `QA_TEST_ROOT` suma/override
   por `slug` para no commitear rutas de tu máquina.
 
@@ -283,3 +287,15 @@ cuya carpeta desapareció. Lo confirma el humano en el chat antes del PR.
 Verificación posterior al deploy, por API: `GET /api/projects` devuelve solo los
 5 del catálogo, cada uno con un flujo en ADVERTENCIA (Playwright corrió de
 verdad), y `/api/health` OK.
+
+### Medido el 2026-12-11 (target TypeScript)
+
+Todos los targets eran HTML, así que el gate solo podía decir `skipped`. Se
+agregó `tests/fixtures/ts-badge` (mismo defecto de overflow, fuentes TS reales,
+`tsconfig` estricto) y el campo `linkTypescript`:
+
+- Deploy de `feature/qa-ts-target@0a35f2b`: 6 targets arriba, `typescript del
+  checkout enlazado en 'QA · ts-badge' para el gate`, proyecto creado.
+- `typecheckProject` contra el fixture desplegado: `{"status":"ok","durationMs":1764}`.
+- Reparación real (Groq, 8.077 tokens): `verified`, `verifiedAfter OK`, y el
+  parche con **`gate=ok · 1727ms`** — el badge verde que faltaba ver.
