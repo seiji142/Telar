@@ -11,12 +11,19 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Square,
   Wrench,
 } from "lucide-react";
 import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import {
+  abortMessage,
+  formatElapsed,
+  shouldGiveUp,
+  type RepairAbortReason,
+} from "@/lib/repair-run-clock";
 import {
   GROQ_MODELS,
   type GroqModelId,
@@ -39,7 +46,7 @@ interface RepairAgentViewProps {
   onChangeGroqKey: (val: string) => void;
   selectedModel: GroqModelId;
   onChangeModel: (model: GroqModelId) => void;
-  onRunRepair: (flowId: number) => Promise<RepairRunRecord | null>;
+  onRunRepair: (flowId: number, signal?: AbortSignal) => Promise<RepairRunRecord | null>;
   onRollback: (repairId: number) => Promise<void>;
   onGoToImprovements: () => void;
 }
@@ -62,6 +69,28 @@ export function RepairAgentView({
   onGoToImprovements,
 }: RepairAgentViewProps) {
   const [running, setRunning] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [abortReason, setAbortReason] = useState<RepairAbortReason | null>(null);
+  const controllerRef = React.useRef<AbortController | null>(null);
+
+  // El reloj corre mientras el request está abierto: es lo que distingue
+  // "sigue trabajando" de "se colgó". Al llegar al deadline se corta la espera.
+  // El instante de arranque se toma acá, no en el handler: así el render sigue
+  // siendo puro y el reloj no depende de cuándo se re-renderiza el componente.
+  React.useEffect(() => {
+    if (!running) return;
+    const startedAt = Date.now();
+    const tick = () => {
+      const elapsed = Date.now() - startedAt;
+      setElapsedMs(elapsed);
+      if (shouldGiveUp(elapsed)) controllerRef.current?.abort("timeout");
+    };
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  // Irse de la pantalla no deja el request huérfano: se corta la espera.
+  React.useEffect(() => () => controllerRef.current?.abort("manual"), []);
   const [revertingId, setRevertingId] = useState<number | null>(null);
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [activeRepairId, setActiveRepairId] = useState<number | null>(null);
@@ -127,15 +156,33 @@ export function RepairAgentView({
 
   const handleRun = async () => {
     if (!selectedFlow) return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setElapsedMs(0);
+    setAbortReason(null);
     setRunning(true);
     try {
-      const created = await onRunRepair(selectedFlow.id);
+      const created = await onRunRepair(selectedFlow.id, controller.signal);
       if (created) {
         setActiveRepairId(created.id);
       }
+    } catch (error) {
+      // Only the wait was interrupted: the run itself may still finish on the
+      // server, and the history is where that gets confirmed.
+      const aborted = error instanceof DOMException && error.name === "AbortError";
+      if (aborted) {
+        setAbortReason(controller.signal.reason === "timeout" ? "timeout" : "manual");
+      } else {
+        throw error;
+      }
     } finally {
       setRunning(false);
+      controllerRef.current = null;
     }
+  };
+
+  const handleCancel = () => {
+    controllerRef.current?.abort("manual");
   };
 
   const handleRollback = async (id: number) => {
@@ -411,19 +458,35 @@ export function RepairAgentView({
               <Wrench className="h-3.5 w-3.5" />
               read → patch → axe+mobile → despues.png (0 tok)
             </div>
-            <button
-              onClick={handleRun}
-              disabled={!selectedFlow || running}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {running
-                ? "Aplicando parche y verificando..."
-                : selectedFlow
-                  ? `Reparar ${selectedFlow.code} con IA`
-                  : "Sin fallos por reparar"}
-            </button>
+            <div className="flex items-center gap-2">
+              {running && (
+                <button
+                  onClick={handleCancel}
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#2A3347] bg-[#161C28] px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-red-400/50 hover:text-red-300"
+                >
+                  <Square className="h-3 w-3" />
+                  Cancelar
+                </button>
+              )}
+              <button
+                onClick={handleRun}
+                disabled={!selectedFlow || running}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {running
+                  ? `Aplicando parche… ${formatElapsed(elapsedMs)}`
+                  : selectedFlow
+                    ? `Reparar ${selectedFlow.code} con IA`
+                    : "Sin fallos por reparar"}
+              </button>
+            </div>
           </div>
+          {abortReason && (
+            <p className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+              {abortMessage(abortReason, elapsedMs)}
+            </p>
+          )}
         </div>
       </div>
 

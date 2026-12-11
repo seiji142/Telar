@@ -214,10 +214,11 @@ export function WorkbenchClient({
   };
 
   // Layer 3 surgical Groq repair
-  const handleRunRepair = async (flowId: number): Promise<RepairRunRecord | null> => {
+  const handleRunRepair = async (flowId: number, signal?: AbortSignal): Promise<RepairRunRecord | null> => {
     const res = await fetch("/api/repairs/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({
         flowId,
         model: selectedModel,
