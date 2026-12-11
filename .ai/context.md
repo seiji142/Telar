@@ -96,6 +96,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   corrida entera.
 - El veredicto del flujo no prueba el probe: para decir que un parche sirvio,
   re-medi el mismo `id` de paso.
+- El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un
+  overlay abierto (portal en el `body` o hermano en la misma seccion) desaparece
+  del delta si solo miras el subtree, y el probe se reporta `effect=none`.
 
 ## Ramas del Proyecto
 

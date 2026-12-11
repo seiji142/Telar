@@ -17,8 +17,17 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | El veredicto del flujo no prueba el probe: re-medí el mismo `id` antes de decir que un parche sirvió. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
 | 2026-12-10 | Un identificador no es prosa: `deleteAccount` no tiene límite de palabra. Normalizá camelCase y separadores antes de comparar un léxico. | GENERAL | `.ai/context.md` |
+| 2026-12-10 | El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un overlay abierto (portal en el `body` o hermano en la misma sección) desaparece del delta si solo mirás el subtree. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-10 — Un overlay fuera del subtree también entra en el snapshot (I-18)
+
+- **Cambió:** `readSnap` recorre todo lo que queda fuera del root y suma lo visible que parece overlay (`position: fixed|absolute`, `role=tooltip|dialog|menu`, `[popover]`), con el mismo tope, en vez de mirar solo las ramas del `body`.
+- **Por qué:** un tooltip hermano del host dentro de `main` no estaba en el subtree ni era rama del `body`; cerrado entraba por la pasada de ocultos, abierto salía del snapshot y el hover se reportaba `effect=none` con overflow 0. Es el mismo falso verde de I-11 con otra forma.
+- **Fix:** una sola pasada en `page-probes.ts` que subsume el portal y el hermano; el test nuevo arma el tip como hermano dentro de `main` y exige que entre abierto.
+- **Medido:** fixture `sibling-tip` en `:3340` (tip de 1500px), proyecto 111 → `hover .host ADVERTENCIA · effect=changed · overflow=220 · offender=.tip`; con el código viejo, `effect=none`, offender null. `npm run test` 162/162, typecheck y build limpios.
+- **REPLAN:** P2 cerrado en la rama; **I-18 queda en verificación** esperando la mirada del humano. Con esto no queda ningún issue abierto de la auditoría.
 
 ### 2026-12-10 — Los cinco hallazgos menores de la auditoría (I-14 a I-17 y el borrado de código muerto)
 
