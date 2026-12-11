@@ -23,16 +23,18 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 0 |
+| abierto | 2 |
 | arreglado | 0 |
 | cerrado | 19 |
 | descartado | 0 |
-| **total** | 19 |
+| **total** | 21 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
+| I-20 | P2 | La reparación larga no muestra progreso y parece colgada |
+| I-21 | P2 | La reparación no tiene deadline total ni forma de cancelarse |
 
 ### En verificación
 
@@ -42,6 +44,30 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-20 · La reparación larga no muestra progreso y parece colgada
+sev: P2
+estado: abierto
+fecha: 2026-12-11
+esperaba: mientras una reparación corre, que el panel diga que sigue viva (tiempo transcurrido o paso en curso) y que el botón no sea la única señal.
+paso: el panel solo cambia el label del botón a "Aplicando parche y verificando…" y lo deshabilita; el request responde recién al final. Una corrida que espera turnos de Groq se ve exactamente igual que una colgada.
+repro: entorno de test `:3300`, proyecto 8 (`QA · teclado-tapado`), "Reparar con IA" → ~193 s con el texto estático; al terminar, `repair_runs` id 35 en `failed` por "El turno 9 necesita esperar 60s más y la espera acumulada supera 180s (límite de 8000 tok/min por organización)".
+evidencia: 2026-12-11-reparacion-sin-progreso.md
+test: —
+sha: —
+aceptado: —
+
+## I-21 · La reparación no tiene deadline total ni forma de cancelarse
+sev: P2
+estado: abierto
+fecha: 2026-12-11
+esperaba: un tope de tiempo explícito para una reparación, en el cliente o en el servidor, y un mensaje claro cuando se corta.
+paso: el único límite es por turno (`MAX_TOTAL_WAIT_MS = 180_000`) dentro de un loop de 14 turnos, así que el peor caso teórico ronda los 42 minutos; el cliente hace `fetch` sin `AbortController` y el botón queda deshabilitado hasta que llega la respuesta.
+repro: la corrida id 35 tardó 193 s; con 14 turnos esperando el límite de turno el request podría superar la media hora sin que el humano pueda cortarlo.
+evidencia: 2026-12-11-reparacion-sin-deadline.md
+test: —
+sha: —
+aceptado: —
 
 ## En verificación
 
