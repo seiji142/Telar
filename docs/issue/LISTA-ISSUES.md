@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 1 |
-| cerrado | 18 |
+| arreglado | 0 |
+| cerrado | 19 |
 | descartado | 0 |
 | **total** | 19 |
 
@@ -38,30 +38,12 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | prueba |
 |---|---|---|
-| I-18 | P2 | tests/discovery-dom.test.ts#un tooltip hermano, fuera del subtree, entra en el snapshot del hover |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
 ## En verificación
-
-## I-18 · Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que el tooltip que la interacción abre entrara en el snapshot del hover aunque cuelgue de un hermano dentro de `main`, no solo cuando es un portal del `body`.
-paso: `readSnap` con `scope: "self"` tomaba el subtree del host, los nodos ocultos y (desde I-11) las ramas del `body` que parecen overlay. Un tooltip hermano dentro de `main` no estaba en el subtree, dejaba de estar oculto al abrirse y no era rama del `body`: no entraba en ninguno de los tres conjuntos, así que el probe se veía inerte.
-repro: fixture `sibling-tip` en `:3340` (`.host:hover + .tip`, tooltip de 1500px, `role="tooltip"`), proyecto 111 → `hover .host ADVERTENCIA · effect=changed · overflow=220 · offender=.tip`, `visualEvidence: desktop`. Con el código viejo el mismo tooltip daba `effect=none`, overflow 0, offender null.
-evidencia: 2026-12-10-tooltip-hermano.md
-test: tests/discovery-dom.test.ts#un tooltip hermano, fuera del subtree, entra en el snapshot del hover
-sha: c50a597
-aceptado: —
-
-El arreglo generaliza la pasada de I-11: en vez de mirar solo las ramas del `body`,
-recorre todo lo que queda fuera del root y suma lo visible que parece overlay
-(`position: fixed|absolute`, `role=tooltip|dialog|menu`, `[popover]`), con el mismo
-tope. Cubre el portal y el hermano con un solo recorrido.
 
 ## Cerrados
 
@@ -85,6 +67,7 @@ tope. Cubre el portal y el hermano con un solo recorrido.
 | I-12 | 2026-12-10 | 0308a06 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento | 2026-12-10 "ya los vi" |
 | I-7 | 2026-12-10 | 9ae68a3 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo | 2026-12-10 "está bien, cerralo" |
 | I-4 | 2026-12-10 | 9d26829 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable | 2026-12-10 "está bien, cerralo" |
+| I-18 | 2026-12-10 | c50a597 | tests/discovery-dom.test.ts#un tooltip hermano, fuera del subtree, entra en el snapshot del hover | 2026-12-10 "está ok" |
 
 ## Descartados
 
