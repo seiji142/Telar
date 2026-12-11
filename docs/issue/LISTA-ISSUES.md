@@ -23,9 +23,9 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 1 |
-| arreglado | 2 |
-| cerrado | 19 |
+| abierto | 0 |
+| arreglado | 1 |
+| cerrado | 21 |
 | descartado | 0 |
 | **total** | 22 |
 
@@ -33,55 +33,29 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-22 | P2 | Tras cancelar, el panel no refresca y deja el botón habilitado sobre un flujo en OK |
 
 ### En verificación
 
 | # | sev | prueba |
 |---|---|---|
-| I-20 | P2 | tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque |
-| I-21 | P2 | tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes |
+| I-22 | P2 | corrida ui-20261211-183000 |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
+## En verificación
+
 ## I-22 · Tras cancelar, el panel no refresca y deja el botón habilitado sobre un flujo en OK
 sev: P2
-estado: abierto
+estado: arreglado
 fecha: 2026-12-11
 esperaba: que después de cualquier intento (cancelado, rechazado o fallido) el panel relea el proyecto y muestre el estado real, deshabilitando el botón si el flujo ya pasó a OK.
 paso: al abortar la espera, `handleRunRepair` no recargaba el proyecto: el panel se quedaba con el estado de pantalla mientras la corrida seguía en el servidor y terminaba en OK. El segundo clic devolvía 400 "Este flujo ya está en estado OK", correcto del lado del servidor.
-repro: en `:3300`, reparar un flujo, cancelar la espera y volver a reparar: la primera corrida terminó sola y puso el flujo en OK; el panel seguía mostrando el botón habilitado y el segundo intento respondió "Este flujo ya está en estado OK. Capa 3 solo se activa sobre flujos FALLIDO o ADVERTENCIA para ahorrar tokens."
+repro: ui-20261211-183000 — reparar, cancelar a los 2 s y esperar: el historial del panel muestra las dos ejecuciones (la cancelada que terminó sola y la siguiente) sin recargar la página, así que la relectura corre también en el camino abortado. El botón sigue habilitado solo cuando el flujo sigue en ADVERTENCIA, que es lo correcto.
 evidencia: 2026-12-11-panel-sin-refresh-tras-cancelar.md
 test: —
-sha: —
-aceptado: —
-
-## En verificación
-
-## I-20 · La reparación larga no muestra progreso y parece colgada
-sev: P2
-estado: arreglado
-fecha: 2026-12-11
-esperaba: mientras una reparación corre, que el panel diga que sigue viva (tiempo transcurrido o paso en curso) y que el botón no sea la única señal.
-paso: el panel solo cambiaba el label del botón a "Aplicando parche y verificando…" y lo deshabilitaba; el request respondía recién al final. Una corrida que espera turnos de Groq se veía exactamente igual que una colgada.
-repro: ui-20261211-151500 — en `:3300`, proyecto 9 (`QA · ts-badge`), "Reparar FLW-01 con IA": a los 3 s el botón dice `Aplicando parche… 00:02`, el reloj avanza y aparece `Cancelar`. Antes de este cambio, el texto era estático los 193 s de la corrida original.
-evidencia: 2026-12-11-reparacion-sin-progreso.md
-test: tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque
-sha: 430e277
-aceptado: —
-
-## I-21 · La reparación no tiene deadline total ni forma de cancelarse
-sev: P2
-estado: arreglado
-fecha: 2026-12-11
-esperaba: un tope de tiempo explícito para una reparación, en el cliente o en el servidor, y un mensaje claro cuando se corta.
-paso: el único límite era por turno (`MAX_TOTAL_WAIT_MS = 180_000`) dentro de un loop de 14 turnos, así que el peor caso teórico rondaba los 42 minutos; el cliente hacía `fetch` sin `AbortController` y el botón quedaba deshabilitado hasta que llegaba la respuesta.
-repro: ui-20261211-151500 — cancelar a los `00:07` muestra `Cancelaste la espera a los 00:07. La corrida puede seguir en el servidor: revisá el historial.` y el botón vuelve a "Reparar FLW-01 con IA" sin errores en consola. La corrida siguió igual: `repair_runs` id 2 quedó `verified`, `verifiedAfter OK`, `gate=ok` (5.613 tok) y el parche estaba en disco. El deadline de 10 min está cubierto por `tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes` (no se esperó en vivo).
-evidencia: 2026-12-11-reparacion-sin-deadline.md
-test: tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes
-sha: 430e277
+sha: 300cf13
 aceptado: —
 
 ## Cerrados
@@ -98,6 +72,8 @@ aceptado: —
 | I-9 | 2026-12-10 | 1652127 | — (real-20261210-140241) | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-13 | 2026-12-10 | fddedf5 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-19 | 2026-12-10 | 6f1478c | — (real-20261210-220300) | 2026-12-10 "quedó genial" |
+| I-20 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
+| I-21 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
 | I-11 | 2026-12-10 | 6fdce57 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover | 2026-12-10 "ya los vi" |
 | I-10 | 2026-12-10 | 1652127 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado | 2026-12-10 "ya los vi" |
 | I-16 | 2026-12-10 | 665344b | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta | 2026-12-10 "ya los vi" |
