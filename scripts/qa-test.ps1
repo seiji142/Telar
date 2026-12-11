@@ -134,8 +134,14 @@ if ($Status) {
 # vuelve a levantar, para que "correr dos veces" deje exactamente lo mismo.
 if (Test-Path $statePath) {
   Write-Dim "había un entorno de test de este script arriba; se reinicia"
+  # El hash del lockfile sobrevive al reinicio: sin esto, cada corrida volvería
+  # a instalar dependencias aunque nada cambió.
+  $previousLockHash = $state.lockHash
   Stop-QaEnv $state $statePath
   $state = Get-QaState $statePath
+  if ($previousLockHash) {
+    $state | Add-Member -NotePropertyName lockHash -NotePropertyValue $previousLockHash -Force
+  }
   # El puerto se libera cuando el proceso muere, no antes: sin esta espera el
   # chequeo de abajo fallaría contra nuestro propio reinicio.
   $deadline = (Get-Date).AddSeconds(15)

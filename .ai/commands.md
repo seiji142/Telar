@@ -34,6 +34,14 @@ Guard de rama (ver `.ai/rules.md` §10): al empezar, declarar
 `git rev-parse --show-toplevel` y `git branch --show-current`; en la carpeta
 principal, `git_ver_estado` antes de **cada** commit.
 
+**`session_move` no mueve al MCP git_publisher.** El server resuelve el repo
+desde su propio cwd, que puede ser el worktree anterior: pasó el 2026-12-11 —
+`git_crear_rama` después de `session_move` creó la rama en el worktree vecino y
+dejó la sesión detached. Después de crear la rama, `git_ver_ramas` muestra en
+qué carpeta quedó cada una (`(ruta)` al lado): si no es la tuya, se corrige con
+`git -C <otro-worktree> checkout <su-rama>` y `git checkout <la-tuya>` desde el
+tuyo, antes de commitear.
+
 Al cerrar la tarea, el worktree se borra con `git_worktree_eliminar`
 (MCP git_publisher): rehúsa por defecto (árbol sucio / carpeta no vacía). No
 borrar a mano con `Remove-Item`/`rm`.
