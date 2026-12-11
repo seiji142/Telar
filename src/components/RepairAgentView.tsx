@@ -633,6 +633,7 @@ export function RepairAgentView({
                       linesAdded={patch.linesAdded}
                       linesRemoved={patch.linesRemoved}
                       explanation={patch.explanation}
+                      gate={patch.gate}
                     />
                   ))}
                 </div>
