@@ -18,8 +18,26 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
 | 2026-12-10 | Un identificador no es prosa: `deleteAccount` no tiene límite de palabra. Normalizá camelCase y separadores antes de comparar un léxico. | GENERAL | `.ai/context.md` |
 | 2026-12-10 | El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un overlay abierto (portal en el `body` o hermano en la misma sección) desaparece del delta si solo mirás el subtree. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | `next dev` sirve un archivo con error de tipos: el flujo cierra OK sobre un repo que no compila. Un parche se acepta recién cuando compila, y el gate necesita línea base para no rechazar todo en un proyecto ya roto. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | Una URL de prueba sin revisión fija no es un entorno: el puerto se lo queda cualquier checkout y sirve un build viejo. El entorno se despliega aparte e imprime `ref@sha`. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | Windows PowerShell 5.1 lee un `.ps1`/JSON sin BOM como ANSI: los scripts van en UTF-8 con BOM, el JSON se lee con `-Encoding UTF8` y la salida se fija a UTF-8. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | El MCP `git_publisher` no sigue a `session_move`: `git_crear_rama` puede crear la rama en el worktree anterior. Verificá con `git_ver_ramas` antes de commitear. | GENERAL | `.ai/commands.md` |
 
 ## Entradas
+
+### 2026-12-11 — Entorno de test propio, con URL fija y catálogo
+
+- **Cambió:** `scripts/qa-test.ps1` despliega un entorno de test en una carpeta reusable (`QA_TEST_ROOT`, `C:\dev\qa-test`): checkout propio con revisión fijada, cluster y base propios (`:5433`, `app_db_test`), app en `:3300`, catálogo `qa/projects.json`, `-Status`/`-Stop`/`-Prune`. Las utilidades de puertos y estado se movieron a `scripts/qa-lib.ps1`, que ahora comparten los dos entornos.
+- **Por qué:** el 2026-12-11 la URL de trabajo sirvió el build de ayer del checkout principal mientras el cambio se medía en un worktree; nadie podía saber qué revisión estaba mirando. Y los proyectos apuntaban a carpetas de `C:\dev\wt` que se borran, dejando filas zombi.
+- **Medido:** tres deploys seguidos (sin duplicar proyectos, ids 4-8 estables), mapeo real de los 5 fixtures, `-Prune` borró los 3 zombis del seed, `-Stop` bajó sus 7 procesos dejando `:3110` y `:5432` intactos, y un puerto ajeno en `:3320` abortó con PID y comando. Dos defectos encontrados en las corridas: reinstalaba dependencias al reiniciar (hash del lockfile perdido) y los acentos salían rotos en PowerShell 5.1.
+- **REPLAN:** spec `docs/specs/entorno-de-test.md` implementado. Próxima tarea pendiente de decisión: un target TypeScript con defecto real en el catálogo, para ver el badge verde de compilación compilando de verdad (hoy el demo shop está healthy y los fixtures son HTML).
+
+### 2026-12-11 — Un parche que no compila no se acepta (gate de compilación)
+
+- **Cambió:** después de escribir el parche, el reparador compila el proyecto auditado con su propio `tsc` (`--noEmit`) y su propio `tsconfig`. Si el parche **introduce** un error de tipos, restaura el archivo en disco y le devuelve los errores al modelo como error de herramienta, dentro del presupuesto de turnos. El veredicto viaja en `RepairPatch.gate` (`jsonb`, sin migración): `ok`, `skipped` (sin `tsconfig` o sin TypeScript local) o `preexisting` (el proyecto ya no compilaba y el parche no agrega nada).
+- **Por qué:** `next dev` sirve un archivo con error de tipos, así que Playwright cerraba el flujo OK sobre un repo que ya no hacía `build`. Mismo falso verde que cerró la auditoría de las etapas 0-1, un piso más abajo.
+- **Medido:** 176/176 tests; con un proyecto real, parche sano `ok` en 1,5 s, tipo roto `failed` con `TS2322` y el archivo restaurado, error nuevo sobre un proyecto ya roto rechazado, y parche inocuo sobre un proyecto roto aceptado como `preexisting`. En el entorno de test, una reparación real sobre un fixture registró `gate=skipped · sin-tsconfig` y el panel lo muestra en ámbar.
+- **REPLAN:** spec `docs/specs/gate-typecheck.md` implementado. El aislamiento con `git worktree` (la otra mitad de la fase 4) queda afuera a propósito: 54-60 s de `npm install` por corrida y el junction descartado porque rompe Turbopack.
 
 ### 2026-12-11 — Publicación a `main` (PR #20)
 

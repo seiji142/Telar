@@ -99,6 +99,16 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un
   overlay abierto (portal en el `body` o hermano en la misma seccion) desaparece
   del delta si solo miras el subtree, y el probe se reporta `effect=none`.
+- `next dev` sirve un archivo con error de tipos: el flujo cierra OK sobre un
+  repo que no compila. Para decir que un parche sirvio, compile primero (con el
+  `tsc` del proyecto auditado) y guarde una linea base, o un proyecto ya roto
+  rechazaria todos los parches.
+- Una URL de prueba sin revision fija no es un entorno: el puerto lo toma
+  cualquier checkout y sirve un build viejo. El entorno de test se despliega
+  aparte (`scripts/qa-test.ps1`, `:3300`, base propia) y anuncia `ref@sha`.
+- Windows PowerShell 5.1 lee un `.ps1` o un JSON sin BOM como ANSI: los scripts
+  van en UTF-8 con BOM, el JSON se lee con `-Encoding UTF8` y la salida se fija
+  a UTF-8, o los acentos llegan como `Ã³` a la consola y a los logs.
 
 ## Ramas del Proyecto
 
