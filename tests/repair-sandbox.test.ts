@@ -279,3 +279,17 @@ test(
 test("el path del sandbox cuelga de nuestra carpeta, por proyecto", () => {
   assert.equal(sandboxPathFor("C:/telar/storage/worktrees", 42), path.join(path.resolve("C:/telar/storage/worktrees"), "42"));
 });
+
+test("el checkout de otro proyecto en storage no entra en el build propio", async () => {
+  // El sandbox vive en `storage/worktrees/<id>` y adentro hay código de OTRO
+  // proyecto, con sus rutas. Si el build propio lo escanea, compila ajena con
+  // nuestras rutas y falla: pasó de verdad, con el demo shop.
+  const root = process.cwd();
+  const tsconfig = JSON.parse(await readFile(path.join(root, "tsconfig.json"), "utf8"));
+  assert.ok(
+    (tsconfig.exclude ?? []).includes("storage"),
+    "tsconfig.json debe excluir storage/: adentro viven checkouts de proyectos auditados"
+  );
+  const eslint = await readFile(path.join(root, "eslint.config.mjs"), "utf8");
+  assert.match(eslint, /storage\/\*\*/, "eslint.config.mjs debe ignorar storage/");
+});

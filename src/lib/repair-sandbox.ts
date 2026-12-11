@@ -227,7 +227,7 @@ interface Executable {
  * the real process on timeout. This was the bug that left every sandbox without
  * `node_modules`, so it is also covered by a test that really installs.
  */
-export function npmExecutable(): Executable {
+function npmExecutable(): Executable {
   if (process.platform !== "win32") return { file: "npm", prefix: [], shell: false };
   const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
   if (existsSync(cli)) return { file: process.execPath, prefix: [cli], shell: false };

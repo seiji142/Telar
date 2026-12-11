@@ -158,12 +158,18 @@ export function UnifiedDiffViewer({
           )}
         </p>
       )}
-      {isolation && isolation.kind === "none" && (
+      {isolation && (
         <p className="flex items-center gap-1.5 border-b border-[#1A202E] bg-[#0D1017] px-3.5 py-1.5 font-mono text-[10px] tracking-tight">
-          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
-          <span className="text-slate-400">
-            sin aislamiento: {ISOLATION_SKIP_REASONS[isolation.reason ?? ""] ?? isolation.reason ?? "no verificable"}
-          </span>
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${isolation.kind === "worktree" ? "bg-emerald-400" : "bg-slate-500"}`}
+          />
+          {isolation.kind === "worktree" ? (
+            <span className="text-emerald-300">probado en un worktree antes de tocar el proyecto</span>
+          ) : (
+            <span className="text-slate-400">
+              sin aislamiento: {ISOLATION_SKIP_REASONS[isolation.reason ?? ""] ?? isolation.reason ?? "no verificable"}
+            </span>
+          )}
         </p>
       )}
       <div className="overflow-x-auto py-1 font-mono text-[12px] leading-[1.6]">

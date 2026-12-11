@@ -83,7 +83,13 @@ lo que arrancó. `node:fs` para copiar archivos. Nada nuevo en `package.json`.
 Telar). Un worktree **dentro** del proyecto del usuario le ensucia el árbol y le
 aparece en su `git status`: inaceptable. Se crea con
 `git worktree add --detach <ruta> HEAD` y se reutiliza entre reparaciones del
-mismo proyecto.
+mismo proyecto; al reutilizarlo se mueve al `HEAD` actual del proyecto
+(`checkout -f --detach`), porque un worktree que se queda en el commit con el que
+nació juzga código viejo. El `-f` solo descarta lo que vive en el sandbox.
+
+Como el sandbox cuelga de `storage/` del proyecto que lo hospeda y adentro hay
+código de **otro** proyecto, `storage` queda excluido del `tsconfig.json` y del
+lint de Telar: sin eso, el build propio compila ajena con nuestras rutas.
 
 ### D2 — `npm install` se paga una vez por proyecto, no por parche
 
@@ -151,11 +157,13 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
 
 ### Medido el 2026-12-11
 
-- `tests/repair-sandbox.test.ts`: 9 casos (sin git → `none`; worktree creado
+- `tests/repair-sandbox.test.ts`: 12 casos (sin git → `none`; worktree creado
   fuera del proyecto y reutilizado; install una vez y de nuevo al cambiar el
   lockfile; sandbox dentro del proyecto rechazado; escritura que escapa
-  rechazada; siembra de archivos involucrados; promote solo con worktree y
-  veredicto aceptado).
+  rechazada; siembra de archivos involucrados; `isolationActive` solo con
+  worktree listo; dependencias fallidas → `ready: false`; **install real de
+  `npm` en Windows**; worktree reutilizado que sigue el `HEAD` nuevo del
+  proyecto; `storage/` excluido del build propio).
 - Corrida de integración con un repo git real (proyecto temporal, `tsconfig`,
   `typescript` por junction dentro del sandbox):
 
@@ -163,11 +171,11 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
   |---|---|
   | `ensureSandbox` | `kind: "worktree"`, root fuera del proyecto, `ready: true` |
   | Parche roto escrito en el sandbox | gate `failed · TS2322` |
-  | `shouldPromote` | `false` |
+  | Promoción | `isolationActive` decide; el sandbox no listo no promueve |
   | **Hash del archivo real antes/después** | **idéntico** (`1 + 1` intacto) |
   | Archivo en el sandbox | con el parche roto |
 
-- Suite completa: 190/190. `typecheck` y `build` limpios, `lint` 0 errores.
+- Suite completa: 193/193. `typecheck` y `build` limpios, `lint` 0 errores.
 
 ## 7. Criterio de aceptación
 
@@ -204,5 +212,12 @@ se verifica como hoy. Un proyecto sin git se comporta como antes y el panel dice
 - Fix aplicado [LOCAL]: un lockfile sin paquetes no deja `node_modules`; el
   marcador `.qa-deps` solo se confía junto a la carpeta, y la carpeta se crea
   vacía tras instalar para no reinstalar en cada corrida.
-- Qué sección de este spec cambia por el fix: §3, §4, §6 (mediciones) y §8.
+- Fix aplicado [LOCAL]: el sandbox cuelga de `storage/` del proyecto que lo
+  hospeda, y el build propio compila `**/*.ts`: escaneaba el checkout del demo
+  con las rutas de Telar y rompía `next build` en el entorno de test. `storage`
+  queda excluido en `tsconfig.json` y `eslint.config.mjs`, con test que lo fija.
+- Fix aplicado [LOCAL]: un worktree reutilizado se queda en el commit con el que
+  nació; el veredicto juzgaba el árbol de ayer. El reuso ahora hace
+  `checkout -f --detach` al `HEAD` del proyecto, con test real de git.
+- Qué sección de este spec cambia por el fix: §3, §4, §5 (D1, D6), §6 y §8.
 - Test anti-regresión que lo cubre: `tests/repair-sandbox.test.ts` completo.
