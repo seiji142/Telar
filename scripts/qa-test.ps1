@@ -53,9 +53,27 @@ $dbUrl = "postgresql://postgres:postgres@127.0.0.1:$dbPort/$dbName"
 $targetPorts = @(3301, 3320, 3321, 3322, 3323, 3324)
 $fixedPorts = @($appPort) + $targetPorts + @($dbPort)
 
-function Write-Step([string]$Text) { Write-Host $Text -ForegroundColor Cyan }
-function Write-Dim([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkGray }
+function Write-Step([string]$Text) { Write-Host $Text -ForegroundColor Cyan }function Write-Dim([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkGray }
 function Write-Warn([string]$Text) { Write-Host "  aviso: $Text" -ForegroundColor Yellow }
+
+<#
+  La API del producto devuelve JSON sin `charset`, y PowerShell 5.1 lo decodifica
+  como Latin-1: "QA · x" llega como "QA Â· x". El script compara ese nombre con
+  el del catálogo, no coincide, y crea un proyecto duplicado. Por eso la
+  respuesta se decodifica UTF-8 a mano desde los bytes.
+#>
+function Invoke-QaApi([string]$Uri, [string]$Method = "GET", $Payload = $null, [int]$TimeoutSec = 60) {
+  $request = @{ Uri = $Uri; Method = $Method; UseBasicParsing = $true; TimeoutSec = $TimeoutSec }
+  if ($null -ne $Payload) {
+    $json = $Payload | ConvertTo-Json -Depth 5
+    $request.ContentType = "application/json; charset=utf-8"
+    $request.Body = [System.Text.Encoding]::UTF8.GetBytes($json)
+  }
+  $response = Invoke-WebRequest @request
+  $bytes = $response.RawContentStream.ToArray()
+  if (-not $bytes -or $bytes.Length -eq 0) { return $null }
+  return ([System.Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json)
+}
 
 # --- Expansión de ${VAR} -----------------------------------------------------
 # Un catálogo declara rutas que dependen de la máquina (${QA_DEMO_ROOT}). Una
@@ -83,6 +101,7 @@ function Get-Catalog {
   $catalogPath = Join-Path $appDir "qa\projects.json"
   if (-not (Test-Path $catalogPath)) {
     Write-Host "ROJO: el checkout no trae qa/projects.json ($catalogPath)." -ForegroundColor Red
+    Write-Host "La revisión servida es $(Get-AppSha): si esperabas otra, el fetch falló y el checkout quedó atrasado."
     exit 1
   }
   # -Encoding UTF8 explícito: el catálogo es JSON sin BOM, y Windows PowerShell
@@ -164,18 +183,31 @@ if (-not (Assert-QaPortsFree $fixedPorts)) {
 New-Item -ItemType Directory -Force -Path $Root, $logsDir | Out-Null
 
 # --- Checkout ----------------------------------------------------------------
+# El clon sigue al remoto del repo, no a la carpeta desde donde corrés el
+# script: si corrés desde un worktree efímero, clonar desde ahí deja el entorno
+# apuntando a una ruta que desaparece y sin forma de actualizarse.
+$sourceUrl = (& git -C $repoRoot remote get-url origin 2>$null | Select-Object -First 1)
+if (-not $sourceUrl) { $sourceUrl = $repoRoot }
+
 Write-Step "Actualizando el checkout de test..."
 if (-not (Test-Path (Join-Path $appDir ".git"))) {
-  # Clone local: no depende de la red ni del remoto para el caso normal.
-  & git clone --quiet $repoRoot $appDir 2>&1 | Out-Null
+  & git clone --quiet $sourceUrl $appDir 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) {
-    Write-Host "ROJO: no se pudo clonar $repoRoot en $appDir." -ForegroundColor Red
+    Write-Host "ROJO: no se pudo clonar $sourceUrl en $appDir." -ForegroundColor Red
     exit 1
   }
-  Write-Dim "clonado desde $repoRoot"
+  Write-Dim "clonado desde $sourceUrl"
 } else {
+  # Un clon viejo puede apuntar a un worktree que ya no existe: se reapunta.
+  $currentUrl = (& git -C $appDir remote get-url origin 2>$null | Select-Object -First 1)
+  if ($currentUrl -and $currentUrl -ne $sourceUrl) {
+    & git -C $appDir remote set-url origin $sourceUrl 2>&1 | Out-Null
+    Write-Dim "remoto del checkout reapuntado a $sourceUrl"
+  }
   & git -C $appDir fetch --prune --quiet origin 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Write-Warn "git fetch falló; se usa lo que ya está en el checkout" }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warn "git fetch falló: el checkout puede estar atrasado (revisión $(Get-AppSha))"
+  }
 }
 
 $dirty = (& git -C $appDir status --porcelain 2>$null | Out-String).Trim()
@@ -224,6 +256,12 @@ if (-not (Test-Path $envPath)) {
 } else {
   Write-Dim ".env.local del test ya existe, se respeta"
 }
+
+# El catálogo se lee acá, antes de levantar nada: si la revisión no lo trae,
+# el deploy tiene que fallar sin dejar la app y el Postgres huérfanos en sus
+# puertos (pasó el 2026-12-11 tras un fetch fallido).
+$catalog = Get-Catalog
+$base = "http://127.0.0.1:$appPort"
 
 # --- Dependencias y build ----------------------------------------------------
 $lockPath = Join-Path $appDir "package-lock.json"
@@ -295,9 +333,6 @@ if (-not (Wait-QaHealth "http://127.0.0.1:$appPort/api/health" 60)) {
 }
 Write-Dim "app lista"
 
-$catalog = Get-Catalog
-$base = "http://127.0.0.1:$appPort"
-
 # --- Target servers + registro ----------------------------------------------
 $registered = @()
 $skipped = @()
@@ -353,7 +388,7 @@ foreach ($target in @($catalog.targets)) {
   }
 }
 
-$projects = @((Invoke-RestMethod -Uri "$base/api/projects" -TimeoutSec 60).projects)
+$projects = @((Invoke-QaApi "$base/api/projects").projects)
 $links = @()
 foreach ($entry in $registered) {
   $match = $projects | Where-Object { $_.name -eq $entry.name } | Select-Object -First 1
@@ -362,20 +397,19 @@ foreach ($entry in $registered) {
       Write-Warn "'$($entry.name)' ya existe con otra ruta o URL; corré -Force para re-crearlo"
       continue
     }
-    Invoke-RestMethod -Uri "$base/api/projects/$($match.id)" -Method Delete -TimeoutSec 60 | Out-Null
+    Invoke-QaApi "$base/api/projects/$($match.id)" -Method DELETE | Out-Null
     Write-Dim "'$($entry.name)' borrado para re-crearlo con la ruta del catálogo"
     $match = $null
   }
 
   if (-not $match) {
-    $body = @{
+    $payload = @{
       name = $entry.name
       rootPath = $entry.root
       baseUrl = $entry.baseUrl
       framework = $entry.framework
-    } | ConvertTo-Json
-    $created = Invoke-RestMethod -Uri "$base/api/projects" -Method POST -ContentType "application/json" `
-      -Body $body -TimeoutSec 600
+    }
+    $created = Invoke-QaApi "$base/api/projects" -Method POST -Payload $payload -TimeoutSec 600
     $projectId = [int]$created.project.id
     Write-Dim "proyecto '$($entry.name)' creado (id $projectId)"
   } else {
@@ -389,8 +423,7 @@ if (-not $NoMap) {
   foreach ($link in $links) {
     Write-Dim "mapeando $($link.name)..."
     try {
-      Invoke-RestMethod -Uri "$base/api/projects/$($link.id)/map" -Method POST `
-        -ContentType "application/json" -Body "{}" -TimeoutSec 900 | Out-Null
+      Invoke-QaApi "$base/api/projects/$($link.id)/map" -Method POST -Payload @{} -TimeoutSec 900 | Out-Null
     } catch {
       Write-Warn "el mapeo de $($link.name) falló: $($_.Exception.Message)"
     }
@@ -399,7 +432,7 @@ if (-not $NoMap) {
 
 if ($Prune) {
   Write-Step "Podando proyectos cuya carpeta ya no existe..."
-  $projects = @((Invoke-RestMethod -Uri "$base/api/projects" -TimeoutSec 60).projects)
+  $projects = @((Invoke-QaApi "$base/api/projects").projects)
   foreach ($project in $projects) {
     $projectRoot = [string]$project.rootPath
     # `~` no lo resuelve la app (path.resolve de Node no expande home), así que
@@ -409,7 +442,7 @@ if ($Prune) {
       try { $exists = Test-Path -LiteralPath $projectRoot -PathType Container } catch { $exists = $false }
     }
     if ($exists) { continue }
-    Invoke-RestMethod -Uri "$base/api/projects/$($project.id)" -Method Delete -TimeoutSec 60 | Out-Null
+    Invoke-QaApi "$base/api/projects/$($project.id)" -Method DELETE | Out-Null
     Write-Dim "borrado '$($project.name)' (id $($project.id)) -> $projectRoot"
   }
 }

@@ -251,9 +251,24 @@ cuya carpeta desapareció. Lo confirma el humano en el chat antes del PR.
 - Fix aplicado [GENERAL]: el MCP `git_publisher` no sigue a `session_move`:
   `git_crear_rama` creó la rama en el worktree anterior y dejó la sesión
   detached. Quedó documentado en `.ai/commands.md` §Worktrees y en memoria.
-- Qué sección de este spec cambia por el fix: §6 (las mediciones) y §8.
-- Test anti-regresión que lo cubre: la corrida 3 (no reinstala) y la corrida con
-  `:3320` ocupado (falla con PID y comando), ambas en §6.
+- Fix aplicado [LOCAL]: el checkout de test se clonaba desde la carpeta donde
+  corría el script. Con un worktree efímero como origen, el `git fetch` falla
+  cuando ese worktree se borra y el entorno queda clavado en una revisión vieja
+  —que además puede no traer `qa/projects.json`—. Ahora clona desde el remoto
+  del repo (`origin`) y reapunta un checkout que ya exista con otro remoto.
+- Fix aplicado [LOCAL]: el catálogo se leía después de levantar app y Postgres.
+  Una revisión sin catálogo abortaba dejando los dos procesos huérfanos en sus
+  puertos, y la corrida siguiente los rechazaba como "puerto ajeno". Ahora se
+  lee antes de arrancar nada.
+- Fix aplicado [GENERAL]: PowerShell 5.1 decodifica la respuesta JSON como
+  Latin-1 cuando no trae `charset`, así que `QA · x` llega como `QA Â· x`. El
+  script comparaba ese nombre contra el catálogo, no coincidía y **creaba un
+  proyecto duplicado**. No era cosmético. Ahora las respuestas se decodifican
+  UTF-8 desde los bytes (`Invoke-WebRequest` + `RawContentStream`).
+- Qué sección de este spec cambia por el fix: §5 (D1: de dónde clona y cuándo
+  se lee el catálogo) y §8.
+- Test anti-regresión que lo cubre: la corrida posterior al fix reutiliza los
+  ids 4-8 sin duplicar; el helper devuelve el nombre con `U+00B7`.
 
 ### Medido el 2026-12-11
 
