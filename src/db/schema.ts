@@ -9,6 +9,8 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 
+import type { PatchGate } from "../lib/patch-gate";
+
 export interface ExtractedSelector {
   selector: string;
   strategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "css";
@@ -359,6 +361,11 @@ export interface RepairToolCall {
   };
 }
 
+/**
+ * Compile gate verdict stored with a patch that reached disk. Only approved
+ * patches are recorded here, so there is no "failed" state: a rejected attempt
+ * never becomes rollback material and lives in the run's tool calls instead.
+ */
 export interface RepairPatch {
   filePath: string;
   searchBlock: string;
@@ -368,6 +375,7 @@ export interface RepairPatch {
   linesAdded: number;
   linesRemoved: number;
   explanation: string;
+  gate?: PatchGate;
 }
 
 export const projects = pgTable("projects", {
