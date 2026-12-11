@@ -10,6 +10,7 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
+import { ensureSandbox, sandboxPathFor, seedSandbox, shouldPromote, writeInSandbox } from "@/lib/repair-sandbox";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -90,11 +91,28 @@ export async function POST(request: Request) {
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
+    // El parche se prueba primero en un worktree del proyecto, fuera de su
+    // carpeta. Sin repo no hay aislamiento: se comporta como antes y el
+    // veredicto lo dice, en vez de prometer una garantía que no existe.
+    const sandbox = await ensureSandbox({
+      projectRoot: project.rootPath,
+      sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
+    });
+    if (sandbox.kind === "worktree") {
+      const involved = new Set(flow.involvedFiles);
+      await seedSandbox(
+        sandbox,
+        files.filter((file) => involved.has(file.filePath)).map((file) => ({ filePath: file.filePath, content: file.content }))
+      );
+    }
+    const isolation = { kind: sandbox.kind, ...(sandbox.reason ? { reason: sandbox.reason } : {}) };
+
     // Baseline: compiling before the first patch separates "this patch broke
     // the build" from "the project already did not compile". Without it every
     // patch on a broken project would be rejected and the feature would look
-    // like a regression of the repair agent.
-    const baselineGate = await typecheckProject({ rootPath: project.rootPath });
+    // like a regression of the repair agent. It is measured where the patches
+    // are compiled: the sandbox.
+    const baselineGate = await typecheckProject({ rootPath: sandbox.root });
     const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
 
     const result = await runSurgicalRepair({
@@ -104,15 +122,15 @@ export async function POST(request: Request) {
       model,
       groqApiKey,
       hooks: {
-        // The repair is real: the patch lands in the project folder so the
-        // running app serves it, and rollback restores it from the same record.
+        // The patch lands in the sandbox first; the project folder only sees it
+        // after the compile gate approves it (see `gatePatch`).
         applyPatchToDisk: async ({ filePath, content }) => {
-          await writeProjectFile(project.rootPath, filePath, content);
+          await writeInSandbox(sandbox, filePath, content);
         },
         // `next dev` serves a file with a type error, so the flow alone cannot
         // tell a repair from a repo that no longer builds. The compiler verdict
         // travels with the patch and, when it fails, back to the model.
-        gatePatch: async () => {
+        gatePatch: async ({ filePath, content, before }) => {
           if (baselineGate.status === "skipped") {
             return {
               ok: true,
@@ -121,10 +139,7 @@ export async function POST(request: Request) {
               durationMs: 0,
             };
           }
-          const gate = await typecheckProject({ rootPath: project.rootPath });
-          if (gate.status === "ok") {
-            return { ok: true, status: "ok", durationMs: gate.durationMs };
-          }
+          const gate = await typecheckProject({ rootPath: sandbox.root });
           if (gate.status === "skipped") {
             return {
               ok: true,
@@ -137,9 +152,24 @@ export async function POST(request: Request) {
           // already uncompilable gets the repair it asked for, and the badge
           // says the truth about it.
           const introduced = introducedDiagnostics(gate.errors, baselineKeys);
-          if (introduced.length === 0 && baselineGate.status === "failed") {
-            return { ok: true, status: "preexisting", durationMs: gate.durationMs };
+          const accepted =
+            gate.status === "ok" || (introduced.length === 0 && baselineGate.status === "failed");
+
+          if (accepted) {
+            // The patch earned its way out of the sandbox: now the project gets it.
+            if (shouldPromote(sandbox, gate.status === "ok" ? "ok" : "preexisting")) {
+              await writeProjectFile(project.rootPath, filePath, content);
+            }
+            return {
+              ok: true,
+              status: gate.status === "ok" ? "ok" : "preexisting",
+              durationMs: gate.durationMs,
+            };
           }
+
+          // Rejected: the sandbox goes back to the previous bytes so the next
+          // attempt compiles against a clean tree. The project never changed.
+          if (sandbox.kind === "worktree") await writeInSandbox(sandbox, filePath, before);
           return {
             ok: false,
             status: "failed",
@@ -169,6 +199,10 @@ export async function POST(request: Request) {
         // read the steps from before the repair.
       },
     });
+
+    // Every patch carries where it was tested before reaching the project:
+    // a worktree when the project has a repo, `none` when it does not.
+    const patches = result.patches.map((patch) => ({ ...patch, isolation }));
 
     // Persist any surgical patches directly into project_files
     for (const upd of result.updatedFiles) {
@@ -259,9 +293,9 @@ export async function POST(request: Request) {
     // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
     const repairStatus =
-      verified.status === "OK" && result.patches.length > 0
+      verified.status === "OK" && patches.length > 0
         ? "verified"
-        : result.patches.length > 0 && resolvedTargets > 0
+        : patches.length > 0 && resolvedTargets > 0
           ? "partial"
           : "failed";
     const [savedRun] = await db
@@ -283,7 +317,7 @@ export async function POST(request: Request) {
         durationMs: result.durationMs,
         summary: result.summary,
         toolCalls: result.toolCalls,
-        patches: result.patches,
+        patches,
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
         beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,

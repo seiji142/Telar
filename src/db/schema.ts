@@ -366,6 +366,18 @@ export interface RepairToolCall {
  * patches are recorded here, so there is no "failed" state: a rejected attempt
  * never becomes rollback material and lives in the run's tool calls instead.
  */
+/**
+ * Where the patch was tested before it reached the project folder.
+ * `none` means the project has no repository to isolate into, so the patch was
+ * written first and restored on failure: the panel must say that, not imply the
+ * stronger guarantee.
+ */
+export interface PatchIsolation {
+  kind: "worktree" | "none";
+  /** Why there is no isolation: sin-git, no-es-la-raiz, worktree-fallo, dependencias-fallaron. */
+  reason?: string;
+}
+
 export interface RepairPatch {
   filePath: string;
   searchBlock: string;
@@ -376,6 +388,7 @@ export interface RepairPatch {
   linesRemoved: number;
   explanation: string;
   gate?: PatchGate;
+  isolation?: PatchIsolation;
 }
 
 export const projects = pgTable("projects", {

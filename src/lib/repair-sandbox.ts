@@ -1,0 +1,203 @@
+import { execFile } from "node:child_process";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+
+/**
+ * Isolation for a model-written patch: the file lands in a `git worktree` of
+ * the audited project, compiles there, and only then is copied to the real
+ * folder. Without a repo there is no worktree, and the caller must say so
+ * instead of promising a guarantee it cannot keep.
+ *
+ * The worktree lives OUTSIDE the audited project on purpose: a worktree inside
+ * it would show up in the user's `git status`.
+ */
+
+export type IsolationKind = "worktree" | "none";
+
+/** Why isolation could not be used. Only present when kind is "none". */
+export type IsolationSkipReason = "sin-git" | "no-es-la-raiz" | "worktree-fallo" | "dependencias-fallaron";
+
+export interface Sandbox {
+  kind: IsolationKind;
+  /** Where the patch is written. Equals the project root when there is no isolation. */
+  root: string;
+  projectRoot: string;
+  reason?: IsolationSkipReason;
+  /** False when dependencies could not be installed: compile there would lie. */
+  ready: boolean;
+}
+
+export interface SandboxCommand {
+  program: "git" | "npm";
+  args: string[];
+  cwd: string;
+  timeoutMs: number;
+}
+
+export type SandboxRunner = (
+  command: SandboxCommand
+) => Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
+
+export interface SandboxInput {
+  projectRoot: string;
+  /** Full path of the worktree folder, owned by us (never inside the project). */
+  sandboxRoot: string;
+  runner?: SandboxRunner;
+  /** npm install can be slow on a big project; 0 disables the install step. */
+  installTimeoutMs?: number;
+}
+
+const DEFAULT_INSTALL_TIMEOUT_MS = 240_000;
+
+/** Absolute path of the sandbox for one project, under our storage folder. */
+export function sandboxPathFor(worktreesRoot: string, projectId: number): string {
+  return path.join(path.resolve(worktreesRoot), String(projectId));
+}
+
+/**
+ * Ensures a sandbox for the project. Reuses the worktree if it is already
+ * there; installs dependencies once and again only when the lockfile changes.
+ */
+export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
+  const root = path.resolve(input.projectRoot);
+  const sandbox = path.resolve(input.sandboxRoot);
+  const runner = input.runner ?? defaultRunner;
+
+  if (!(await isGitRoot(root))) {
+    return { kind: "none", root, projectRoot: root, reason: "sin-git", ready: true };
+  }
+
+  // A worktree inside the project would dirty the user's tree: refuse it.
+  if (isInside(sandbox, root)) {
+    return { kind: "none", root, projectRoot: root, reason: "worktree-fallo", ready: true };
+  }
+
+  if (!(await exists(path.join(sandbox, ".git")))) {
+    await mkdir(path.dirname(sandbox), { recursive: true });
+    const added = await runner({
+      program: "git",
+      args: ["-C", root, "worktree", "add", "--detach", sandbox, "HEAD"],
+      cwd: root,
+      timeoutMs: 60_000,
+    });
+    if (added.code !== 0) {
+      return { kind: "none", root, projectRoot: root, reason: "worktree-fallo", ready: true };
+    }
+  }
+
+  const installed = await ensureDependencies(sandbox, runner, input.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS);
+  if (!installed) {
+    return { kind: "worktree", root: sandbox, projectRoot: root, reason: "dependencias-fallaron", ready: false };
+  }
+
+  return { kind: "worktree", root: sandbox, projectRoot: root, ready: true };
+}
+
+/**
+ * Copies the involved files with the content the repair already read, so the
+ * sandbox compiles against what the human has on screen and not only against
+ * HEAD. It is an approximation, documented in the spec: a file outside the
+ * involved list can still differ.
+ */
+export async function seedSandbox(sandbox: Sandbox, files: { filePath: string; content: string }[]): Promise<void> {
+  if (sandbox.kind !== "worktree") return;
+  for (const file of files) {
+    const target = resolveInside(sandbox.root, file.filePath);
+    if (!target) continue;
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, file.content.replace(/\r\n/g, "\n"), "utf8");
+  }
+}
+
+/** Writes the patched file into the sandbox (or the project when there is none). */
+export async function writeInSandbox(sandbox: Sandbox, filePath: string, content: string): Promise<void> {
+  const target = resolveInside(sandbox.root, filePath);
+  if (!target) throw new Error(`Ruta fuera del sandbox: ${filePath}`);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, content.replace(/\r\n/g, "\n"), "utf8");
+}
+
+/** True when the sandbox compiles and therefore the patch earned its way out. */
+export function shouldPromote(sandbox: Sandbox, gateStatus: "ok" | "preexisting" | "skipped" | "failed"): boolean {
+  if (sandbox.kind !== "worktree") return false;
+  return gateStatus === "ok" || gateStatus === "preexisting";
+}
+
+async function ensureDependencies(sandbox: string, runner: SandboxRunner, timeoutMs: number): Promise<boolean> {
+  if (!(await exists(path.join(sandbox, "package.json")))) return true;
+
+  const lockPath = path.join(sandbox, "package-lock.json");
+  const hash = (await exists(lockPath)) ? await hashFile(lockPath) : "sin-lock";
+  const marker = path.join(sandbox, ".qa-deps");
+  const previous = (await exists(marker)) ? (await readFile(marker, "utf8")).trim() : "";
+  if (previous === hash && (await exists(path.join(sandbox, "node_modules")))) return true;
+
+  const args = (await exists(lockPath)) ? ["ci", "--no-audit", "--no-fund"] : ["install", "--no-audit", "--no-fund"];
+  const install = await runner({ program: "npm", args, cwd: sandbox, timeoutMs });
+  if (install.code !== 0) return false;
+  await writeFile(marker, hash, "utf8");
+  return true;
+}
+
+async function hashFile(target: string): Promise<string> {
+  return createHash("sha256").update(await readFile(target)).digest("hex");
+}
+
+/** `.git` may be a directory or, in a worktree, a file. Both mean "repo root". */
+async function isGitRoot(projectRoot: string): Promise<boolean> {
+  try {
+    const info = await stat(path.join(projectRoot, ".git"));
+    return info.isDirectory() || info.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A path inside the project root would dirty the user's tree, so it is refused
+ * instead of being silently created.
+ */
+function isInside(candidate: string, root: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/** Same rule as the project writer: a model-provided path never escapes the root. */
+function resolveInside(root: string, relativePath: string): string | null {
+  if (path.isAbsolute(relativePath)) return null;
+  const normalized = relativePath.split(/[\\/]+/).filter(Boolean).join(path.sep);
+  if (!normalized || normalized.split(path.sep).includes("..")) return null;
+  const target = path.resolve(root, normalized);
+  const rootWithSep = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (!target.startsWith(rootWithSep)) return null;
+  return target;
+}
+
+async function exists(target: string): Promise<boolean> {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `execFile` without a shell: the only variable is the project's own config. */
+const defaultRunner: SandboxRunner = ({ program, args, cwd, timeoutMs }) =>
+  new Promise((resolve) => {
+    execFile(
+      program === "git" ? "git" : "npm",
+      args,
+      { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        const code = typeof error?.code === "number" ? error.code : error ? null : 0;
+        resolve({
+          code,
+          stdout: String(stdout ?? ""),
+          stderr: String(stderr ?? ""),
+          timedOut: Boolean(error?.killed),
+        });
+      }
+    );
+  });

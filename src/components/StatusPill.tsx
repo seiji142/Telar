@@ -67,6 +67,14 @@ const GATE_SKIP_REASONS: Record<string, string> = {
   "sin-typescript-instalado": "el proyecto no tiene TypeScript instalado",
 };
 
+/** Why a patch could not be tested in a worktree first. */
+const ISOLATION_SKIP_REASONS: Record<string, string> = {
+  "sin-git": "el proyecto no es un repo git, así que el parche se escribió directo",
+  "no-es-la-raiz": "el proyecto está dentro de otro repo, no es la raíz",
+  "worktree-fallo": "no se pudo preparar el worktree; el parche se escribió directo",
+  "dependencias-fallaron": "el worktree no pudo instalar dependencias",
+};
+
 export function UnifiedDiffViewer({
   filePath,
   beforeContent,
@@ -75,6 +83,7 @@ export function UnifiedDiffViewer({
   linesRemoved,
   explanation,
   gate,
+  isolation,
 }: {
   filePath: string;
   beforeContent: string;
@@ -89,6 +98,12 @@ export function UnifiedDiffViewer({
    * ever read as a pass.
    */
   gate?: { status: "ok" | "preexisting" | "skipped"; reason?: string; durationMs?: number };
+  /**
+   * Where the patch was tested before reaching the project. `none` means it was
+   * written to the real folder first: saying it silently would imply a
+   * guarantee the project cannot give without a repository.
+   */
+  isolation?: { kind: "worktree" | "none"; reason?: string };
 }) {
   const diff = React.useMemo(
     () => computeSimpleDiff(beforeContent, afterContent),
@@ -141,6 +156,14 @@ export function UnifiedDiffViewer({
               sin compilar: {GATE_SKIP_REASONS[gate.reason ?? ""] ?? gate.reason ?? "no verificable"}
             </span>
           )}
+        </p>
+      )}
+      {isolation && isolation.kind === "none" && (
+        <p className="flex items-center gap-1.5 border-b border-[#1A202E] bg-[#0D1017] px-3.5 py-1.5 font-mono text-[10px] tracking-tight">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+          <span className="text-slate-400">
+            sin aislamiento: {ISOLATION_SKIP_REASONS[isolation.reason ?? ""] ?? isolation.reason ?? "no verificable"}
+          </span>
         </p>
       )}
       <div className="overflow-x-auto py-1 font-mono text-[12px] leading-[1.6]">
