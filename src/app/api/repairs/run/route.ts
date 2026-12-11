@@ -9,6 +9,7 @@ import { verifyFlow } from "@/lib/flow-verifier";
 import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
+import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -89,6 +90,13 @@ export async function POST(request: Request) {
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
+    // Baseline: compiling before the first patch separates "this patch broke
+    // the build" from "the project already did not compile". Without it every
+    // patch on a broken project would be rejected and the feature would look
+    // like a regression of the repair agent.
+    const baselineGate = await typecheckProject({ rootPath: project.rootPath });
+    const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
+
     const result = await runSurgicalRepair({
       project,
       flow,
@@ -100,6 +108,45 @@ export async function POST(request: Request) {
         // running app serves it, and rollback restores it from the same record.
         applyPatchToDisk: async ({ filePath, content }) => {
           await writeProjectFile(project.rootPath, filePath, content);
+        },
+        // `next dev` serves a file with a type error, so the flow alone cannot
+        // tell a repair from a repo that no longer builds. The compiler verdict
+        // travels with the patch and, when it fails, back to the model.
+        gatePatch: async () => {
+          if (baselineGate.status === "skipped") {
+            return {
+              ok: true,
+              status: "skipped",
+              reason: baselineGate.reason ?? "no-verificable",
+              durationMs: 0,
+            };
+          }
+          const gate = await typecheckProject({ rootPath: project.rootPath });
+          if (gate.status === "ok") {
+            return { ok: true, status: "ok", durationMs: gate.durationMs };
+          }
+          if (gate.status === "skipped") {
+            return {
+              ok: true,
+              status: "skipped",
+              reason: gate.reason ?? "no-verificable",
+              durationMs: gate.durationMs,
+            };
+          }
+          // Only the errors this patch introduced reject it: a project that was
+          // already uncompilable gets the repair it asked for, and the badge
+          // says the truth about it.
+          const introduced = introducedDiagnostics(gate.errors, baselineKeys);
+          if (introduced.length === 0 && baselineGate.status === "failed") {
+            return { ok: true, status: "preexisting", durationMs: gate.durationMs };
+          }
+          return {
+            ok: false,
+            status: "failed",
+            reason: gate.reason ?? "errores",
+            errors: introduced.length > 0 ? introduced : gate.errors,
+            durationMs: gate.durationMs,
+          };
         },
         verify: async (workingFiles) => {
           const verification = await verifyFlow({
