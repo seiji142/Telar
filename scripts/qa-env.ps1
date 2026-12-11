@@ -2,7 +2,8 @@
   qa-env.ps1 - Levanta el entorno de verificación con puertos fijos.
 
   Uso:
-    .\scripts\qa-env.ps1              # arranca todo, crea/mapea los fixtures e imprime el link
+    .\scripts\qa-env.ps1              # arranca app y fixtures, sin registrar proyectos
+    .\scripts\qa-env.ps1 -Projects    # además crea/mapea los fixtures en esta base
     .\scripts\qa-env.ps1 -NoMap       # arranca sin re-mapear (más rápido si no cambió código)
     .\scripts\qa-env.ps1 -Rebuild     # fuerza next build antes de arrancar
     .\scripts\qa-env.ps1 -Stop        # baja solo lo que este script levantó
@@ -13,8 +14,9 @@
     - -Stop mata solo los PIDs que levantó, nunca por puerto: matar por puerto puede
       bajarse el :3000 de otra sesión.
     - No instala dependencias ni migra nada.
+    - Los proyectos que se testean se declaran en el entorno de test
+      (`qa/projects.json`, `scripts/qa-test.ps1`); este script no inventa filas.
     - El demo de qa-demo-shop se levanta solo si QA_DEMO_ROOT apunta a su carpeta.
-      Sin esa variable los cuatro links de los fixtures funcionan igual.
 #>
 param(
   [switch]$Stop,
@@ -22,9 +24,9 @@ param(
   [switch]$Rebuild,
   [switch]$NoMap,
   [switch]$SkipDemo,
-  # No crea ni mapea los proyectos de fixture: la app y los servidores quedan
-  # arriba y el humano conecta la carpeta como en un uso real.
-  [switch]$NoProjects
+  # Crea y mapea los proyectos de fixture en esta base. Apagado por defecto:
+  # lo que se testea se declara en el entorno de test, no acá.
+  [switch]$Projects
 )
 
 # Native commands (node, npm) write progress to stderr: with "Stop" PowerShell
@@ -139,7 +141,11 @@ if (-not (Wait-QaHealth "http://127.0.0.1:$appPort/api/health" 60)) {
 Write-Host "App lista." -ForegroundColor Green
 
 # --- Proyectos de fixture ------------------------------------------------
-if ($NoProjects) {
+# Desarrollo NO registra proyectos por su cuenta: el catálogo de lo que se
+# testea vive en el entorno de test (`qa/projects.json`, `scripts/qa-test.ps1`).
+# Registrar acá creaba proyectos con otros ids para los mismos fixtures y
+# mezclaba datos de prueba con el código en progreso. `-Projects` lo reactiva.
+if (-not $Projects) {
   Write-Host ""
   Write-Host "Entorno listo sin proyectos precargados. Conectá la carpeta en la app:" -ForegroundColor Green
   Write-Host "  http://127.0.0.1:$appPort"

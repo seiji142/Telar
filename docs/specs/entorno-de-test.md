@@ -60,8 +60,10 @@ así (`tienda-norte-web`, `clinica-pulse-portal`, `finflow-billing` → `~/proye
   - Migrar o tocar la base de desarrollo. El entorno de test tiene su propio
     cluster en otro puerto.
   - CI. El entorno es local.
-  - Cambiar el comportamiento de `qa-env.ps1` (sigue siendo el helper de
-    desarrollo con sus puertos).
+  - Cambiar los puertos ni el comportamiento de `qa-env.ps1` (sigue siendo el
+    helper de desarrollo). Sí cambia **qué registra**: deja de crear los
+    proyectos de fixture por su cuenta; lo que se testea se declara en el
+    catálogo del entorno de test.
 
 ## 3. Módulos / piezas
 
@@ -191,12 +193,18 @@ entorno de test necesita exactamente lo mismo. Se extraen a `scripts/qa-lib.ps1`
 y ambos scripts la consumen. La alternativa (copiar el bloque) garantiza que en
 tres meses arregles un bug en uno y no en el otro.
 
-### D6 — Un entorno de desarrollo no levanta la app del test
+### D6 - Un entorno de desarrollo no levanta la app del test
 
 `qa-env.ps1` se queda como helper de desarrollo (fixtures + demo en sus puertos).
 La app de test la levanta **solo** `qa-test.ps1`. Regla operativa que se escribe en
-`.ai/commands.md`: no se arranca `next start` a mano en `:3110` — es el error del
+`.ai/commands.md`: no se arranca `next start` a mano en `:3110` - es el error del
 2026-12-11.
+
+Y no registra proyectos por su cuenta: `-Projects` quedó como opción. Con los dos
+entornos separados, el auto-registro solo producía tres filas `QA · <fixture>` con
+ids distintos en cada base, para los mismos fixtures que el catálogo de test ya
+declara — y mezclaba datos de prueba con el código en progreso. Desarrollo arranca
+con lo que el humano conecte.
 
 ### Alternativas descartadas
 
@@ -274,10 +282,17 @@ sobre un fixture HTML y, sobre `QA · ts-badge`, el verde del gate:
   script comparaba ese nombre contra el catálogo, no coincidía y **creaba un
   proyecto duplicado**. No era cosmético. Ahora las respuestas se decodifican
   UTF-8 desde los bytes (`Invoke-WebRequest` + `RawContentStream`).
-- Qué sección de este spec cambia por el fix: §5 (D1: de dónde clona y cuándo
-  se lee el catálogo) y §8.
+- Fix aplicado [LOCAL]: con los dos entornos separados, el auto-registro de
+  fixtures en desarrollo es legado: duplica lo que declara el catálogo, con ids
+  distintos por base, y mezcla datos de prueba con el código en progreso.
+  `qa-env.ps1` ya no registra nada salvo `-Projects`.
+- Fix aplicado [LOCAL]: una base de test nueva se siembra con tres proyectos demo
+  de rutas ficticias (`~/proyectos/...`). No es un defecto del seed, pero deja el
+  entorno sucio: `-Prune` los borra (o se borran por API).
+- Qué sección de este spec cambia por el fix: §2, §5 (D1, D4, D6) y §8.
 - Test anti-regresión que lo cubre: la corrida posterior al fix reutiliza los
-  ids 4-8 sin duplicar; el helper devuelve el nombre con `U+00B7`.
+  ids 4-8 sin duplicar; el helper devuelve el nombre con `U+00B7`; el deploy de
+  `develop` sobre base nueva creó 4-9 y el gate respondió `ok` en 1.977 ms.
 
 ### Medido el 2026-12-11
 
