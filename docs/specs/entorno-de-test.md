@@ -237,6 +237,11 @@ impresa, con el catálogo mapeado, sin tocar el entorno de desarrollo; correrlo 
 veces no duplica nada; `-Stop` baja solo lo suyo; `-Prune` borra los proyectos
 cuya carpeta desapareció. Lo confirma el humano en el chat antes del PR.
 
+**Confirmado el 2026-12-11**: el humano vio el selector con solo los proyectos
+del catálogo, el badge ámbar `sin compilar: el proyecto no tiene tsconfig.json`
+sobre un fixture HTML y, sobre `QA · ts-badge`, el verde del gate:
+`compilación OK · 1.8s`.
+
 ## 8. Lecciones del fix (DESPUES de implementar, obligatorio)
 
 - Fix aplicado [LOCAL]: `Stop-QaEnv` borra el archivo de estado y con él el hash
