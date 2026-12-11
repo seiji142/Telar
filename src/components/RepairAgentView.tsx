@@ -168,9 +168,10 @@ export function RepairAgentView({
       }
     } catch (error) {
       // Only the wait was interrupted: the run itself may still finish on the
-      // server, and the history is where that gets confirmed.
-      const aborted = error instanceof DOMException && error.name === "AbortError";
-      if (aborted) {
+      // server, and the history is where that gets confirmed. `signal.aborted`
+      // es la fuente de verdad: el rechazo del fetch no siempre llega como
+      // DOMException, y comparar por tipo dejaba un rechazo sin manejar.
+      if (controller.signal.aborted) {
         setAbortReason(controller.signal.reason === "timeout" ? "timeout" : "manual");
       } else {
         throw error;
