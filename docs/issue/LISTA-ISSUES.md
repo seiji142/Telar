@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 1 |
-| arreglado | 12 |
-| cerrado | 6 |
+| arreglado | 8 |
+| cerrado | 10 |
 | descartado | 0 |
 | **total** | 19 |
 
@@ -40,17 +40,13 @@ cerrar se borran del árbol: git conserva la historia.
 | # | sev | prueba |
 |---|---|---|
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
-| I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
 | I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
 | I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
-| I-9 | P2 | corrida real-20261210-140241 |
 | I-10 | P2 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado |
 | I-11 | P2 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover |
 | I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
-| I-13 | P2 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda |
 | I-14 | P2 | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta |
 | I-16 | P3 | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta |
-| I-19 | P2 | corrida real-20261210-220300 |
 
 <!-- generado:fin -->
 
@@ -73,21 +69,6 @@ snapshot puede meter medio layout en cada medición; la alternativa barata es su
 nodos cuyo `display` pasó de `none` a visible, con el tope de 200.
 
 ## En verificación
-
-## I-19 · La lista de proyectos no scrollea y no se llega a los últimos
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que el desplegable "Proyectos locales" tuviera una altura máxima y scrolleara adentro, para poder elegir cualquier proyecto con la ventana que sea.
-paso: el panel del desplegable (`WorkbenchClient.tsx`, `absolute ... w-72 rounded-xl`) no tenía `max-height` ni `overflow-y`. Con 18 proyectos medía 851 px y terminaba en y=902 sobre una ventana de 640: los últimos seis quedaban fuera y no había scroll.
-repro: real-20261210-220300 — con la ventana de 640 px y el menú abierto: antes `overflow-y: visible`, `max-height: none`, `scrollHeight = clientHeight = 851`, `bottom 902`; después `overflow-y: auto`, `max-height: 448px`, `scrollHeight 851` contra `clientHeight 446`, `bottom 497`, y el menú scrollea.
-evidencia: 2026-12-10-lista-proyectos-sin-scroll.md, I-19-1.png, I-19-2.png
-test: —
-sha: 6f1478c
-aceptado: —
-
-Corregido con `max-h-[70vh] overflow-y-auto overscroll-contain` en el panel del
-desplegable. Falta la prueba del humano: recargar la app y elegir el último proyecto.
 
 ## I-14 · Dos nodos con la misma clase son el mismo nodo en el delta
 sev: P2
@@ -118,22 +99,6 @@ aceptado: —
 
 Hallazgo P3-3 de la auditoría. `isSameRoute` compara origen, path y query, y lo
 usan el runner y el runtime.
-
-## I-13 · El reloj de 2,5 s no acota la corrida
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que el presupuesto de 2,5 s por viewport acotara de verdad el descubrimiento: ninguna acción individual debería poder consumir más que el reloj restante.
-paso: `left()` se consultaba solo entre probes y cada hover o click esperaba hasta 4 s, así que un probe tapado se comía el presupuesto entero; la serie de 8 Tabs arrancaba con un único chequeo y corría completa.
-repro: real-20261210-144304 — fixture de tres hovers tapados: build viejo (proyecto 96) → `hover .h1` 4115 ms y flujo 8054 ms; build de la rama (proyecto 97) → 2618 ms y 6737 ms, con las otras dos colas cortadas por `budget`.
-evidencia: 2026-12-10-reloj-no-acota.md
-test: tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda
-sha: fddedf5
-aceptado: —
-
-Hallazgo P2-3 de la auditoría antagonista de las etapas 0-1. `probeTimeoutMs` recorta
-la espera al reloj restante y la serie de Tabs chequea por iteración; ese último
-corte está en el código pero no tiene corrida propia. Falta la prueba del humano.
 
 ## I-12 · Un paso declarado después del bloque `discover` queda fuera del veredicto
 sev: P2
@@ -166,21 +131,6 @@ aceptado: —
 Hallazgo P2-4 de la auditoría antagonista de las etapas 0-1. Las ramas del body que
 parecen un overlay entran en el snapshot con el mismo tope. Falta la prueba del
 humano.
-
-## I-9 · Todo scroll se declara "changed" aunque no mueva nada
-sev: P2
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que un probe que no cambia DOM, visibilidad ni geometría no se contara como "probado", también cuando es un scroll.
-paso: `runProbe` calculaba `probeEffect: changed || probe.kind === "scroll"`, así que un scroll de una caja que ya estaba al fondo quedaba `changed` y el panel lo mostraba en verde como probado: el mismo falso verde que el diseño prohíbe.
-repro: real-20261210-140241 — fixture con la caja al fondo: build viejo (proyecto 86) → `scroll #box effect=changed`; build de la rama (proyecto 87) → `effect=none`.
-evidencia: 2026-12-10-scroll-siempre-changed.md
-test: —
-sha: 1652127
-aceptado: —
-
-Hallazgo P2-5 de la auditoría antagonista de las etapas 0-1. El efecto lo decide
-`probeChanged`, igual que en hover y click. Falta la prueba del humano.
 
 ## I-10 · El panel dice "reloj agotado" cuando el corte fue por navegación
 sev: P2
@@ -231,23 +181,6 @@ Hallazgo P1-1 de la auditoría antagonista de las etapas 0-1. `readCensus` y el 
 `Census` viven ahora en el módulo de page functions y el helper `describe` es una
 lambda adentro de la función. Falta la prueba del humano para pasar a cerrado.
 
-## I-6 · `absent` reporta "selector ausente" y el rechequeo lo lee como resuelto
-sev: P1
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que `skipReason: "absent"` significara una sola cosa y que un probe que no se pudo aplicar tuviera su propio motivo, sin que el rechequeo lo tome por resuelto.
-paso: si `applyProbe` tiraba (hover interceptado por un overlay, timeout de 4 s), el paso se reportaba `absent` (`src/lib/discovery/runtime.ts:326-331`) aunque el control existía y se acababa de contar; `src/lib/discovery/recheck.ts:35` leía `OMITIDO` + `absent` como `notReproduced` y devolvía `resolved: true`.
-repro: real-20261210-125046 — mapeo del proyecto 82 (host cubierto por una capa): `hover .host` queda `OMITIDO [unactionable]` con "el control existe pero la acción no se pudo aplicar: no se declara resuelto (locator.hover: Timeout 4000ms exceeded.)". Antes del fix el mismo paso era `absent` y el rechequeo lo daba por resuelto.
-evidencia: 2026-12-10-absent-como-resuelto.md
-test: tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto
-sha: b5dc072
-aceptado: —
-
-Hallazgo P1-3 de la auditoría antagonista de las etapas 0-1. `unactionable` es ahora
-un motivo propio; `absent` quedó para el probe que no se reprodujo, y el panel dice
-cuál es cuál. Falta la prueba del humano para pasar a cerrado. Queda abierto el P3-2:
-un prior que el tope de 3 deja afuera todavía se agrega como `absent`.
-
 ## I-4 · El navegador resuelve a un directorio y la corrida cae a la heurística estática
 sev: P1
 estado: arreglado
@@ -279,6 +212,10 @@ ahora el log lo dice con la ruta concreta en vez de atribuirlo a la falta de nav
 | I-5 | 2026-12-10 | 89be69d | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro | 2026-12-10 "ok" |
 | I-15 | 2026-12-10 | 665344b | tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto | 2026-12-10 "ok" |
 | I-17 | 2026-12-10 | 665344b | tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó | 2026-12-10 "ok" |
+| I-6 | 2026-12-10 | b5dc072 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
+| I-9 | 2026-12-10 | 1652127 | — (real-20261210-140241) | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
+| I-13 | 2026-12-10 | fddedf5 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
+| I-19 | 2026-12-10 | 6f1478c | — (real-20261210-220300) | 2026-12-10 "quedó genial" |
 
 ## Descartados
 
