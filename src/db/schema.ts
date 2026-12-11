@@ -374,7 +374,7 @@ export interface RepairToolCall {
  */
 export interface PatchIsolation {
   kind: "worktree" | "none";
-  /** Why there is no isolation: sin-git, no-es-la-raiz, worktree-fallo, dependencias-fallaron. */
+  /** Why there is no isolation: sin-git, worktree-fallo, dependencias-fallaron, sin-compilador. */
   reason?: string;
 }
 

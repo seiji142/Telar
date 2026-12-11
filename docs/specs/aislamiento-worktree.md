@@ -59,8 +59,8 @@ nadie que lo restaure.
 
 ## 3. Módulos / piezas
 
-- `src/lib/repair-sandbox.ts` (nuevo): `ensureSandbox(project)`, `applyInSandbox`,
-  `verifySandbox` (tsc), `promoteToProject`, `isolationVerdict`.
+- `src/lib/repair-sandbox.ts` (nuevo): `ensureSandbox`, `sandboxPathFor`,
+  `seedSandbox`, `writeInSandbox`, `isolationActive`.
 - `src/app/api/repairs/run/route.ts`: el hook `applyPatchToDisk` escribe en el
   sandbox; `gatePatch` compila el sandbox; al aprobar, se promueve el archivo.
 - `src/lib/repair-agent.ts`: no cambia su contrato; sigue llamando al hook.
@@ -70,8 +70,10 @@ nadie que lo restaure.
 
 ## 4. Stack y dependencias
 
-`git worktree add|remove|list` mediante `execFile` sin shell, con timeout.
-`node:fs` para copiar archivos. Nada nuevo en `package.json`.
+`git worktree add` mediante `execFile` sin shell, con timeout. `npm` en Windows
+es un `.cmd` y `execFile` no lo puede arrancar (`ENOENT`): se invoca su CLI con el
+mismo `node` del proceso, así la llamada sigue siendo sin shell y el timeout mata
+lo que arrancó. `node:fs` para copiar archivos. Nada nuevo en `package.json`.
 
 ## 5. Diseño
 
@@ -112,6 +114,16 @@ commit, no hay merge, no se toca el índice del usuario.
 no hay worktree: el parche se escribe en el proyecto, se compila y se restaura
 como en `gate-typecheck.md`. El veredicto queda con `isolation: "none"` para que
 el panel no sugiera una garantía que no existe.
+
+### D6 — Sin compilador no hay aislamiento
+
+Un parche dentro de un árbol que no puede compilar no puede ganar su salida: el
+gate responde `skipped` y, si el sandbox fuese la única copia, el parche se
+descartaría mientras el run dice que se aplicó. Por eso, si la línea base del
+sandbox es `skipped` (sin `tsconfig` o sin TypeScript instalado), el aislamiento
+se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
+(`sin compilador`). Lo mismo cuando las dependencias no se pudieron instalar
+(`dependencias-fallaron`).
 
 ### Alternativas descartadas
 
@@ -181,5 +193,16 @@ se verifica como hoy. Un proyecto sin git se comporta como antes y el panel dice
   `git worktree add` (checkout de HEAD) ni lo que deja `npm install`
   (`node_modules`), así que probaba un sandbox vacío. El stub ahora imita esas
   dos cosas.
-- Qué sección de este spec cambia por el fix: §6 (mediciones) y §8.
+- Fix aplicado [LOCAL]: `execFile("npm")` en Windows da `ENOENT` porque `npm` es
+  `npm.cmd`. El sandbox quedaba sin `node_modules` y el gate decía `skipped`
+  mientras el proyecto real sí tenía TypeScript: un verde falso. Se invoca
+  `npm-cli.js` con el mismo `node`; lo cubre un test que **realmente instala**.
+- Fix aplicado [LOCAL]: un sandbox sin compilador no puede promover nada. La
+  primera versión aceptaba `skipped` sin copiar el parche al proyecto: el run lo
+  contaba como aplicado. Ahora `skipped` en el sandbox desactiva el aislamiento
+  (D6) y el parche va directo al proyecto, como antes.
+- Fix aplicado [LOCAL]: un lockfile sin paquetes no deja `node_modules`; el
+  marcador `.qa-deps` solo se confía junto a la carpeta, y la carpeta se crea
+  vacía tras instalar para no reinstalar en cada corrida.
+- Qué sección de este spec cambia por el fix: §3, §4, §6 (mediciones) y §8.
 - Test anti-regresión que lo cubre: `tests/repair-sandbox.test.ts` completo.

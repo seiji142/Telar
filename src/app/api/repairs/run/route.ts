@@ -10,7 +10,7 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
-import { ensureSandbox, sandboxPathFor, seedSandbox, shouldPromote, writeInSandbox } from "@/lib/repair-sandbox";
+import { ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -91,28 +91,45 @@ export async function POST(request: Request) {
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
-    // El parche se prueba primero en un worktree del proyecto, fuera de su
-    // carpeta. Sin repo no hay aislamiento: se comporta como antes y el
-    // veredicto lo dice, en vez de prometer una garantía que no existe.
+    // The patch is tested first in a worktree of the project, outside its
+    // folder. Without a repo there is no isolation: it behaves as before and the
+    // verdict says so, instead of promising a guarantee it cannot keep.
     const sandbox = await ensureSandbox({
       projectRoot: project.rootPath,
       sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
     });
-    if (sandbox.kind === "worktree") {
+    let isolated = isolationActive(sandbox);
+    if (isolated) {
       const involved = new Set(flow.involvedFiles);
       await seedSandbox(
         sandbox,
         files.filter((file) => involved.has(file.filePath)).map((file) => ({ filePath: file.filePath, content: file.content }))
       );
     }
-    const isolation = { kind: sandbox.kind, ...(sandbox.reason ? { reason: sandbox.reason } : {}) };
+    // Patch, baseline and gate must all speak about the same tree.
+    let buildRoot = isolated ? sandbox.root : project.rootPath;
 
     // Baseline: compiling before the first patch separates "this patch broke
     // the build" from "the project already did not compile". Without it every
     // patch on a broken project would be rejected and the feature would look
-    // like a regression of the repair agent. It is measured where the patches
-    // are compiled: the sandbox.
-    const baselineGate = await typecheckProject({ rootPath: sandbox.root });
+    // like a regression of the repair agent.
+    let baselineGate = await typecheckProject({ rootPath: buildRoot });
+
+    // No compiler means no judge: a patch inside an isolated tree could never
+    // earn its way out, so it would be silently discarded while the run says it
+    // was applied. Isolation without a verdict is theater: write to the project
+    // as before and let the badge say nothing was compiled.
+    if (isolated && baselineGate.status === "skipped") {
+      isolated = false;
+      buildRoot = project.rootPath;
+      baselineGate = await typecheckProject({ rootPath: buildRoot });
+    }
+
+    // A sandbox whose dependencies failed also cannot compile anything: saying
+    // `skipped` there would hide why. The badge carries the real reason.
+    const isolation = isolated
+      ? { kind: "worktree" as const }
+      : { kind: "none" as const, reason: sandbox.reason ?? "sin-compilador" };
     const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
 
     const result = await runSurgicalRepair({
@@ -125,22 +142,20 @@ export async function POST(request: Request) {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).
         applyPatchToDisk: async ({ filePath, content }) => {
-          await writeInSandbox(sandbox, filePath, content);
+          if (isolated) await writeInSandbox(sandbox, filePath, content);
+          else await writeProjectFile(project.rootPath, filePath, content);
         },
         // `next dev` serves a file with a type error, so the flow alone cannot
         // tell a repair from a repo that no longer builds. The compiler verdict
         // travels with the patch and, when it fails, back to the model.
         gatePatch: async ({ filePath, content, before }) => {
-          if (baselineGate.status === "skipped") {
-            return {
-              ok: true,
-              status: "skipped",
-              reason: baselineGate.reason ?? "no-verificable",
-              durationMs: 0,
-            };
-          }
-          const gate = await typecheckProject({ rootPath: sandbox.root });
+          const gate = await typecheckProject({ rootPath: buildRoot });
           if (gate.status === "skipped") {
+            // The compiler stopped answering (tsconfig or TypeScript vanished
+            // between the baseline and now). There is no judge to earn a
+            // promotion, and discarding the patch would read as success: it is
+            // written to the project and the badge says it was not compiled.
+            if (isolated) await writeProjectFile(project.rootPath, filePath, content);
             return {
               ok: true,
               status: "skipped",
@@ -156,10 +171,9 @@ export async function POST(request: Request) {
             gate.status === "ok" || (introduced.length === 0 && baselineGate.status === "failed");
 
           if (accepted) {
-            // The patch earned its way out of the sandbox: now the project gets it.
-            if (shouldPromote(sandbox, gate.status === "ok" ? "ok" : "preexisting")) {
-              await writeProjectFile(project.rootPath, filePath, content);
-            }
+            // The patch earned its way out of the sandbox: now the project gets
+            // it. Without isolation it was written there already.
+            if (isolated) await writeProjectFile(project.rootPath, filePath, content);
             return {
               ok: true,
               status: gate.status === "ok" ? "ok" : "preexisting",
@@ -167,9 +181,10 @@ export async function POST(request: Request) {
             };
           }
 
-          // Rejected: the sandbox goes back to the previous bytes so the next
-          // attempt compiles against a clean tree. The project never changed.
-          if (sandbox.kind === "worktree") await writeInSandbox(sandbox, filePath, before);
+          // Rejected: the tree goes back to the previous bytes so the next
+          // attempt compiles against a clean state.
+          if (isolated) await writeInSandbox(sandbox, filePath, before);
+          else await writeProjectFile(project.rootPath, filePath, before);
           return {
             ok: false,
             status: "failed",

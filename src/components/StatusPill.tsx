@@ -71,7 +71,8 @@ const GATE_SKIP_REASONS: Record<string, string> = {
 const ISOLATION_SKIP_REASONS: Record<string, string> = {
   "sin-git": "el proyecto no es un repo git, así que el parche se escribió directo",
   "worktree-fallo": "no se pudo preparar el worktree; el parche se escribió directo",
-  "dependencias-fallaron": "el worktree no pudo instalar dependencias",
+  "dependencias-fallaron": "el worktree no pudo instalar dependencias; el parche se escribió directo",
+  "sin-compilador": "el proyecto no tiene tsconfig o TypeScript, así que no hubo veredicto",
 };
 
 export function UnifiedDiffViewer({

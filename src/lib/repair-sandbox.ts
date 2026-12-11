@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -16,7 +17,12 @@ import path from "node:path";
 export type IsolationKind = "worktree" | "none";
 
 /** Why isolation could not be used. Only present when kind is "none". */
-export type IsolationSkipReason = "sin-git" | "worktree-fallo" | "dependencias-fallaron";
+export type IsolationSkipReason =
+  | "sin-git"
+  | "worktree-fallo"
+  | "dependencias-fallaron"
+  /** The tree has no usable compiler, so a patch could never earn a promotion. */
+  | "sin-compilador";
 
 export interface Sandbox {
   kind: IsolationKind;
@@ -118,10 +124,9 @@ export async function writeInSandbox(sandbox: Sandbox, filePath: string, content
   await writeFile(target, content.replace(/\r\n/g, "\n"), "utf8");
 }
 
-/** True when the sandbox compiles and therefore the patch earned its way out. */
-export function shouldPromote(sandbox: Sandbox, gateStatus: "ok" | "preexisting" | "skipped" | "failed"): boolean {
-  if (sandbox.kind !== "worktree") return false;
-  return gateStatus === "ok" || gateStatus === "preexisting";
+/** True when the patch really lives somewhere disposable and compiled there. */
+export function isolationActive(sandbox: Sandbox): boolean {
+  return sandbox.kind === "worktree" && sandbox.ready;
 }
 
 async function ensureDependencies(sandbox: string, runner: SandboxRunner, timeoutMs: number): Promise<boolean> {
@@ -136,6 +141,10 @@ async function ensureDependencies(sandbox: string, runner: SandboxRunner, timeou
   const args = (await exists(lockPath)) ? ["ci", "--no-audit", "--no-fund"] : ["install", "--no-audit", "--no-fund"];
   const install = await runner({ program: "npm", args, cwd: sandbox, timeoutMs });
   if (install.code !== 0) return false;
+  // A lockfile with zero packages leaves no `node_modules` behind. The marker is
+  // only trusted together with the folder, so the folder is what the lockfile
+  // would have installed: nothing.
+  await mkdir(path.join(sandbox, "node_modules"), { recursive: true });
   await writeFile(marker, hash, "utf8");
   return true;
 }
@@ -183,13 +192,48 @@ async function exists(target: string): Promise<boolean> {
   }
 }
 
+interface Executable {
+  file: string;
+  /** Arguments that go before the command's own ones. */
+  prefix: string[];
+  /** Only for the `.cmd` fallback: `execFile` cannot start one without a shell. */
+  shell: boolean;
+}
+
+/**
+ * `git` is an `.exe` and runs shell-free. `npm` on Windows is `npm.cmd`, and
+ * `execFile` cannot start one without a shell (`ENOENT`): running npm's own CLI
+ * with the same `node` that runs us keeps the call shell-free and still kills
+ * the real process on timeout. This was the bug that left every sandbox without
+ * `node_modules`, so it is also covered by a test that really installs.
+ */
+export function npmExecutable(): Executable {
+  if (process.platform !== "win32") return { file: "npm", prefix: [], shell: false };
+  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  if (existsSync(cli)) return { file: process.execPath, prefix: [cli], shell: false };
+  // Unusual install (nvm/fnm/volta): the CLI is not next to `node`. The shell is
+  // the only way to reach `npm.cmd`; arguments are fixed strings, never user data.
+  return { file: "npm.cmd", prefix: [], shell: true };
+}
+
 /** `execFile` without a shell: the only variable is the project's own config. */
-const defaultRunner: SandboxRunner = ({ program, args, cwd, timeoutMs }) =>
-  new Promise((resolve) => {
+const defaultRunner: SandboxRunner = ({ program, args, cwd, timeoutMs }) => {
+  const npm = npmExecutable();
+  const executable: Executable =
+    program === "git" ? { file: "git", prefix: [], shell: false } : npm;
+
+  return new Promise((resolve) => {
     execFile(
-      program === "git" ? "git" : "npm",
-      args,
-      { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
+      executable.file,
+      [...executable.prefix, ...args],
+      {
+        cwd,
+        timeout: timeoutMs,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: "utf8",
+        shell: executable.shell,
+      },
       (error, stdout, stderr) => {
         const code = typeof error?.code === "number" ? error.code : error ? null : 0;
         resolve({
@@ -201,3 +245,4 @@ const defaultRunner: SandboxRunner = ({ program, args, cwd, timeoutMs }) =>
       }
     );
   });
+};

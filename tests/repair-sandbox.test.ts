@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
   ensureSandbox,
+  isolationActive,
   sandboxPathFor,
   seedSandbox,
-  shouldPromote,
   writeInSandbox,
   type SandboxCommand,
 } from "../src/lib/repair-sandbox.ts";
@@ -174,13 +175,93 @@ test("sembrar el sandbox copia solo los archivos involucrados", async () => {
 });
 
 test("sin aislamiento nunca se promueve; con worktree, solo si compiló", () => {
-  assert.equal(shouldPromote({ kind: "none", root: "x", projectRoot: "x", ready: true }, "ok"), false);
-  const worktree = { kind: "worktree" as const, root: "s", projectRoot: "p", ready: true };
-  assert.equal(shouldPromote(worktree, "ok"), true);
-  assert.equal(shouldPromote(worktree, "preexisting"), true);
-  assert.equal(shouldPromote(worktree, "skipped"), false);
-  assert.equal(shouldPromote(worktree, "failed"), false);
+  assert.equal(isolationActive({ kind: "none", root: "x", projectRoot: "x", ready: true }), false);
+  assert.equal(isolationActive({ kind: "worktree", root: "s", projectRoot: "p", ready: true }), true);
+  // Dependencias sin instalar: compilar ahí diría `skipped`, no `ok`.
+  assert.equal(isolationActive({ kind: "worktree", root: "s", projectRoot: "p", ready: false }), false);
+  assert.equal(
+    isolationActive({ kind: "worktree", root: "s", projectRoot: "p", ready: false, reason: "dependencias-fallaron" }),
+    false
+  );
 });
+
+test("si las dependencias no se instalan el sandbox queda no listo y lo dice", async () => {
+  const root = await makeRepo(["package.json", "package-lock.json"]);
+  const out = await mkdtemp(path.join(tmpdir(), "sandbox-out-"));
+  const sandboxRoot = path.join(out, "9");
+  // git funciona, npm no: el sandbox existe pero no puede compilar nada.
+  const runner = async (command: SandboxCommand) => {
+    if (command.program === "git" && command.args.includes("worktree")) {
+      const target = command.args[command.args.length - 2];
+      await mkdir(target, { recursive: true });
+      await writeFile(path.join(target, ".git"), "gitdir: somewhere\n", "utf8");
+      for (const file of ["package.json", "package-lock.json"]) {
+        await writeFile(path.join(target, file), await readFile(path.join(command.cwd, file), "utf8"), "utf8");
+      }
+      return { code: 0, stdout: "", stderr: "", timedOut: false };
+    }
+    return { code: 1, stdout: "", stderr: "npm ERR! network", timedOut: false };
+  };
+  try {
+    const sandbox = await ensureSandbox({ projectRoot: root, sandboxRoot, runner });
+    assert.equal(sandbox.kind, "worktree");
+    assert.equal(sandbox.ready, false);
+    assert.equal(sandbox.reason, "dependencias-fallaron");
+    assert.equal(isolationActive(sandbox), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
+test(
+  "el runner real instala con npm en Windows y deja el sandbox listo",
+  { timeout: 180_000 },
+  async () => {
+    // El bug que esto cubre: `execFile("npm")` da ENOENT porque npm es un .cmd.
+    // Un paquete sin dependencias no necesita red ni cache.
+    const root = await mkdtemp(path.join(tmpdir(), "sandbox-real-"));
+    const out = await mkdtemp(path.join(tmpdir(), "sandbox-real-out-"));
+    const sandboxRoot = path.join(out, "11");
+    const name = "sandbox-fixture";
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ name, version: "1.0.0" }, null, 2),
+      "utf8"
+    );
+    await writeFile(
+      path.join(root, "package-lock.json"),
+      JSON.stringify(
+        { name, version: "1.0.0", lockfileVersion: 3, requires: true, packages: { "": { name, version: "1.0.0" } } },
+        null,
+        2
+      ),
+      "utf8"
+    );
+    const git = (args: string[]) =>
+      new Promise<number | null>((resolve) =>
+        execFile("git", args, { cwd: root, windowsHide: true }, (error) => resolve(error ? 1 : 0))
+      );
+    try {
+      assert.equal(await git(["init", "-q"]), 0);
+      await git(["add", "."]);
+      assert.equal(
+        await git(["-c", "user.email=qa@local", "-c", "user.name=qa", "commit", "-q", "-m", "base"]),
+        0
+      );
+
+      const sandbox = await ensureSandbox({ projectRoot: root, sandboxRoot });
+      assert.equal(sandbox.kind, "worktree");
+      assert.equal(sandbox.ready, true);
+      assert.equal(isolationActive(sandbox), true);
+      assert.equal(await stat(path.join(sandboxRoot, "node_modules")).then(() => true).catch(() => false), true);
+      assert.equal(await stat(path.join(sandboxRoot, ".qa-deps")).then(() => true).catch(() => false), true);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
 
 test("el path del sandbox cuelga de nuestra carpeta, por proyecto", () => {
   assert.equal(sandboxPathFor("C:/telar/storage/worktrees", 42), path.join(path.resolve("C:/telar/storage/worktrees"), "42"));
