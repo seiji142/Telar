@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 2 |
-| arreglado | 11 |
+| abierto | 1 |
+| arreglado | 12 |
 | cerrado | 6 |
 | descartado | 0 |
 | **total** | 19 |
@@ -34,7 +34,6 @@ cerrar se borran del árbol: git conserva la historia.
 | # | sev | título |
 |---|---|---|
 | I-18 | P2 | Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse |
-| I-19 | P2 | La lista de proyectos no scrollea y no se llega a los últimos |
 
 ### En verificación
 
@@ -51,22 +50,11 @@ cerrar se borran del árbol: git conserva la historia.
 | I-13 | P2 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda |
 | I-14 | P2 | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta |
 | I-16 | P3 | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta |
+| I-19 | P2 | corrida real-20261210-220300 |
 
 <!-- generado:fin -->
 
 ## Abiertos
-
-## I-19 · La lista de proyectos no scrollea y no se llega a los últimos
-sev: P2
-estado: abierto
-fecha: 2026-12-10
-esperaba: que el desplegable "Proyectos locales" tuviera una altura máxima y scrolleara adentro, para poder elegir cualquier proyecto con la ventana que sea.
-paso: el panel del desplegable (`WorkbenchClient.tsx`, `absolute ... w-72 rounded-xl`) no tiene `max-height` ni `overflow-y`. Con 18 proyectos mide 851 px y termina en y=902 sobre una ventana de 640: los últimos seis quedan fuera y no hay scroll.
-repro: medido con Chromium sobre `/?project=109` con el menú abierto — `overflow-y: visible`, `max-height: none`, `scrollHeight: 851`, `clientHeight: 851`, `bottom: 902` contra `viewport: 640`, 18 botones.
-evidencia: 2026-12-10-lista-proyectos-sin-scroll.md, I-19-1.png
-test: —
-sha: —
-aceptado: —
 
 ## I-18 · Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse
 sev: P2
@@ -85,6 +73,21 @@ snapshot puede meter medio layout en cada medición; la alternativa barata es su
 nodos cuyo `display` pasó de `none` a visible, con el tope de 200.
 
 ## En verificación
+
+## I-19 · La lista de proyectos no scrollea y no se llega a los últimos
+sev: P2
+estado: arreglado
+fecha: 2026-12-10
+esperaba: que el desplegable "Proyectos locales" tuviera una altura máxima y scrolleara adentro, para poder elegir cualquier proyecto con la ventana que sea.
+paso: el panel del desplegable (`WorkbenchClient.tsx`, `absolute ... w-72 rounded-xl`) no tenía `max-height` ni `overflow-y`. Con 18 proyectos medía 851 px y terminaba en y=902 sobre una ventana de 640: los últimos seis quedaban fuera y no había scroll.
+repro: real-20261210-220300 — con la ventana de 640 px y el menú abierto: antes `overflow-y: visible`, `max-height: none`, `scrollHeight = clientHeight = 851`, `bottom 902`; después `overflow-y: auto`, `max-height: 448px`, `scrollHeight 851` contra `clientHeight 446`, `bottom 497`, y el menú scrollea.
+evidencia: 2026-12-10-lista-proyectos-sin-scroll.md, I-19-1.png, I-19-2.png
+test: —
+sha: 6f1478c
+aceptado: —
+
+Corregido con `max-h-[70vh] overflow-y-auto overscroll-contain` en el panel del
+desplegable. Falta la prueba del humano: recargar la app y elegir el último proyecto.
 
 ## I-14 · Dos nodos con la misma clase son el mismo nodo en el delta
 sev: P2
