@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 1 |
-| arreglado | 15 |
-| cerrado | 2 |
+| arreglado | 14 |
+| cerrado | 3 |
 | descartado | 0 |
 | **total** | 18 |
 
@@ -39,7 +39,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | prueba |
 |---|---|---|
-| I-3 | P2 | tests/flow-actions.test.ts#chooseEvidenceViewport |
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
 | I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
 | I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
@@ -282,21 +281,6 @@ separa camelCase y convierte cualquier separador en espacio antes de comparar, y
 la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. Falta
 la prueba del humano para pasar a cerrado.
 
-## I-3 · La evidencia PNG de la UI es mobile aunque el veredicto sea desktop
-sev: P2
-estado: arreglado
-fecha: 2026-12-01
-esperaba: que la pestaña de capturas mostrara la comparación del viewport donde se midió el defecto —desktop antes (sin tooltip) contra desktop después (tooltip abierto)—, no el par mobile en reposo, para poder corroborar el veredicto con los ojos.
-paso: `visualEvidence` se armaba siempre con la captura mobile y `MapperControlView.tsx` pedía `/api/snapshots/:id/before.png` sin `?viewport`. En un defecto que solo existe con `hover` las dos imágenes eran idénticas (25.866 bytes cada una) mientras el flujo decía FALLIDO. El endpoint ya aceptaba `?viewport=desktop`.
-repro: real-20261201-151030 — el flujo 46 queda con `visualEvidence.viewport = desktop`; `/api/snapshots/46/before.png?viewport=desktop` devuelve 10.024 bytes y el `after` 11.849 (mobile sigue en 25.866). La UI pide el par con ese parámetro.
-evidencia: 2026-12-01-capturas-solo-mobile.md, I-3-1.png, I-3-2.png, I-3-3.png
-test: tests/flow-actions.test.ts#chooseEvidenceViewport
-sha: 094c520
-aceptado: —
-
-La evidencia sigue al viewport que produjo el defecto. Un flujo sano sigue mostrando
-mobile, que es su caso normal.
-
 ## I-4 · El navegador resuelve a un directorio y la corrida cae a la heurística estática
 sev: P1
 estado: arreglado
@@ -324,6 +308,7 @@ ahora el log lo dice con la ruta concreta en vez de atribuirlo a la falta de nav
 |---|---|---|---|---|
 | I-1 | 2026-12-01 | 8de15cd | tests/flow-actions.test.ts#assert_visual | 2026-12-01 "ok" |
 | I-2 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ya lo corri y dice esto: Mapa actualizado y verificado (0 tokens IA)" |
+| I-3 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ok" |
 
 ## Descartados
 
