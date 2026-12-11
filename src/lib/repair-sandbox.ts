@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -50,7 +50,7 @@ export interface SandboxInput {
   /** Full path of the worktree folder, owned by us (never inside the project). */
   sandboxRoot: string;
   runner?: SandboxRunner;
-  /** npm install can be slow on a big project; 0 disables the install step. */
+  /** `npm install` can be slow on a big project: 4 minutes unless told otherwise. */
   installTimeoutMs?: number;
 }
 
@@ -102,7 +102,8 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
       timeoutMs: 15_000,
     });
     const commit = head.stdout.trim();
-    if (head.code === 0 && commit) {
+    // `rev-parse` prints a sha; anything else is not something to hand to git.
+    if (head.code === 0 && /^[0-9a-f]{7,64}$/.test(commit)) {
       await runner({
         program: "git",
         args: ["-C", sandbox, "checkout", "-f", "-q", "--detach", commit],
@@ -112,7 +113,11 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
     }
   }
 
-  const installed = await ensureDependencies(sandbox, runner, input.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS);
+  const installed = await ensureDependencies(
+    sandbox,
+    runner,
+    input.installTimeoutMs && input.installTimeoutMs > 0 ? input.installTimeoutMs : DEFAULT_INSTALL_TIMEOUT_MS
+  );
   if (!installed) {
     return { kind: "worktree", root: sandbox, projectRoot: root, reason: "dependencias-fallaron", ready: false };
   }
@@ -129,19 +134,53 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
 export async function seedSandbox(sandbox: Sandbox, files: { filePath: string; content: string }[]): Promise<void> {
   if (sandbox.kind !== "worktree") return;
   for (const file of files) {
-    const target = resolveInside(sandbox.root, file.filePath);
-    if (!target) continue;
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, file.content.replace(/\r\n/g, "\n"), "utf8");
+    try {
+      await writeInside(sandbox.root, file.filePath, file.content);
+    } catch {
+      // A row that points outside is skipped instead of aborting the run: the
+      // gate still compiles the tree and says whether it is off.
+    }
   }
 }
 
 /** Writes the patched file into the sandbox (or the project when there is none). */
 export async function writeInSandbox(sandbox: Sandbox, filePath: string, content: string): Promise<void> {
-  const target = resolveInside(sandbox.root, filePath);
-  if (!target) throw new Error(`Ruta fuera del sandbox: ${filePath}`);
-  await mkdir(path.dirname(target), { recursive: true });
+  await writeInside(sandbox.root, filePath, content);
+}
+
+/**
+ * The path the model sends is untrusted twice: ".." and absolute paths are
+ * refused by `resolveInside`, and a symlink inside the audited repo could still
+ * point anywhere. The real folder decides at the end, because a link is only
+ * resolved by the filesystem.
+ */
+async function writeInside(root: string, relativePath: string, content: string): Promise<void> {
+  const target = resolveInside(root, relativePath);
+  if (!target) throw new Error(`Ruta fuera del sandbox: ${relativePath}`);
+
+  const directory = path.dirname(target);
+  const realRoot = await realpath(root);
+  const existing = await firstExisting(directory);
+  const realExisting = await realpath(existing);
+  if (realExisting !== realRoot && !realExisting.startsWith(realRoot + path.sep)) {
+    throw new Error(`Ruta fuera del sandbox: ${relativePath}`);
+  }
+
+  await mkdir(directory, { recursive: true });
+  const current = await lstat(target).catch(() => null);
+  if (current?.isSymbolicLink()) throw new Error(`Ruta fuera del sandbox: ${relativePath}`);
   await writeFile(target, content.replace(/\r\n/g, "\n"), "utf8");
+}
+
+/** Deepest ancestor that already exists: `realpath` needs one. */
+async function firstExisting(target: string): Promise<string> {
+  let current = target;
+  while (!(await exists(current))) {
+    const parent = path.dirname(current);
+    if (parent === current) return current;
+    current = parent;
+  }
+  return current;
 }
 
 /** True when the patch really lives somewhere disposable and compiled there. */

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -278,6 +278,25 @@ test(
 
 test("el path del sandbox cuelga de nuestra carpeta, por proyecto", () => {
   assert.equal(sandboxPathFor("C:/telar/storage/worktrees", 42), path.join(path.resolve("C:/telar/storage/worktrees"), "42"));
+});
+
+test("un symlink dentro del sandbox no deja escribir afuera", async () => {
+  // Un repo puede traer links. La ruta es válida (`escape/evil.ts`), pero el
+  // link la saca del sandbox: el filesystem real es el que decide.
+  const root = await makeRepo(["package.json"]);
+  const out = await mkdtemp(path.join(tmpdir(), "sandbox-out-"));
+  const outside = await mkdtemp(path.join(tmpdir(), "sandbox-fuera-"));
+  const sandboxRoot = path.join(out, "12");
+  try {
+    const sandbox = await ensureSandbox({ projectRoot: root, sandboxRoot, runner: stubRunner().runner });
+    await symlink(outside, path.join(sandboxRoot, "escape"), "junction");
+    await assert.rejects(() => writeInSandbox(sandbox, "escape/evil.ts", "robado"), /fuera del sandbox/);
+    assert.equal(await stat(path.join(outside, "evil.ts")).then(() => true).catch(() => false), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(out, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
 });
 
 test("el checkout de otro proyecto en storage no entra en el build propio", async () => {

@@ -54,6 +54,10 @@ nadie que lo restaure.
     Turbopack; ya descartado).
   - Aislamiento para proyectos que no son repo git: no existe worktree sin git.
     Se comportan como hoy.
+  - **Contener código malicioso.** `npm ci` en el sandbox ejecuta los scripts de
+    instalación del proyecto auditado: el sandbox aísla *archivos*, no procesos.
+    Es el mismo riesgo que correr el proyecto, y los proyectos son rutas locales
+    que eligió el humano.
   - Concurrencia: dos reparaciones simultáneas sobre el mismo proyecto comparten
     sandbox; la app es de un solo usuario y no se resuelve acá.
 
@@ -157,13 +161,13 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
 
 ### Medido el 2026-12-11
 
-- `tests/repair-sandbox.test.ts`: 12 casos (sin git → `none`; worktree creado
+- `tests/repair-sandbox.test.ts`: 13 casos (sin git → `none`; worktree creado
   fuera del proyecto y reutilizado; install una vez y de nuevo al cambiar el
   lockfile; sandbox dentro del proyecto rechazado; escritura que escapa
-  rechazada; siembra de archivos involucrados; `isolationActive` solo con
-  worktree listo; dependencias fallidas → `ready: false`; **install real de
-  `npm` en Windows**; worktree reutilizado que sigue el `HEAD` nuevo del
-  proyecto; `storage/` excluido del build propio).
+  rechazada; **un symlink que apunta afuera no se escribe**; siembra de archivos
+  involucrados; `isolationActive` solo con worktree listo; dependencias fallidas
+  → `ready: false`; **install real de `npm` en Windows**; worktree reutilizado
+  que sigue el `HEAD` nuevo del proyecto; `storage/` excluido del build propio).
 - Corrida de integración con un repo git real (proyecto temporal, `tsconfig`,
   `typescript` por junction dentro del sandbox):
 
