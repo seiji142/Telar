@@ -16,7 +16,7 @@ import path from "node:path";
 export type IsolationKind = "worktree" | "none";
 
 /** Why isolation could not be used. Only present when kind is "none". */
-export type IsolationSkipReason = "sin-git" | "no-es-la-raiz" | "worktree-fallo" | "dependencias-fallaron";
+export type IsolationSkipReason = "sin-git" | "worktree-fallo" | "dependencias-fallaron";
 
 export interface Sandbox {
   kind: IsolationKind;

@@ -70,7 +70,6 @@ const GATE_SKIP_REASONS: Record<string, string> = {
 /** Why a patch could not be tested in a worktree first. */
 const ISOLATION_SKIP_REASONS: Record<string, string> = {
   "sin-git": "el proyecto no es un repo git, así que el parche se escribió directo",
-  "no-es-la-raiz": "el proyecto está dentro de otro repo, no es la raíz",
   "worktree-fallo": "no se pudo preparar el worktree; el parche se escribió directo",
   "dependencias-fallaron": "el worktree no pudo instalar dependencias",
 };
