@@ -90,6 +90,26 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
     if (added.code !== 0) {
       return { kind: "none", root, projectRoot: root, reason: "worktree-fallo", ready: true };
     }
+  } else {
+    // A reused worktree stays at the HEAD it was created with: a commit made
+    // since then would be judged against yesterday's code. `-f` discards only
+    // what lives in the sandbox (seeded files, rejected patches), never the
+    // project. If it fails, seeding still covers the involved files.
+    const head = await runner({
+      program: "git",
+      args: ["-C", root, "rev-parse", "HEAD"],
+      cwd: root,
+      timeoutMs: 15_000,
+    });
+    const commit = head.stdout.trim();
+    if (head.code === 0 && commit) {
+      await runner({
+        program: "git",
+        args: ["-C", sandbox, "checkout", "-f", "-q", "--detach", commit],
+        cwd: sandbox,
+        timeoutMs: 30_000,
+      });
+    }
   }
 
   const installed = await ensureDependencies(sandbox, runner, input.installTimeoutMs ?? DEFAULT_INSTALL_TIMEOUT_MS);

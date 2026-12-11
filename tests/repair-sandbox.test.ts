@@ -256,6 +256,19 @@ test(
       assert.equal(isolationActive(sandbox), true);
       assert.equal(await stat(path.join(sandboxRoot, "node_modules")).then(() => true).catch(() => false), true);
       assert.equal(await stat(path.join(sandboxRoot, ".qa-deps")).then(() => true).catch(() => false), true);
+
+      // Un commit nuevo en el proyecto tiene que llegar al worktree reutilizado:
+      // si no, el veredicto juzga código viejo.
+      await writeFile(path.join(root, "nota.txt"), "version nueva\n", "utf8");
+      await git(["add", "."]);
+      assert.equal(
+        await git(["-c", "user.email=qa@local", "-c", "user.name=qa", "commit", "-q", "-m", "cambio"]),
+        0
+      );
+      const again = await ensureSandbox({ projectRoot: root, sandboxRoot });
+      assert.equal(again.kind, "worktree");
+      // git puede entregar CRLF en Windows; lo que importa es el contenido.
+      assert.equal((await readFile(path.join(sandboxRoot, "nota.txt"), "utf8")).replace(/\r\n/g, "\n"), "version nueva\n");
     } finally {
       await rm(out, { recursive: true, force: true });
       await rm(root, { recursive: true, force: true });
