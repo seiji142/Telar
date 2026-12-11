@@ -494,7 +494,7 @@ export function WorkbenchClient({
                     className="fixed inset-0 z-30"
                     onClick={() => setProjectMenuOpen(false)}
                   />
-                  <div className="absolute left-0 z-40 mt-1.5 w-72 rounded-xl border border-[#252E42] bg-[#121620] p-1.5 shadow-2xl">
+                  <div className="absolute left-0 z-40 mt-1.5 max-h-[70vh] w-72 overflow-y-auto overscroll-contain rounded-xl border border-[#252E42] bg-[#121620] p-1.5 shadow-2xl">
                     <div className="px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-500">
                       Proyectos locales
                     </div>

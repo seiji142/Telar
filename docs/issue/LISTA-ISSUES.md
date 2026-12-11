@@ -23,17 +23,18 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 1 |
+| abierto | 2 |
 | arreglado | 11 |
 | cerrado | 6 |
 | descartado | 0 |
-| **total** | 18 |
+| **total** | 19 |
 
 ### Abiertos
 
 | # | sev | título |
 |---|---|---|
 | I-18 | P2 | Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse |
+| I-19 | P2 | La lista de proyectos no scrollea y no se llega a los últimos |
 
 ### En verificación
 
@@ -54,6 +55,18 @@ cerrar se borran del árbol: git conserva la historia.
 <!-- generado:fin -->
 
 ## Abiertos
+
+## I-19 · La lista de proyectos no scrollea y no se llega a los últimos
+sev: P2
+estado: abierto
+fecha: 2026-12-10
+esperaba: que el desplegable "Proyectos locales" tuviera una altura máxima y scrolleara adentro, para poder elegir cualquier proyecto con la ventana que sea.
+paso: el panel del desplegable (`WorkbenchClient.tsx`, `absolute ... w-72 rounded-xl`) no tiene `max-height` ni `overflow-y`. Con 18 proyectos mide 851 px y termina en y=902 sobre una ventana de 640: los últimos seis quedan fuera y no hay scroll.
+repro: medido con Chromium sobre `/?project=109` con el menú abierto — `overflow-y: visible`, `max-height: none`, `scrollHeight: 851`, `clientHeight: 851`, `bottom: 902` contra `viewport: 640`, 18 botones.
+evidencia: 2026-12-10-lista-proyectos-sin-scroll.md, I-19-1.png
+test: —
+sha: —
+aceptado: —
 
 ## I-18 · Un tooltip hermano (fuera del subtree, dentro de la página) sigue sin verse
 sev: P2
