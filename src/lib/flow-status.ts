@@ -48,6 +48,43 @@ export function isSameOriginRequest(baseUrl: string, requestUrl: string): boolea
 }
 
 /**
+ * Did the page stay on the same route? Origin, path **and query**: a query
+ * change reloads the DOM too, so the census it produced is stale.
+ */
+export function isSameRoute(before: string, after: string): boolean {
+  try {
+    const left = new URL(before);
+    const right = new URL(after);
+    return left.origin === right.origin && left.pathname === right.pathname && left.search === right.search;
+  } catch {
+    return false;
+  }
+}
+
+export interface CounterSnapshot {
+  failures: number;
+  uncaught: number;
+  console: number;
+}
+
+/**
+ * What the flow itself caused: every event minus the ones the discovery probes
+ * produced while the `discover` block ran.
+ *
+ * The runner used to take a prefix snapshot at the discover marker, so a declared
+ * step ordered *after* the marker (a human-edited flow) was ignored, and a flow
+ * with no marker counted nothing at all. The difference is order-independent.
+ * Clamped at zero because the listeners cap their lists.
+ */
+export function declaredCounters(total: CounterSnapshot, discovery: CounterSnapshot): CounterSnapshot {
+  return {
+    failures: Math.max(0, total.failures - discovery.failures),
+    uncaught: Math.max(0, total.uncaught - discovery.uncaught),
+    console: Math.max(0, total.console - discovery.console),
+  };
+}
+
+/**
  * Decides a flow verdict from what the browser actually observed.
  *
  * The ladder is ordered by how much the signal proves. A failed step, a 4xx/5xx

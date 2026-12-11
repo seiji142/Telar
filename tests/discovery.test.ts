@@ -3,10 +3,22 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { classifyClick, classifySourceClick, hasDestructiveLexicon } from "../src/lib/discovery/click-policy.ts";
+import {
+  classifyClick,
+  classifySourceClick,
+  hasDestructiveLexicon,
+  type ClickTarget,
+} from "../src/lib/discovery/click-policy.ts";
 import { offenderFromDelta, openedContainers } from "../src/lib/discovery/delta.ts";
 import { focusFindingLabel, skipReasonLabel } from "../src/lib/discovery/labels.ts";
-import { cutPlanForClock, DISCOVERY_LIMITS, discoveryOutcome, planProbes } from "../src/lib/discovery/plan.ts";
+import {
+  budgetExhaustedFrom,
+  DISCOVERY_LIMITS,
+  discoveryOutcome,
+  PROBE_ACTION_TIMEOUT_MS,
+  planProbes,
+  probeTimeoutMs,
+} from "../src/lib/discovery/plan.ts";
 import { hoverBudgetLabel, hoverSubject, rankHoverCandidates, selectHoverCandidates } from "../src/lib/discovery/ranker.ts";
 import { findLayoutRoot } from "../src/lib/layout-diagnosis.ts";
 
@@ -40,6 +52,63 @@ test("el léxico es un filtro con límite de palabra, no un permiso", () => {
     classifyClick({ tag: "div", role: "button", inForm: false, accessibleName: "algo" }).click,
     false
   );
+});
+
+test("el léxico ve camelCase y separadores: deleteAccount no es un botón seguro", () => {
+  // Identificadores y etiquetas que un app real usa para borrar o pagar. Ninguno
+  // lleva el separador que la comparación por palabra exigía, así que el click
+  // pasaba como seguro (hallazgo P1-2 de la auditoría del 2026-12-10).
+  for (const value of [
+    "deleteAccount",
+    "removeItem",
+    "buyNow",
+    "payNow",
+    "logoutAll",
+    "signOut",
+    "sign-out",
+    "delete_account",
+    "Quitar",
+    "Vaciar carrito",
+    "Cerrar sesión",
+    "cerrarSesion",
+    "Sign out",
+    "Purchase now",
+  ]) {
+    assert.equal(hasDestructiveLexicon(value), true, `${value} tiene que frenar el click`);
+  }
+
+  // Palabras que contienen la raíz sin ser el verbo siguen seguras.
+  for (const value of ["payload", "dropdown", "buyer", "comprare", "recomprar"]) {
+    assert.equal(hasDestructiveLexicon(value), false, `${value} no es una acción destructiva`);
+  }
+
+  // Un canal por caso: si el `id`, el `testid` o el nombre accesible dejan de
+  // matchear, el test lo ve. Y el motivo importa: "unclassified" también es
+  // `click: false`, pero no es la política diciendo "destructivo".
+  const blocked = (target: ClickTarget) => {
+    const decision = classifyClick(target);
+    assert.equal(decision.click, false, `${target.id ?? target.testId ?? target.accessibleName} se clickeó`);
+    if (!decision.click) assert.equal(decision.reason, "not-safe");
+  };
+
+  blocked({ tag: "button", type: "button", inForm: false, id: "deleteAccount", accessibleName: "" });
+  blocked({ tag: "button", type: "button", inForm: false, testId: "removeItem", accessibleName: "" });
+  blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Quitar" });
+  blocked({ tag: "button", type: "button", inForm: false, accessibleName: "Vaciar carrito" });
+});
+
+test("un control que existe y no se pudo accionar no se disfraza de ausente", () => {
+  // `absent` means the pass did not reproduce the probe. A probe that exists but
+  // could not run is its own reason, and its label has to say so.
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unactionable" }), "unactionable");
+  assert.match(skipReasonLabel("unactionable"), /no se pudo aplicar/);
+  assert.match(skipReasonLabel("absent"), /no se reprodujo/);
+});
+
+test("la etiqueta de not-safe dice que la política lo rechazó", () => {
+  // The audit asked it to stop reading like a shrug: the motive is one of three.
+  assert.match(skipReasonLabel("not-safe"), /submit/);
+  assert.match(skipReasonLabel("not-safe"), /léxico/);
 });
 
 test("el mapeador rechaza el botón sin type que ve en el fuente", () => {
@@ -82,20 +151,23 @@ test("el offender es el nodo que apareció, no main", () => {
   assert.deepEqual(offenderFromDelta(before, after, 1280), { selector: ".tooltip", tag: "span" });
 });
 
-test("si el reloj ya se gastó, se corta el scroll de documento antes que un hover", () => {
-  const plan = planProbes({
-    hovers: [{ selector: ".row", source: "css-hover", order: 0 }],
-    hoverTotal: 1,
-    scrollBoxes: [],
-    documentScroll: true,
-    disclosures: [],
-    residualButtons: [],
-    priorSelectors: [],
-    isMobile: false,
-  });
-  const cut = cutPlanForClock(plan, 0);
-  assert.equal(cut.cut.some((probe) => probe.source === "document-scroll"), true);
-  assert.equal(cut.keep.some((probe) => probe.kind === "hover"), true);
+test("dos tarjetas con la misma clase no se confunden en el delta", () => {
+  // Two `.card` nodes share the selector string, so the Map kept one of them and
+  // the card that grew never became the offender (audit P2-6).
+  const before = [
+    { selector: ".card", index: 0, tag: "article", display: "none", width: 0 },
+    { selector: ".card", index: 1, tag: "article", display: "block", width: 300 },
+  ];
+  const after = [
+    { selector: ".card", index: 0, tag: "article", display: "block", width: 1300 },
+    { selector: ".card", index: 1, tag: "article", display: "block", width: 300 },
+  ];
+  assert.deepEqual(offenderFromDelta(before, after, 1280), { selector: ".card", tag: "article" });
+});
+
+test("un prior que solo quedó fuera del tope no se declara ausente", () => {
+  assert.equal(discoveryOutcome({ status: "OMITIDO", skipReason: "unverified" }), "unverified");
+  assert.match(skipReasonLabel("unverified"), /no se re-probó/);
 });
 
 test("un botón que el flujo ya clickea no se clickea otra vez", () => {
@@ -206,4 +278,23 @@ test("un checkbox tapado por el léxico destructivo no se clickea igual", () => 
 
 test("la navegación tiene su propio motivo, no se reporta como presupuesto", () => {
   assert.match(skipReasonLabel("navigation"), /navegó fuera de la ruta/);
+});
+
+test("el tiempo de un probe se recorta al reloj que queda", () => {
+  // The clock used to only stop the queue between probes: three expiring hovers
+  // cost 12 s against a 2.5 s budget. Each action gets what is left, capped.
+  assert.equal(probeTimeoutMs(2500), 2500);
+  assert.equal(probeTimeoutMs(5000), PROBE_ACTION_TIMEOUT_MS);
+  assert.equal(probeTimeoutMs(900), 900);
+  assert.equal(probeTimeoutMs(0), 250);
+  assert.equal(probeTimeoutMs(120), 250);
+});
+
+test("solo un corte por reloj declara el presupuesto agotado", () => {
+  // A navigation cut fills the same `cut` list. Reporting it as "clock spent"
+  // contradicted the panel's own "cut by budget: 0".
+  assert.equal(budgetExhaustedFrom("budget", 3), true);
+  assert.equal(budgetExhaustedFrom("navigation", 3), false);
+  assert.equal(budgetExhaustedFrom("budget", 0), false);
+  assert.equal(budgetExhaustedFrom("absent", 2), false);
 });

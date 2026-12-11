@@ -16,8 +16,98 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | La evidencia visual se mide con un número pero no decide: un tooltip correcto también cambia píxeles. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | El veredicto del flujo no prueba el probe: re-medí el mismo `id` antes de decir que un parche sirvió. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
+| 2026-12-10 | Un identificador no es prosa: `deleteAccount` no tiene límite de palabra. Normalizá camelCase y separadores antes de comparar un léxico. | GENERAL | `.ai/context.md` |
+| 2026-12-10 | El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un overlay abierto (portal en el `body` o hermano en la misma sección) desaparece del delta si solo mirás el subtree. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-10 — Un overlay fuera del subtree también entra en el snapshot (I-18)
+
+- **Cambió:** `readSnap` recorre todo lo que queda fuera del root y suma lo visible que parece overlay (`position: fixed|absolute`, `role=tooltip|dialog|menu`, `[popover]`), con el mismo tope, en vez de mirar solo las ramas del `body`.
+- **Por qué:** un tooltip hermano del host dentro de `main` no estaba en el subtree ni era rama del `body`; cerrado entraba por la pasada de ocultos, abierto salía del snapshot y el hover se reportaba `effect=none` con overflow 0. Es el mismo falso verde de I-11 con otra forma.
+- **Fix:** una sola pasada en `page-probes.ts` que subsume el portal y el hermano; el test nuevo arma el tip como hermano dentro de `main` y exige que entre abierto.
+- **Medido:** fixture `sibling-tip` en `:3340` (tip de 1500px), proyecto 111 → `hover .host ADVERTENCIA · effect=changed · overflow=220 · offender=.tip`; con el código viejo, `effect=none`, offender null. `npm run test` 162/162, typecheck y build limpios.
+- **REPLAN:** P2 cerrado en la rama; **I-18 queda en verificación** esperando la mirada del humano. Con esto no queda ningún issue abierto de la auditoría.
+
+### 2026-12-10 — Los cinco hallazgos menores de la auditoría (I-14 a I-17 y el borrado de código muerto)
+
+- **Cambió:** el delta distingue dos nodos con la misma clase (`NodeSnap.index`); un probe previo que el tope dejó afuera se reporta `unverified` en vez de `absent`; una navegación por query invalida el censo; se borró `cutPlanForClock` (código muerto con test); el click declarado que navega usa `navigation` y la etiqueta de `not-safe` dice el motivo.
+- **Por qué:** son los P2-6 y P3-2 a P3-5 de la auditoría: una lista de tarjetas perdía el offender, un prior no re-probado se daba por resuelto, `?page=2` dejaba el censo viejo, un test probaba una función que el runtime no usaba y dos etiquetas no explicaban nada.
+- **Fix:** `nodeKey`/`index` en `delta.ts` y `probeChanged`; `unverified` en `SKIP_REASONS`, `discoveryOutcome`, `labels` y el panel; `isSameRoute` en `flow-status.ts` usado por runner y runtime; borrado de `cutPlanForClock` y su test; `navigation` en el click declarado.
+- **Medido:** `npm run test` 162/162, typecheck y build limpios, lint 0 errores. Sin corrida de navegador: son cambios de lógica y de etiquetas, cubiertos por los tests unitarios nuevos.
+- **REPLAN:** P2-6 y P3-2 a P3-5 cerrados en la rama; **I-14 a I-17 quedan en verificación** (el P3-4 se resolvió borrando código muerto, sin issue propio). Con esto la auditoría de las etapas 0-1 queda sin hallazgos abiertos.
+
+### 2026-12-10 — El reloj del descubrimiento acota cada probe (I-13)
+
+- **Cambió:** cada acción espera como máximo lo que queda del presupuesto de 2,5 s (`probeTimeoutMs`), y la serie de Tabs chequea el reloj en cada iteración en vez de una sola vez al entrar.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-3) midió que el reloj solo se consultaba entre probes: un hover tapado esperaba sus 4 s completos aunque el presupuesto fuera 2,5 s, y los 8 Tabs corrían después de un único chequeo.
+- **Fix:** `PROBE_ACTION_TIMEOUT_MS` y `probeTimeoutMs(remainingMs)` en `plan.ts`; `applyProbe` recibe el timeout y el segundo click del toggle también lo usa; `runFocusSeries` corta por reloj en cada vuelta.
+- **Medido:** mismo fixture de tres hovers tapados — proyecto 96 (build viejo): `hover .h1` 4115 ms, flujo 8054 ms; proyecto 97 (rama): 2618 ms, flujo 6737 ms, con las otras dos colas cortadas por `budget`. `npm run test` 158/158, typecheck y build limpios.
+- **REPLAN:** P2-3 cerrado en la rama; **I-13 queda en verificación**. El corte por iteración de los Tabs no tiene corrida propia. Quedan P2-6 y cuatro P3.
+
+### 2026-12-10 — Un paso declarado después del descubrimiento vuelve al veredicto (I-12)
+
+- **Cambió:** los contadores del flow se calculan como total menos lo que produjo el bloque `discover`, en vez de una foto tomada al entrar. Un paso declarado ordenado después del marcador cuenta, y un flow sin marcador también.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-7) midió que un click declarado después del marcador corría, producía su 404 y el veredicto lo ignoraba: el flow quedaba `OK`. Un flow sin `discover` contaba cero fallos de red.
+- **Fix:** `declaredCounters(total, discovery)` en `flow-status.ts`, usado por el runner al terminar el flujo y antes del axe de cierre.
+- **Medido:** misma página con un ancla que pide un 404, flow `[goto, discover, click #boom]` re-ejecutado — proyecto 94 (build viejo): `OK`, "3 pasos OK"; proyecto 95 (rama): `FALLIDO`, "2 pedidos propios 404". `npm run test` 157/157, typecheck y build limpios.
+- **REPLAN:** P2-7 cerrado en la rama; **I-12 queda en verificación**. Quedan P2-3, P2-6 y cuatro P3.
+
+### 2026-12-10 — Un tooltip montado en el body ya no se pierde (I-11)
+
+- **Cambió:** `readSnap` incluye, después de la pasada de ocultos, las ramas del body que no contienen al root y parecen un overlay (posición fija/absoluta o con `[role=tooltip|dialog|menu]` / `[popover]`). Un tooltip abierto en portal entra en el snapshot y el delta lo ve.
+- **Por qué:** la auditoría de las etapas 0-1 (P2-4) midió que un tooltip de Radix o Headless UI, montado fuera del subtree, desaparecía del snapshot al abrirse: el probe quedaba `no-effect` y el flujo `OK` sin haber medido la interacción.
+- **Fix:** tercera pasada acotada por el mismo tope en `readSnap` (`page-probes.ts`); el resto del pipeline no cambió.
+- **Medido:** mismo fixture en dos builds — proyecto 88 (viejo): `hover .host OK effect=none`, flujo `OK`; proyecto 89 (rama): `hover .host ADVERTENCIA effect=changed`, flujo `ADVERTENCIA`. `npm run test` 156/156, typecheck y build limpios.
+- **REPLAN:** P2-4 cerrado en la rama; **I-11 queda en verificación**. Quedan P2-3, P2-6, P2-7 y cuatro P3.
+
+### 2026-12-10 — El reporte del descubrimiento deja de mentir sobre scroll y reloj (I-9, I-10)
+
+- **Cambió:** un scroll sin efecto ya no se declara `changed` (el efecto lo decide `probeChanged`, como en hover y click), y `budgetExhausted` solo es verdadero cuando el corte fue por reloj, no por navegación.
+- **Por qué:** la auditoría de las etapas 0-1 midió dos afirmaciones falsas del panel: todo scroll aparecía "probado" aunque no moviera nada (P2-5), y un corte por navegación se mostraba como "reloj agotado" al lado de "cortados por presupuesto: 0" (P2-2).
+- **Fix:** quitar `|| probe.kind === "scroll"` de `probeEffect`; `budgetExhaustedFrom(reason, cutCount)` en `plan.ts` usado por `summarize`.
+- **Medido:** mismo fixture en dos builds — proyecto 86 (viejo): `scroll #box effect=changed` y `budgetExhausted=true`; proyecto 87 (rama): `effect=none` y `budgetExhausted=false`, con el paso cortado igual en `OMITIDO navigation`. `npm run test` 155/155, typecheck y build limpios.
+- **REPLAN:** P2-5 y P2-2 cerrados en la rama; **I-9 e I-10 quedan en verificación**. Quedan cinco P2 y cuatro P3.
+
+### 2026-12-10 — Los selectores del censo se escapan y uno ilegible no mata la corrida (I-8)
+
+- **Cambió:** los page functions escapan clases e ids con `CSS.escape` y las comillas del `data-testid`; `readCensus`, `excludeDescendants`, los dos `readSnap` y `readClickTarget` no propagan un `SyntaxError`: devuelven vacío o null y el paso sigue su curso (`no-effect`, `absent` o `not-safe`).
+- **Por qué:** la auditoría de las etapas 0-1 (P2-1) midió que una clase de Tailwind usada como selector (`sm:px-4`, `w-[10px]`) hacía tirar `querySelector`/`locator`, y `verifyFlow` reemplazaba toda la corrida real por la heurística estática: el flujo quedaba `OK` sin medir nada.
+- **Fix:** helper `attr` + `CSS.escape` en `readSnap`, `readCensus`, `readRevealedCoverage`, `readClippedText`, `readUnreachableControls` y `readFocus`; `try/catch` en los `querySelector` de contenedor; `.catch` con fallback honesto en las evaluaciones del runtime.
+- **Medido:** mismo fixture Tailwind en dos builds — proyecto 83 (build viejo): sin notas, 0 ítems de descubrimiento, flujo `OK`; proyecto 85 (rama): Chromium real, 9 ítems, `.sm\:px-4` y `.w-\[10px\]`, flujo `ADVERTENCIA`. `npm run test` 154/154, typecheck y build limpios.
+- **REPLAN:** P2-1 cerrado en la rama; **I-8 queda en verificación**. Cubre también el P3-1 (testid con comillas).
+
+### 2026-12-10 — El censo de interacciones corre entero adentro de la página (I-7)
+
+- **Cambió:** `readCensus` y su tipo `Census` viven en `src/lib/discovery/page-probes.ts`, el módulo de page functions, y el helper que describe cada elemento está adentro de la función. `describeInteraction` dejó de existir como función de módulo.
+- **Por qué:** la auditoría de las etapas 0-1 (P1-1) mostró que un helper de módulo dentro de `page.evaluate` sólo funciona mientras el minificador lo inlinea: importando el módulo sin bundle, la página tira `ReferenceError: describeInteraction is not defined`, y ese throw hace que `verifyFlow` reemplace la corrida real por la heurística estática.
+- **Fix:** mudanza del censo al módulo que ya documenta la regla ("each function carries its own helpers"), con una lambda `describe` adentro, más un test de DOM que evalúa el censo sobre el fixture con `page.evaluate`.
+- **Medido:** el test nuevo falla contra el helper de módulo con el `ReferenceError` exacto y pasa con el fix; el re-mapeo del proyecto 42 con el build de la rama devolvió `ADVERTENCIA`, 12 ítems de descubrimiento y los mismos tres hallazgos. `npm run test` 153/153, typecheck y build limpios.
+- **REPLAN:** P1-1 cerrado en la rama; **I-7 queda en verificación**. Siguen abiertos los siete P2 y los cinco P3 de la auditoría.
+
+### 2026-12-10 — `absent` deja de significar "el probe no se pudo aplicar" (I-6)
+
+- **Cambió:** hay un motivo propio, `unactionable`, para el probe cuyo control existe pero cuya acción no aterriza (hover interceptado, timeout). `absent` queda para el probe que no se reprodujo, el rechequeo solo lo lee así, y la etiqueta del panel dice cuál es cuál.
+- **Por qué:** la auditoría de las etapas 0-1 (P1-3) midió que un control tapado por un overlay se reportaba "selector ausente" y `recheckProbe` lo daba por **resuelto** sin re-medir: el caso bandera de la feature producía un falso verde al reparar.
+- **Fix:** `SKIP_REASONS` y `DiscoveryItem` suman `unactionable`; `discoveryOutcome` lo mapea; `labels.ts` separa los textos; el `catch` de `applyProbe` (`runtime.ts`) usa el motivo nuevo y adjunta el mensaje del error; el test del PATCH deriva los motivos de `SKIP_REASONS` en vez de repetir la lista.
+- **Medido:** proyecto 82 (host cubierto por una capa), mapeo real en Chromium: `hover .host → OMITIDO [unactionable] · el control existe pero la acción no se pudo aplicar: no se declara resuelto (locator.hover: Timeout 4000ms exceeded.)`, y el reporte de descubrimiento lo lista como `unactionable`. Antes del fix el mismo paso era `absent`. `npm run test` 152/152, typecheck y build limpios.
+- **REPLAN:** P1-3 cerrado en la rama; **I-6 queda en verificación**. Sigue abierto el P3-2 (un prior que el tope de 3 deja afuera todavía se reporta `absent`) y P1-1.
+
+### 2026-12-10 — El léxico destructivo ve camelCase y separadores (I-5)
+
+- **Cambió:** `hasDestructiveLexicon` normaliza camelCase y cualquier separador antes de comparar, y la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. `deleteAccount`, `delete_account` y `delete-account` ahora son la misma palabra para el filtro.
+- **Por qué:** la auditoría antagonista de las etapas 0-1 midió que `button#deleteAccount`, `[data-testid="removeItem"]` y un botón "Vaciar carrito" pasaban la política y se clickeaban: la comparación exigía `[^a-z0-9]` alrededor de la palabra, y un identificador camelCase no tiene ese separador.
+- **Fix:** `normalizeForLexicon` (camelCase → palabras, no alfanuméricos → espacio) y comparación por token con padding, en `src/lib/discovery/click-policy.ts`.
+- **Medido:** el test nuevo falló contra el código viejo (`deleteAccount` devolvía `false`) y pasa con el fix; cubre 14 identificadores y 5 negativos (`payload`, `dropdown`, `buyer`, `comprare`, `recomprar`). `npm run test` 150/150, typecheck y build limpios.
+- **REPLAN:** P1-2 cerrado en la rama; **I-5 queda en verificación** hasta que el humano lo pruebe. P1-1, P1-3 y los P2/P3 siguen abiertos.
+
+### 2026-12-10 — Auditoría antagonista de las etapas 0-1: NO-APRUEBA
+
+- **Cambió:** se corrió la auditoría que las etapas 0-1 debían desde el merge (rol 3 de `.ai/agents.md`, sesión aparte y read-only) y quedó registrada en `odd/tasks/diseno-descubrimiento-interacciones.md` con sus doce puntos y cada hallazgo. No se tocó código.
+- **Por qué:** era la deuda de proceso declarada en el propio spec, y la etapa 0 es un arreglo de seguridad: el click sin política corría sobre cada proyecto mapeado.
+- **Resultado:** NO-APRUEBA. 3 P1 abiertos — `readCensus` no es autocontenida, el léxico es ciego a identificadores camelCase (`deleteAccount`, `removeItem`, `buyNow` se clickean), y `absent` se usa para "el probe no se pudo aplicar" mientras el rechequeo lo lee como resuelto — más 7 P2 y 5 P3. `npm run test` 149/149, `tsc` y `eslint` limpios.
+- **Medido:** el re-mapeo del proyecto 42 sobre el fixture restaurado devolvió `ADVERTENCIA` en Chromium real (8.244 ms) con los tres hallazgos esperados, y la base volvió a coincidir con el disco (`is_patched: false`).
+- **REPLAN:** spec vigente con hallazgos abiertos; la próxima tarea es P1-2, el bypass del léxico, porque anula la promesa de la etapa 0.
 
 ### 2026-12-10 — El reparador recibe el checklist completo y no cierra con pendientes
 

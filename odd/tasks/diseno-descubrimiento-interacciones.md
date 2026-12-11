@@ -2,8 +2,10 @@
 
 Origen: informe de GPT-6 Luna (2026-12-01) sobre la consulta de
 `odd/tasks/consulta-descubrimiento-interacciones.md`, revisado contra el código y
-enmendado. Estado: **las cinco etapas implementadas y mergeadas** (2026-12-02,
-PRs #4-#8). Ver §Estado de implementación.
+enmendado. Estado: **las seis etapas (0-5) implementadas y mergeadas** (2026-12-02,
+PRs #4-#8, más la evidencia visual por hallazgo), y la auditoría antagonista del
+2026-12-10 **cerrada**: los tres P1, los siete P2 y los P3 quedaron corregidos y
+medidos. Ver §Estado de implementación y §Auditoría antagonista.
 
 Regla del documento: cada afirmación viene marcada como **MEDIDO**,
 **DERIVADO** o **SUPUESTO**. Lo que no dice MEDIDO se verifica antes de usarlo.
@@ -127,8 +129,11 @@ con `goto` a la ruta y el probe queda `OMITIDO` con motivo: no sabemos si la
 navegación era correcta.
 
 **Léxico destructivo**, en el nombre accesible, el `id` y el `testid`: borrar,
-eliminar, delete, remove, drop, pagar, comprar, buy, pay, checkout, confirmar,
-enviar, submit, logout, unsubscribe. ES y EN, con límite de palabra.
+eliminar, quitar, vaciar, delete, remove, drop, pagar, comprar, purchase, buy, pay,
+checkout, confirmar, enviar, submit, logout, sign out, cerrar sesión, unsubscribe.
+ES y EN, comparado por palabra completa. `deleteAccount`, `delete_account` y
+`delete-account` son la misma palabra para el filtro: se normaliza camelCase y
+cualquier separador antes de comparar (2026-12-10, I-5).
 
 **SUPUESTO.** Un botón de borrar que solo tiene un ícono no entra en el léxico. Por
 eso el léxico es un filtro, no un permiso. Lo que no clasifica, no se clickea.
@@ -256,7 +261,8 @@ es overflow.
 
 ## Estado de implementación
 
-Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
+Actualizado el 2026-12-10, después de la auditoría antagonista de las etapas 0-1 y
+del re-mapeo que devolvió el fixture `teclado-tapado` a su estado con defectos.
 
 | Etapa | Estado | Con qué se comprobó |
 |---|---|---|
@@ -266,6 +272,14 @@ Actualizado el 2026-12-02, después del merge de las etapas 0 y 1 (PR #4).
 | 3 · diff real con `sharp` | Mergeada (PR #6) | `pixelDiffPercent` real: 8,5 % en el fixture y 0-3,7 % en el demo, sin mover el veredicto |
 | 4 · reparar y re-medir el probe | Mergeada (PR #7) | `probeRecheck`: el parche del motor local llevó el probe de 1149 px a 0 con `resolved: true` |
 | 5 · evidencia visual por hallazgo | Mergeada | un recorte por hallazgo y por viewport, con su par antes/después al reparar; los hallazgos viajan al reparador en el payload |
+
+**Las dos alineaciones que §6 dejó pendientes, verificadas en código el 2026-12-10.**
+
+- `desktopStatus` ya no mira solo el overflow final de la página: el veredicto toma
+  `max(overflow de la página, overflow del paso)` (`src/lib/playwright-runner.ts:897`) y
+  `desktopVerdict` suma el overflow de los pasos medidos (`:1181`).
+- La captura `fin` se toma **con el peor probe todavía activo**: el runner llama
+  `replayProbe(worstReplay)` justo antes de capturar (`:551-552`).
 
 **Huecos de la 0-1, cerrados (PR #8).**
 
@@ -285,12 +299,174 @@ recién visible con `scrollWidth > clientWidth`" y no existía. Implementada com
 renderizan texto propio, y se excluye `overflow-x: auto|scroll` (eso es una región
 scrolleable, no un texto recortado) y `text-overflow: ellipsis` con `overflow`
 hidden/clip (es truncado que se anuncia: el usuario ve que se cortó). Medido en
-`teclado-tapado`: `.clipped` → `style.css:47` en ambos viewports; con
-`text-overflow: ellipsis` el probe no lo reporta.
+`teclado-tapado`: `.clipped` → `style.css:47` en ambos viewports. La exclusión de
+`text-overflow: ellipsis` figuraba acá como medida el 2026-12-02, pero el CHANGELOG
+la registra como cambio del 2026-12-10, con test de DOM nuevo
+(`tests/discovery-dom.test.ts`); el código actual la aplica en
+`src/lib/discovery/page-probes.ts:189`. Hasta ese cambio, la frase se adelantó al
+código.
 
 **Deudas de proceso declaradas.** Las etapas 0-1 se mergearon sin auditoría antagonista
 separada (rol 3 de `.ai/agents.md`) y el `CHANGELOG` se registró en el replan posterior,
 no en la rama del PR. Las etapas 2-4 y los huecos sí llevan su evidencia en el commit.
+La auditoría se corrió recién el **2026-12-10** y **no aprobó**: ver §Auditoría
+antagonista.
+
+---
+
+## Auditoría antagonista (2026-12-10)
+
+Rol 3 de `.ai/agents.md`: auditor en sesión aparte, **read-only**, sobre las etapas 0-1.
+Corrió `npm run test` (149/149), `tsc --noEmit` y `eslint` (limpios) y probó los módulos
+reales con Chromium. **Dictamen: NO-APRUEBA.** Los doce puntos pedidos, con su evidencia:
+
+| # | Punto | Veredicto |
+|---|---|---|
+| 1 | Ningún camino de click evita `classifyClick` | PASS |
+| 2 | Léxico destructivo (nombre, id, testid, ES+EN) | **FAIL** |
+| 3 | Submit/reset/form/file/_blank/mailto/tel y navegación | PASS |
+| 4 | Inyección de selector | **FAIL** (rompe la corrida, no escapa del sandbox) |
+| 5 | Los seis topes y `budgetExhausted` honesto | **FAIL** |
+| 6 | Probe sin efecto no puede quedar OK | **FAIL** |
+| 7 | Offender desde delta contra el censo, tope 200 | PASS |
+| 8 | Navegación invalida el censo y corta con motivo | **FAIL** |
+| 9 | Veredicto: overflow del paso, contadores por probe, hallazgo ≠ OK | PASS |
+| 10 | Aislamiento del modelo (sin Groq en `discovery/`) | PASS |
+| 11 | Page functions autocontenidas | **FAIL** |
+| 12 | Honestidad de `skipReason` y etiquetas | **FAIL** |
+
+### P1 — abiertos
+
+- **P1-1 · `readCensus` no es autocontenida.** `src/lib/discovery/runtime.ts:804` define
+  `describeInteraction` y `:821` la usa dentro del `readCensus` que se pasa a
+  `page.evaluate` (`:79`). Playwright serializa solo la función: importando el módulo sin
+  bundle, `page.evaluate` tira `ReferenceError: describeInteraction is not defined`. Hoy
+  el bundle de producción lo salva porque SWC **inlinea** un helper con un solo call site
+  —por eso el re-mapeo real del 2026-12-10 sí ejercitó el descubrimiento—, y ese es
+  justamente el riesgo: un segundo call site o un cambio del optimizador lo rompe igual.
+  Fix: mover la lambda adentro de `readCensus`, como ya hace `readFocus`, y un test que
+  evalúe la page function sobre el fixture.
+- **P1-2 · El léxico no ve identificadores camelCase.** `click-policy.ts:52` exige
+  separador `[^a-z0-9]`, y un id/testid camelCase no lo tiene. Medido con el módulo real:
+  `deleteAccount`, `removeItem`, `buyNow`, `payNow`, `logoutAll`, `Quitar`,
+  `Vaciar carrito`, `Cerrar sesión` y `Sign out` devuelven `false`, y `classifyClick`
+  devuelve `{ click: true }` para un `button#deleteAccount`, un
+  `[data-testid="removeItem"]` y un botón "Vaciar carrito". Es el click que la etapa 0
+  existe para impedir. Fix: normalizar camelCase (`([a-z])([A-Z])` → espacio), separar
+  `[-_.:/]` y sumar las palabras que faltan.
+- **P1-3 · `absent` significa tres cosas y una de ellas es "resuelto".** Si `applyProbe`
+  tira (hover interceptado por un overlay, timeout), el paso se reporta
+  `skipReason: "absent"` (`runtime.ts:329`) aunque el control existe —`count > 0` ya se
+  verificó en `:282`—; y `recheck.ts:35` lee `OMITIDO` + `absent` como
+  `notReproduced → resolved: true`. El caso bandera de la feature (un control tapado) se
+  reporta "selector ausente" y la próxima corrida declara la reparación resuelta sin
+  re-medir. Fix: motivo propio (`unactionable`) para el throw, `absent` solo con
+  `count === 0`, y que el rechequeo exija que el censo lo confirme.
+
+### P2 — abiertos
+
+- **P2-1 · Un selector inválido del proyecto auditado rompe toda la corrida.** El censo
+  deriva el selector del primer token de `class` (`runtime.ts:804`), que en Tailwind puede
+  ser `.sm:px-4` o `.w-[10px]`; `document.querySelector` (`page-probes.ts:27`),
+  `excludeDescendants` (`runtime.ts:84`) y `readClickTarget` (`runtime.ts:310`) no tienen
+  `catch`, y el throw llega a `verifyFlow`, que degrada a la heurística. `ranker.ts:71` ya
+  descarta clases con `:` para hovers; el runtime no.
+- **P2-2 · "Reloj agotado" cuando el corte fue por navegación.** `runtime.ts:197` pasa
+  `cut.length > 0` como `budgetExhausted`, y `cut` también se llena al cortar por
+  navegación (`:153`). El panel muestra "reloj agotado" junto a "cortados por presupuesto: 0".
+- **P2-3 · El reloj de 2500 ms no acota la corrida.** `left()` se consulta solo entre
+  probes; cada probe puede costar un timeout de 4 s más el settle, y la serie de 8 Tabs
+  corre entera tras un único chequeo.
+- **P2-4 · Un reveal fuera del subtree se reporta "sin efecto".** `readSnap` con
+  `scope: "self"` y `probeChanged` miran solo `after.nodes`: un tooltip montado en `body`
+  (Radix, Headless UI) aparece en `before` por estar oculto y desaparece de `after` al
+  mostrarse. Reproducido: el panel diría "sin efecto" con el tooltip visible.
+- **P2-5 · Un scroll sin efecto se declara "changed".** `runtime.ts:399` agrega
+  `|| probe.kind === "scroll"`; un scroll que no revela nada queda "probado" en verde.
+- **P2-6 · La identidad del nodo es la primera clase.** `page-probes.ts:36-41` describe con
+  el primer token de `class`, así que dos `.card` son la misma clave del `Map` en
+  `delta.ts:31-45`: una lista de tarjetas pierde el offender.
+- **P2-7 · Un paso declarado después del bloque `discover` queda fuera del veredicto.** Los
+  contadores se congelan al entrar al descubrimiento (`playwright-runner.ts:335-340`) y el
+  veredicto solo mira ese prefijo (`:907-917`).
+
+### P3 — abiertos
+
+- `[data-testid="${testId}"]` con comillas en el testid arma una cadena de engines (`>>`).
+- `rememberAbsentPriors` marca "ausente" un hover que quedó fuera del tope de 3.
+- `leftRoute`/`navigatedAway` comparan origen y pathname: una navegación por query string
+  no invalida el censo.
+- `cutPlanForClock` tiene test y el runtime no lo usa: el test prueba código muerto.
+- La etiqueta de `not-safe` no dice el motivo, y la navegación declarada usa `not-safe` en
+  vez de `navigation`.
+
+**Estado final (2026-12-10): sin hallazgos abiertos.** Los tres P1, los siete P2 y
+los cinco P3 quedaron corregidos, cada uno con su issue (I-5 a I-17 del registro).
+El historial de abajo conserva el orden en que se cerraron y con qué se midió cada
+uno; el cierre definitivo de cada issue lo pone el humano.
+
+> Actualización 2026-12-10: **P1-2 corregido** en `feature/click-lexicon` (I-5). El
+> léxico normaliza camelCase y separadores y suma `quitar`, `vaciar`, `cerrar sesión`,
+> `sign out` y `purchase`; `tests/discovery.test.ts` cubre los catorce identificadores
+> que antes pasaban como seguros, un canal por caso y con el motivo `not-safe`. La
+> segunda pasada del auditor lo dio por cerrado y señaló dos P3: el fix sobreactúa
+> (`dropZone`, `undoDelete`, `PayPal` ahora se omiten —el filtro es filtro, no clickea
+> de más) y el test mezclaba dos canales, que se separaron. Los otros hallazgos siguen
+> abiertos.
+>
+> **P1-3 corregido** en `feature/absent-reason` (I-6). Un probe cuyo control existe
+> pero cuya acción no aterriza ya no se reporta `absent`: lleva `unactionable` con el
+> detalle del error, y el rechequeo solo lee `absent` como resuelto. Medido en el
+> proyecto 82 (host cubierto por una capa): `hover .host → OMITIDO [unactionable]`,
+> con `locator.hover: Timeout 4000ms exceeded`. Queda abierto el P3-2: un prior que
+> el tope de 3 deja afuera todavía se agrega como `absent` y el rechequeo lo lee como
+> resuelto.
+>
+> **P1-1 corregido** en `feature/read-census` (I-7). `readCensus` y su tipo viven en
+> `page-probes.ts` y la función lleva su helper adentro; `runtime.ts` la importa desde
+> ahí. El test de DOM falla con el helper de módulo (`ReferenceError`) y pasa con el
+> fix. El re-mapeo del proyecto 42 con el build de la rama devolvió `ADVERTENCIA` con
+> 12 ítems de descubrimiento, así que el censo corre igual desde su nueva casa.
+> Quedan abiertos los siete P2 y los cinco P3.
+
+> **P2-1 corregido** en `feature/safe-selectors` (I-8). Los page functions escapan
+> clases e ids con `CSS.escape` y un selector ilegible devuelve vacío/null en vez de
+> tirar la corrida a la heurística. Medido con dos builds sobre el mismo fixture
+> Tailwind: el viejo daba 0 ítems y `OK`; el de la rama da Chromium real, 9 ítems,
+> selectores `.sm\:px-4` y `ADVERTENCIA`. Cubre también el P3-1.
+> Quedan abiertos los otros seis P2 y cuatro P3.
+
+> **P2-5 y P2-2 corregidos** en `feature/honest-report` (I-9, I-10). Un scroll sin
+> efecto ya no se declara `changed`, y `budgetExhausted` solo es verdadero si cortó
+> el reloj. Medido con dos builds sobre el mismo fixture: el viejo daba
+> `scroll #box effect=changed` y `budgetExhausted=true`; el de la rama da
+> `effect=none` y `budgetExhausted=false` con el paso cortado igual en
+> `OMITIDO navigation`. Quedan cinco P2 y cuatro P3.
+
+> **P2-4 corregido** en `feature/portal-reveal` (I-11). `readSnap` suma las ramas del
+> body que parecen un overlay, así que un tooltip en portal entra en el snapshot del
+> hover. Medido con dos builds: proyecto 88 (viejo) `hover .host OK effect=none` con
+> flujo `OK`; proyecto 89 (rama) `ADVERTENCIA effect=changed`. Quedan P2-3, P2-6,
+> P2-7 y cuatro P3.
+
+> **P2-7 corregido** en `feature/declared-counters` (I-12). Los contadores del flow
+> son el total menos lo que hizo el bloque `discover`: un paso declarado después del
+> marcador vuelve al veredicto, y un flow sin marcador también cuenta. Medido con dos
+> builds: proyecto 94 (viejo) `OK` con un 404 declarado ignorado; proyecto 95 (rama)
+> `FALLIDO`. Quedan P2-3, P2-6 y cuatro P3.
+
+> **P2-3 corregido** en `feature/clock-budget` (I-13). Cada acción espera como máximo
+> lo que queda del reloj y la serie de Tabs chequea el presupuesto en cada vuelta.
+> Medido con dos builds sobre tres hovers tapados: `hover .h1` 4115 ms → 2618 ms y
+> flujo 8054 ms → 6737 ms. Quedan P2-6 y cuatro P3.
+
+> **P2-6 y P3-2 a P3-5 corregidos** en `feature/audit-remainder` (I-14 a I-17; el P3-4
+> se resolvió borrando `cutPlanForClock` y su test, sin issue propio).
+> El delta distingue dos nodos con la misma clase, un prior que el tope dejó afuera
+> ya no se declara ausente, la navegación por query invalida el censo, se borró
+> `cutPlanForClock` y las etiquetas dicen el motivo. Verificado con la suite
+> (162/162), sin corrida de navegador: son cambios de lógica y de etiquetas.
+> **Con esto la auditoría de las etapas 0-1 queda sin hallazgos abiertos.**
 
 ---
 
@@ -329,7 +505,7 @@ puede, se corta la pasada y se dice.
 
 ---
 
-## Estado del repo al empezar
+## Estado del repo al empezar (2026-12-01, histórico)
 
 - `develop` limpio. Última entrega verificada: interacciones declaradas
   (`hover`/`scroll`/`press`, medición por paso, aserciones reales, aserción que no
@@ -345,7 +521,7 @@ puede, se corta la pasada y se dice.
 ## Verificación obligatoria
 
 ```bash
-npm run test          # 128 casos hoy
+npm run test          # 149 casos hoy (2026-12-10)
 npm run typecheck
 npm run lint          # 0 errores; los 5 warnings de ScreenshotCompare son previos
 npm run build

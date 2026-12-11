@@ -9,13 +9,15 @@
 import type { Page } from "playwright-core";
 import type { DiscoveryItem, DiscoveryReport, FlowStep, ProjectFileRecord, SkipReason } from "@/db/schema";
 import { classifyClick, type ClickTarget } from "@/lib/discovery/click-policy";
-import { offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } from "@/lib/discovery/delta";
+import { nodeKey, offenderFromDelta, openedContainers, SUBTREE_NODE_CAP, type NodeSnap } from "@/lib/discovery/delta";
 import {
+  readCensus,
   readClippedText,
   readRevealedCoverage,
   readSnap,
   readToggleState,
   readUnreachableControls,
+  type Census,
   type ClippedText,
   type CoverageFinding,
   type GeometrySnap,
@@ -25,13 +27,17 @@ import { describeSignals, signalDelta, type ProbeSignals } from "@/lib/discovery
 import {
   COVERAGE_CHECKS_PER_PROBE,
   DISCOVERY_LIMITS,
+  PROBE_ACTION_TIMEOUT_MS,
+  budgetExhaustedFrom,
   discoveryOutcome,
   discoveryStepId,
   planProbes,
   priorFindingSelectors,
+  probeTimeoutMs,
   type PlannedProbe,
 } from "@/lib/discovery/plan";
 import { rankHoverCandidates } from "@/lib/discovery/ranker";
+import { isSameRoute } from "@/lib/flow-status";
 import { findLayoutRoot } from "@/lib/layout-diagnosis";
 
 const SHORT_WAIT_MS = 100;
@@ -48,13 +54,6 @@ export interface DiscoveryExpansion {
   report: DiscoveryReport;
   worstReplay: ProbeReplay | null;
   clickedSelectors: string[];
-}
-
-interface Census {
-  boxes: Array<{ selector: string; excess: number }>;
-  documentScroll: boolean;
-  disclosures: string[];
-  buttons: string[];
 }
 
 export async function expandDiscovery(input: {
@@ -76,18 +75,27 @@ export async function expandDiscovery(input: {
   const started = Date.now();
   const left = () => DISCOVERY_LIMITS.clockMs - (Date.now() - started);
   const ranked = rankHoverCandidates(input.files);
-  const census = await input.page.evaluate(readCensus, {
-    viewportHeight: input.viewportHeight,
-    cap: SUBTREE_NODE_CAP,
-  });
+  // The census is the first evaluate of the pass. If it cannot run (an
+  // unreadable selector, a page that navigates mid-evaluate), the pass is empty
+  // — not a reason to replace the whole real run with the static heuristic.
+  const census = await input.page
+    .evaluate(readCensus, {
+      viewportHeight: input.viewportHeight,
+      cap: SUBTREE_NODE_CAP,
+    })
+    .catch(
+      (): Census => ({ boxes: [], documentScroll: false, disclosures: [], buttons: [] })
+    );
   const hoverSelectors = ranked.candidates.slice(0, DISCOVERY_LIMITS.hover).map((hover) => hover.selector);
-  const residual = await input.page.evaluate(excludeDescendants, {
-    buttons: census.buttons,
-    ancestors: hoverSelectors,
-    taken: input.priorSteps
-      .filter((step) => step.action === "click" && step.origin !== "discovered")
-      .map((step) => step.selector),
-  });
+  const residual = await input.page
+    .evaluate(excludeDescendants, {
+      buttons: census.buttons,
+      ancestors: hoverSelectors,
+      taken: input.priorSteps
+        .filter((step) => step.action === "click" && step.origin !== "discovered")
+        .map((step) => step.selector),
+    })
+    .catch((): string[] => []);
   const planned = planProbes({
     hovers: ranked.candidates,
     hoverTotal: ranked.total,
@@ -131,7 +139,7 @@ export async function expandDiscovery(input: {
       break;
     }
     const [next] = queue.splice(nextIndex, 1);
-    const ran = await runProbe(input, next);
+    const ran = await runProbe(input, next, left());
     ran.step.order = firstOrder + steps.length;
     steps.push(ran.step);
     items.push(ran.item);
@@ -191,21 +199,21 @@ export async function expandDiscovery(input: {
     confirmTarget.measurement = { ...confirmTarget.measurement!, axeSkipped: true };
   }
 
-  rememberAbsentPriors(input, steps, items, firstOrder);
+  await rememberAbsentPriors(input, steps, items, firstOrder);
   return {
     steps,
-    report: summarize(items, cut.length > 0),
+    report: summarize(items, budgetExhaustedFrom(cutReason, cut.length)),
     worstReplay,
     clickedSelectors,
   };
 }
 
-function rememberAbsentPriors(
-  input: { priorSteps: FlowStep[]; viewport: "desktop" | "mobile"; isMobile: boolean },
+async function rememberAbsentPriors(
+  input: { priorSteps: FlowStep[]; viewport: "desktop" | "mobile"; isMobile: boolean; page: Page },
   steps: FlowStep[],
   items: DiscoveryItem[],
   firstOrder: number
-): void {
+): Promise<void> {
   const kept = new Set(steps.map((step) => step.selector));
   // A control the flow already handles is not "absent": it stopped being a
   // discovery candidate because its own step owns it.
@@ -229,13 +237,18 @@ function rememberAbsentPriors(
       continue;
     }
     if (kept.has(prior.selector)) continue;
+    // "The selector is gone" and "we did not re-probe it" are different claims.
+    // A prior that the top-3 cap left out still exists on the page: calling it
+    // absent let the recheck read it as a resolved repair.
+    const count = await input.page.locator(prior.selector).count().catch(() => 0);
+    const reason: SkipReason = count === 0 ? "absent" : "unverified";
     const step: FlowStep = {
       ...prior,
       order: firstOrder + steps.length,
       status: "OMITIDO",
-      skipReason: "absent",
+      skipReason: reason,
       probeEffect: undefined,
-      errorMsg: skipReasonLabel("absent"),
+      errorMsg: skipReasonLabel(reason),
       durationMs: 1,
       // The previous pass measured something this pass did not. Keeping that
       // number would report a defect nobody observed today.
@@ -264,7 +277,8 @@ async function runProbe(
     restTapTargets: number;
     signals?: () => ProbeSignals;
   },
-  probe: PlannedProbe
+  probe: PlannedProbe,
+  remainingMs: number
 ): Promise<{
   step: FlowStep;
   item: DiscoveryItem;
@@ -295,19 +309,21 @@ async function runProbe(
   // reveal its own subtree.
   const scope: "self" | "parent" = probe.kind === "hover" ? "self" : "parent";
   const signalsBefore = input.signals?.();
-  const before = await input.page.evaluate(readSnap, {
-    selector: probe.selector,
-    deviceWidth: input.deviceWidth,
-    cap: SUBTREE_NODE_CAP,
-    scope,
-  });
+  const before = await input.page
+    .evaluate(readSnap, {
+      selector: probe.selector,
+      deviceWidth: input.deviceWidth,
+      cap: SUBTREE_NODE_CAP,
+      scope,
+    })
+    .catch((): GeometrySnap => ({ overflowPx: 0, scrollWidth: 0, tapTargets: 0, nodes: [] }));
 
   // A toggle is clicked twice: once to see the state it produces, once to put it
   // back. If it does not come back, the page was left changed and the probe is
   // not safe to keep.
   let toggleBefore: boolean | null = null;
   if (probe.kind === "click") {
-    const target = await input.page.evaluate(readClickTarget, probe.selector);
+    const target = await input.page.evaluate(readClickTarget, probe.selector).catch(() => null);
     const decision = target ? classifyClick({ ...target, pageOrigin: originOf(input.returnUrl) }) : { click: false as const, reason: "not-safe" as const };
     if (!decision.click) {
       const step = omittedStep(probe, input.viewport, "not-safe", Date.now() - started);
@@ -323,10 +339,16 @@ async function runProbe(
     }
   }
 
+  const actionTimeout = probeTimeoutMs(remainingMs);
   try {
-    await applyProbe(input.page, probe);
-  } catch {
-    const step = omittedStep(probe, input.viewport, "absent", Date.now() - started);
+    await applyProbe(input.page, probe, actionTimeout);
+  } catch (error) {
+    // The control exists (`count > 0` above): the action could not land. That is
+    // not "the selector is absent", and calling it absent made the recheck read
+    // a failed probe as a resolved repair.
+    const step = omittedStep(probe, input.viewport, "unactionable", Date.now() - started);
+    const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    step.errorMsg = `${skipReasonLabel("unactionable")} (${detail.slice(0, 120)})`;
     return { step, item: itemFrom(step, input.viewport), clicked: false, invalidated: false };
   }
 
@@ -346,12 +368,14 @@ async function runProbe(
     }
   }
 
-  const after = await input.page.evaluate(readSnap, {
-    selector: probe.selector,
-    deviceWidth: input.deviceWidth,
-    cap: SUBTREE_NODE_CAP,
-    scope,
-  });
+  const after = await input.page
+    .evaluate(readSnap, {
+      selector: probe.selector,
+      deviceWidth: input.deviceWidth,
+      cap: SUBTREE_NODE_CAP,
+      scope,
+    })
+    .catch((): GeometrySnap => ({ overflowPx: 0, scrollWidth: 0, tapTargets: 0, nodes: [] }));
   const delta = offenderFromDelta(before.nodes, after.nodes, input.deviceWidth);
   const changed = probeChanged(before, after);
   const worsened = after.overflowPx > input.restOverflowPx + 1 || after.overflowPx > before.overflowPx + 1;
@@ -373,7 +397,7 @@ async function runProbe(
     matchNote = matchNote ? `${matchNote} · ${note}` : note;
   }
   if (toggleBefore !== null) {
-    await input.page.locator(probe.selector).first().click({ timeout: 4000 }).catch(() => undefined);
+    await input.page.locator(probe.selector).first().click({ timeout: actionTimeout }).catch(() => undefined);
     await input.page.waitForTimeout(SHORT_WAIT_MS);
     const restored = await input.page.evaluate(readToggleState, probe.selector).catch(() => null);
     if (restored !== toggleBefore) {
@@ -396,7 +420,7 @@ async function runProbe(
     durationMs: Math.max(1, Date.now() - started),
     origin: "discovered",
     probe: { kind: probe.kind, source: probe.source },
-    probeEffect: changed || probe.kind === "scroll" ? "changed" : "none",
+    probeEffect: changed ? "changed" : "none",
     ...(matchNote ? { matchNote } : {}),
     measurement: {
       viewport: input.viewport,
@@ -601,6 +625,9 @@ async function runFocusSeries(
   let previous: string | null = null;
   let repeats = 0;
   for (let index = 1; index <= DISCOVERY_LIMITS.tabs; index += 1) {
+    // The clock bounds the whole series too: each press costs a wait plus an
+    // evaluate, and the series used to check the budget only once, before it.
+    if (DISCOVERY_LIMITS.clockMs - (Date.now() - started) < 200) break;
     try {
       await input.page.keyboard.press("Tab");
     } catch {
@@ -659,9 +686,9 @@ async function runFocusSeries(
 
 function probeChanged(before: GeometrySnap, after: GeometrySnap): boolean {
   if (Math.abs(after.scrollWidth - before.scrollWidth) > 1) return true;
-  const prior = new Map(before.nodes.map((node) => [node.selector, node]));
+  const prior = new Map(before.nodes.map((node) => [nodeKey(node), node]));
   return after.nodes.some((node) => {
-    const previous = prior.get(node.selector);
+    const previous = prior.get(nodeKey(node));
     if (!previous) return node.display !== "none" && node.width > 1;
     return (
       previous.display !== node.display ||
@@ -681,9 +708,9 @@ async function resetPointer(page: Page): Promise<void> {
   await page.waitForTimeout(60);
 }
 
-async function applyProbe(page: Page, probe: PlannedProbe): Promise<void> {
+async function applyProbe(page: Page, probe: PlannedProbe, timeoutMs = PROBE_ACTION_TIMEOUT_MS): Promise<void> {
   if (probe.kind === "hover") {
-    await page.locator(probe.selector).first().hover({ timeout: 4000 });
+    await page.locator(probe.selector).first().hover({ timeout: timeoutMs });
   } else if (probe.kind === "scroll") {
     if (probe.selector === "document") {
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -693,7 +720,7 @@ async function applyProbe(page: Page, probe: PlannedProbe): Promise<void> {
       });
     }
   } else {
-    await page.locator(probe.selector).first().click({ timeout: 4000 });
+    await page.locator(probe.selector).first().click({ timeout: timeoutMs });
   }
   const animated = await page
     .evaluate((selector) => {
@@ -792,73 +819,19 @@ function originOf(url: string): string {
 }
 
 async function leftRoute(page: Page, returnUrl: string): Promise<boolean> {
-  try {
-    const current = new URL(page.url());
-    const expected = new URL(returnUrl);
-    return current.origin !== expected.origin || current.pathname !== expected.pathname;
-  } catch {
-    return false;
-  }
-}
-
-function describeInteraction(element: Element): string {
-  const testId = element.getAttribute("data-testid");
-  if (testId) return `[data-testid="${testId}"]`;
-  if (element.id) return `#${element.id}`;
-  const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-  if (className) return `.${className}`;
-  return element.tagName.toLowerCase();
-}
-
-export function readCensus(args: { viewportHeight: number; cap: number }): Census {
-  const boxes: Census["boxes"] = [];
-  const disclosures: string[] = [];
-  const buttons: string[] = [];
-  const seen = new Set<string>();
-  for (const element of Array.from(document.querySelectorAll("*")).slice(0, 2000)) {
-    const style = getComputedStyle(element);
-    if (style.display === "none" || style.visibility === "hidden") continue;
-    const selector = describeInteraction(element);
-    // A toggle is a click probe too: the policy allows it because the runtime
-    // clicks twice and keeps it only when the value comes back.
-    const type = (element.getAttribute("type") ?? "").toLowerCase();
-    const role = (element.getAttribute("role") ?? "").toLowerCase();
-    const toggle =
-      (element.tagName === "INPUT" && (type === "checkbox" || type === "radio")) ||
-      role === "switch" ||
-      role === "checkbox";
-    if ((element.tagName === "BUTTON" || role === "button" || toggle) && !seen.has(`b:${selector}`)) {
-      const rect = element.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0 && !element.hasAttribute("disabled")) {
-        seen.add(`b:${selector}`);
-        buttons.push(selector);
-      }
-    }
-    if (
-      element.tagName === "SUMMARY" ||
-      element.hasAttribute("aria-expanded") ||
-      element.hasAttribute("aria-haspopup") ||
-      element.hasAttribute("popovertarget")
-    ) {
-      disclosures.push(selector);
-    }
-    const overflow = style.overflowY;
-    if (
-      (overflow === "auto" || overflow === "scroll") &&
-      element.scrollHeight > element.clientHeight + 8 &&
-      boxes.length < args.cap
-    ) {
-      boxes.push({ selector, excess: element.scrollHeight - element.clientHeight });
-    }
-  }
-  const documentScroll = document.documentElement.scrollHeight > args.viewportHeight + 8;
-  return { boxes, documentScroll, disclosures, buttons };
+  return !isSameRoute(page.url(), returnUrl);
 }
 
 export function excludeDescendants(args: { buttons: string[]; ancestors: string[]; taken?: string[] }): string[] {
   const taken = args.taken ?? [];
   return args.buttons.filter((selector) => {
-    const element = document.querySelector(selector);
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(selector);
+    } catch {
+      // An unreadable selector cannot be classified: it is not a residual button.
+      return false;
+    }
     if (!element) return false;
     // The flow already clicks this control (write(a) its selector may be a
     // prefix like [data-testid^="cart-remove-"]). A second action on the same
@@ -884,13 +857,15 @@ export function excludeDescendants(args: { buttons: string[]; ancestors: string[
 /** Where the Tab series left the focus, in the same vocabulary as the steps. */
 export function readFocus(): { selector: string; tag: string; isBody: boolean } {
   // Self-contained on purpose: see readSnap.
+  const attr = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const describe = (element: Element) => {
+    const tag = element.tagName.toLowerCase();
     const className = (element.getAttribute("class") ?? "").trim().split(/\s+/)[0] ?? "";
-    if (className) return { selector: `.${className}`, tag: element.tagName.toLowerCase() };
-    if (element.id) return { selector: `#${element.id}`, tag: element.tagName.toLowerCase() };
+    if (className) return { selector: `.${CSS.escape(className)}`, tag };
+    if (element.id) return { selector: `#${CSS.escape(element.id)}`, tag };
     const testId = element.getAttribute("data-testid");
-    if (testId) return { selector: `[data-testid="${testId}"]`, tag: element.tagName.toLowerCase() };
-    return { selector: element.tagName.toLowerCase(), tag: element.tagName.toLowerCase() };
+    if (testId) return { selector: `[data-testid="${attr(testId)}"]`, tag };
+    return { selector: tag, tag };
   };
   const element = document.activeElement as HTMLElement | null;
   if (!element || element === document.body) return { selector: "body", tag: "body", isBody: true };
@@ -914,7 +889,14 @@ export function readFocusableCount(): number {
 }
 
 export function readClickTarget(selector: string): ClickTarget | null {
-  const found = document.querySelector(selector);
+  // A stored selector can be invalid: an unreadable target is "cannot classify",
+  // which the policy treats as not-safe. It is not a reason to kill the run.
+  let found: Element | null = null;
+  try {
+    found = document.querySelector(selector);
+  } catch {
+    return null;
+  }
   if (!found) return null;
   const element = (found.closest("button, a, summary, input, [role=button]") as HTMLElement | null) ?? (found as HTMLElement);
   const style = getComputedStyle(element);

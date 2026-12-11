@@ -84,10 +84,21 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - Un `<details>` cerrado conserva el ancho de sus hijos: "¿aparecio algo?" se
   mide en alto.
 - `page.evaluate` serializa solo la funcion que recibe: un helper de modulo
-  queda renombrado por el minificador y falla unicamente en el build de
-  produccion. Las page functions van autocontenidas.
+  queda renombrado por el minificador y muere en la pagina. Hoy sobrevive solo
+  si el bundler lo inlinea (un call site); con dos, o sin bundle, tira
+  `ReferenceError`. Las page functions van autocontenidas y viven en
+  `src/lib/discovery/page-probes.ts`.
+- Un identificador no es prosa: `deleteAccount` no tiene limite de palabra, asi
+  que un lexico comparado por `[^a-z0-9]` no ve `delete`. Normaliza camelCase y
+  separadores antes de comparar.
+- Una clase de Tailwind (`sm:px-4`, `w-[10px]`) es un nombre valido y un selector
+  invalido: escapala con `CSS.escape` o `querySelector` tira y se lleva la
+  corrida entera.
 - El veredicto del flujo no prueba el probe: para decir que un parche sirvio,
   re-medi el mismo `id` de paso.
+- El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un
+  overlay abierto (portal en el `body` o hermano en la misma seccion) desaparece
+  del delta si solo miras el subtree, y el probe se reporta `effect=none`.
 
 ## Ramas del Proyecto
 

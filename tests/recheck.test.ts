@@ -85,3 +85,26 @@ test("un probe que dejó de reproducirse sí cuenta como resuelto", () => {
   // The finding is gone; calling it "still failing" reported a fix as a failure.
   assert.equal(recheck.resolved, true);
 });
+
+test("un probe que existe pero no se pudo aplicar no se declara resuelto", () => {
+  // The control is on the page and the action failed (covered, timeout). Reading
+  // that as "resolved" was the false green this reason exists to kill.
+  const before = step("disc-hover-row", "ADVERTENCIA", 144);
+  const after = [{ ...step("disc-hover-row", "OMITIDO", 0), skipReason: "unactionable" as const }];
+
+  const recheck = recheckProbe(before, after);
+  assert.ok(recheck);
+  assert.equal(recheck.afterStatus, "OMITIDO");
+  assert.equal(recheck.notReproduced, false);
+  assert.equal(recheck.resolved, false);
+});
+
+test("un prior que solo quedó fuera del tope tampoco se declara resuelto", () => {
+  const before = step("disc-hover-row", "ADVERTENCIA", 144);
+  const after = [{ ...step("disc-hover-row", "OMITIDO", 0), skipReason: "unverified" as const }];
+
+  const recheck = recheckProbe(before, after);
+  assert.ok(recheck);
+  assert.equal(recheck.notReproduced, false);
+  assert.equal(recheck.resolved, false);
+});

@@ -6,9 +6,13 @@ export function skipReasonLabel(reason: SkipReason | undefined): string {
     case "touch":
       return "no aplica en este viewport (hover en touch)";
     case "absent":
-      return "selector ausente: se conserva para no esconder una regresión";
+      return "no se reprodujo en esta pasada: se conserva para no esconder una regresión";
+    case "unactionable":
+      return "el control existe pero la acción no se pudo aplicar: no se declara resuelto";
+    case "unverified":
+      return "no se re-probó en esta pasada: no prueba nada";
     case "not-safe":
-      return "no se clickea: no es un click seguro";
+      return "no se clickea: submit, formulario o léxico destructivo";
     case "budget":
       return "cortado por presupuesto";
     case "repeat":

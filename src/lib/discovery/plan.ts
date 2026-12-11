@@ -3,7 +3,7 @@
  * Truncation is by priority. Sampling between runs is intentionally absent.
  */
 
-import type { DiscoveryItem, FlowStep } from "@/db/schema";
+import type { DiscoveryItem, FlowStep, SkipReason } from "@/db/schema";
 import type { HoverCandidate } from "@/lib/discovery/ranker";
 
 export const DISCOVERY_LIMITS = {
@@ -22,6 +22,19 @@ export const DISCOVERY_LIMITS = {
 /** A covered control costs one evaluate per candidate; three is plenty per probe. */
 export const COVERAGE_CHECKS_PER_PROBE = 3;
 
+/** Upper bound for one probe's action (hover, click, scroll). */
+export const PROBE_ACTION_TIMEOUT_MS = 4000;
+
+/**
+ * How long a probe may wait for its action: never longer than the clock that is
+ * left, never more than the normal action timeout. Without it the clock only
+ * stopped the queue between probes and three expiring hovers cost 12 s against a
+ * budget of 2.5 s. The floor keeps a probe from being given an impossible zero.
+ */
+export function probeTimeoutMs(remainingMs: number): number {
+  return Math.max(250, Math.min(PROBE_ACTION_TIMEOUT_MS, Math.floor(remainingMs)));
+}
+
 /**
  * What the discovery panel says about a probe.
  *
@@ -37,6 +50,8 @@ export function discoveryOutcome(
   if (
     skip === "budget" ||
     skip === "absent" ||
+    skip === "unactionable" ||
+    skip === "unverified" ||
     skip === "not-safe" ||
     skip === "touch" ||
     skip === "not-applicable" ||
@@ -163,26 +178,6 @@ export function planProbes(input: PlanInput): PlannedProbe[] {
  * When the clock is already spent, document scroll goes before any hover.
  * Hovers that already ran are not un-run; this only drops what has not started.
  */
-export function cutPlanForClock(plan: PlannedProbe[], remainingMs: number): { keep: PlannedProbe[]; cut: PlannedProbe[] } {
-  if (remainingMs >= 200) return { keep: plan, cut: [] };
-  const cut = new Set<PlannedProbe>();
-  for (const probe of plan) {
-    if (probe.dropFirst) cut.add(probe);
-  }
-  if (cut.size === 0) {
-    for (const probe of [...plan].reverse()) {
-      if (probe.kind === "hover") {
-        cut.add(probe);
-        break;
-      }
-    }
-  }
-  return {
-    keep: plan.filter((probe) => !cut.has(probe)),
-    cut: plan.filter((probe) => cut.has(probe)),
-  };
-}
-
 export function ensureDiscoverStep(steps: FlowStep[]): FlowStep[] {
   if (steps.some((step) => step.action === "discover")) return steps;
   const order = steps.length + 1;
@@ -208,4 +203,14 @@ export function priorFindingSelectors(steps: FlowStep[]): string[] {
     .filter((step) => step.origin === "discovered" && step.action !== "discover")
     .filter((step) => (step.measurement?.overflowPx ?? 0) > 0 || (step.measurement?.seriousAxe ?? 0) > 0)
     .map((step) => step.selector);
+}
+
+/**
+ * "The clock ran out" is a claim about the clock, not about any cut. A
+ * navigation invalidates the census and cuts the rest of the queue too; the
+ * panel was calling both "budget exhausted" and contradicting itself next to
+ * "cut by budget: 0".
+ */
+export function budgetExhaustedFrom(reason: SkipReason, cutCount: number): boolean {
+  return reason === "budget" && cutCount > 0;
 }
