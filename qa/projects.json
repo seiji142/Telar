@@ -1,0 +1,76 @@
+{
+  "$comment": [
+    "Catalog of the projects the TEST environment audits (scripts/qa-test.ps1).",
+    "The development environment (scripts/qa-env.ps1) keeps its own fixtures.",
+    "Ports belong to the script (3300 app, 5433 database): the catalog only says what",
+    "to test and how to serve it.",
+    "root: relative to the test checkout when it is not absolute; ${VAR} is expanded and",
+    "an unset variable skips the target with a warning instead of inventing a path.",
+    "serve: program + args, never a shell string. Without `serve` the script assumes the",
+    "target is already up and only checks baseUrl.",
+    "ephemeral: true means the folder may disappear (C:\\dev\\wt worktrees); a missing one",
+    "is a warning, and -Prune removes its project row. A missing non-ephemeral folder",
+    "fails the deploy before mapping anything."
+  ],
+  "targets": [
+    {
+      "slug": "fixture-hover-overflow",
+      "name": "QA · hover-overflow",
+      "root": "tests/fixtures/hover-overflow",
+      "baseUrl": "http://127.0.0.1:3320",
+      "framework": "HTML estático",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "hover-overflow", "3320"], "port": 3320 },
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-interacciones",
+      "name": "QA · interacciones",
+      "root": "tests/fixtures/interacciones",
+      "baseUrl": "http://127.0.0.1:3321",
+      "framework": "HTML estático",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "interacciones", "3321"], "port": 3321 },
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-huecos",
+      "name": "QA · huecos",
+      "root": "tests/fixtures/huecos",
+      "baseUrl": "http://127.0.0.1:3322",
+      "framework": "HTML estático",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "huecos", "3322"], "port": 3322 },
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-scroll-overflow",
+      "name": "QA · scroll-overflow",
+      "root": "tests/fixtures/scroll-overflow",
+      "baseUrl": "http://127.0.0.1:3323",
+      "framework": "HTML estático",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "scroll-overflow", "3323"], "port": 3323 },
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-teclado-tapado",
+      "name": "QA · teclado-tapado",
+      "root": "tests/fixtures/teclado-tapado",
+      "baseUrl": "http://127.0.0.1:3324",
+      "framework": "HTML estático",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "teclado-tapado", "3324"], "port": 3324 },
+      "ephemeral": false
+    },
+    {
+      "slug": "demo-shop",
+      "name": "QA · demo shop",
+      "root": "${QA_DEMO_ROOT}",
+      "baseUrl": "http://127.0.0.1:3301",
+      "framework": "Next.js",
+      "serve": {
+        "program": "node",
+        "cwd": "${QA_DEMO_ROOT}",
+        "args": ["node_modules/next/dist/bin/next", "dev", "-p", "3301"],
+        "port": 3301
+      },
+      "ephemeral": false
+    }
+  ]
+}

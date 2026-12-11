@@ -52,6 +52,34 @@ Cada worktree necesita su propio `.env.local` (está en `.gitignore`): sin
 choca con un proceso vivo: la propia tool lo documenta (hace evict de los
 hijos que tienen cwd adentro). El orden es: merge → `session_move` → borrar.
 
+## Entornos: desarrollo y test
+
+Dos entornos, dos propósitos, cero solapamiento de puertos:
+
+| | Desarrollo | Test |
+|---|---|---|
+| Comando | `.\scripts\qa-env.ps1` | `.\scripts\qa-test.ps1` |
+| Qué sirve | el checkout donde lo corrés (`next start`) | una revisión fija de `C:\dev\qa-test\app` (`develop` o `-Ref`) |
+| URL | `http://127.0.0.1:3110` | `http://127.0.0.1:3300` |
+| Base | `app_db` en `:5432` (cluster del checkout) | `app_db_test` en `:5433` (cluster propio) |
+| Proyectos | lo que mapees | `qa/projects.json` de la revisión desplegada |
+
+Reglas:
+
+- **La app no se levanta a mano.** Un `next start` manual compitió con el
+  entorno real el 2026-12-11 y la URL sirvió un build viejo de otro checkout
+  mientras el cambio se medía en un worktree. Se usa `qa-env.ps1` (desarrollo)
+  o `qa-test.ps1` (test).
+- `qa-test.ps1` imprime `sirviendo <ref>@<sha>`: si algo se rompe, sabés qué
+  revisión estabas mirando.
+- `-Stop` baja solo los PIDs que anotó el script; nunca se mata por puerto.
+- `-Prune` borra los proyectos cuya carpeta ya no existe (los `C:\dev\wt\*`
+  efímeros, y las filas zombi del seed). Sin `-Prune` no se borra nada.
+- Un target del catálogo con `ephemeral: true` ausente es un aviso; uno estable
+  ausente aborta el deploy antes de mapear.
+- Las funciones compartidas (puertos, estado, health) viven en
+  `scripts/qa-lib.ps1`; si arreglás un bug ahí, arregla los dos entornos.
+
 ## Clasificacion del cambio: ODD por defecto, SDD cuando se dispara
 
 Todo cambio autorizado se clasifica ANTES de escribir codigo. Por defecto va
