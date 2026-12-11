@@ -85,12 +85,14 @@ function Get-Catalog {
     Write-Host "ROJO: el checkout no trae qa/projects.json ($catalogPath)." -ForegroundColor Red
     exit 1
   }
-  $catalog = Get-Content $catalogPath -Raw | ConvertFrom-Json
+  # -Encoding UTF8 explícito: el catálogo es JSON sin BOM, y Windows PowerShell
+  # 5.1 lo leería como ANSI y convertiría "QA · x" en "QA Â· x".
+  $catalog = Get-Content $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
   # Suma o pisa por slug para no commitear rutas de esta máquina.
   if (Test-Path $localCatalogPath) {
     try {
-      $local = Get-Content $localCatalogPath -Raw | ConvertFrom-Json
+      $local = Get-Content $localCatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
       $bySlug = @{}
       foreach ($target in @($catalog.targets)) { $bySlug[[string]$target.slug] = $target }
       foreach ($target in @($local.targets)) { $bySlug[[string]$target.slug] = $target }
