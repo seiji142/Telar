@@ -94,24 +94,28 @@ export function readSnap(args: { selector: string; deviceWidth: number; cap: num
       if (style.display === "none" || width <= 1) push(element);
     }
   }
-  // UI kits (Radix, Headless UI) portal the tooltip or menu to the body. Closed,
-  // it is `display:none` and the hidden pass catches it; open, it sits outside
-  // the probe's subtree and stops being hidden, so the snapshot lost it and the
-  // probe looked inert. Add the body-level branches outside the root's ancestry
-  // that look like an overlay, bounded by the same cap.
+  // A reveal can live outside the measured subtree: a portal in the body (Radix,
+  // Headless UI) or a sibling in the same section. Closed it is `display:none`
+  // and the hidden pass catches it; open it is in neither set, so the snapshot
+  // lost it and the probe looked inert. Count the visible elements outside the
+  // root that look like an overlay, bounded by the same cap: whatever the probe
+  // opened shows up, and what was already open stays stable between snapshots.
   if (nodes.length < args.cap) {
-    for (const branch of Array.from(document.body.children)) {
+    for (const element of Array.from(document.body.querySelectorAll("*"))) {
       if (nodes.length >= args.cap) break;
-      if (root && (branch === root || branch.contains(root))) continue;
-      const style = getComputedStyle(branch);
+      if (root && root.contains(element)) continue;
+      const style = getComputedStyle(element);
       if (style.display === "none" || style.visibility === "hidden") continue;
+      const role = (element.getAttribute("role") ?? "").toLowerCase();
       const overlay =
         style.position === "fixed" ||
         style.position === "absolute" ||
-        Boolean(branch.querySelector('[role="tooltip"], [role="dialog"], [role="menu"], [popover]'));
+        role === "tooltip" ||
+        role === "dialog" ||
+        role === "menu" ||
+        element.hasAttribute("popover");
       if (!overlay) continue;
-      push(branch);
-      for (const child of Array.from(branch.querySelectorAll("*"))) push(child);
+      push(element);
     }
   }
   let tapTargets = 0;

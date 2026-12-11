@@ -131,6 +131,36 @@ test("el censo corre adentro de la página, sin helpers de módulo", { skip: mis
   }
 });
 
+test("un tooltip hermano, fuera del subtree, entra en el snapshot del hover", { skip: missing }, async () => {
+  // Same false green as the portal, one step closer: the tooltip is a sibling
+  // inside `main`. It is not in the host subtree and not a body-level branch, so
+  // the snapshot lost it when it opened.
+  const browser = await chromium.launch({ executablePath: resolution!.executablePath, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    await page.setContent(`<style>
+      .host { padding: 8px 12px; border: 1px solid #333; display: inline-block; }
+      .host:hover + .tip { display: block; }
+      .tip { display: none; position: absolute; top: 200px; left: 0; width: 400px; height: 40px; background: #eee; }
+    </style>
+    <main><div class="host" id="host">Hover</div><div class="tip" id="tip" role="tooltip">Tip</div></main>`);
+
+    const snapArgs = { selector: "#host", deviceWidth: 1280, cap: 50, scope: "self" as const };
+    const before = await page.evaluate(readSnap, snapArgs);
+    await page.locator("#host").hover();
+    const after = await page.evaluate(readSnap, snapArgs);
+
+    const beforeTip = before.nodes.find((node) => node.selector === ".tip");
+    const afterTip = after.nodes.find((node) => node.selector === ".tip");
+    assert.ok(beforeTip, "el tip cerrado entra por la pasada de ocultos");
+    assert.equal(beforeTip.display, "none");
+    assert.ok(afterTip, "el tip hermano abierto tiene que entrar en el snapshot");
+    assert.notEqual(afterTip.display, "none");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("un tooltip montado fuera del subtree se ve en el snapshot del hover", { skip: missing }, async () => {
   // Radix and Headless UI portal the tooltip to the body. While closed it is
   // `display:none`, so the hidden pass included it; when it opens it stopped
