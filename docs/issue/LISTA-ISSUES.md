@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 1 |
-| arreglado | 14 |
-| cerrado | 3 |
+| arreglado | 11 |
+| cerrado | 6 |
 | descartado | 0 |
 | **total** | 18 |
 
@@ -40,7 +40,6 @@ cerrar se borran del árbol: git conserva la historia.
 | # | sev | prueba |
 |---|---|---|
 | I-4 | P1 | tests/browser.test.ts#un directorio del PATH con el nombre del binario no se resuelve como ejecutable |
-| I-5 | P1 | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro |
 | I-6 | P1 | tests/recheck.test.ts#un probe que existe pero no se pudo aplicar no se declara resuelto |
 | I-7 | P1 | tests/discovery-dom.test.ts#el censo corre adentro de la página, sin helpers de módulo |
 | I-8 | P2 | tests/discovery-dom.test.ts#los selectores que devuelve el censo son usables con clases de Tailwind |
@@ -50,9 +49,7 @@ cerrar se borran del árbol: git conserva la historia.
 | I-12 | P2 | tests/flow-status.test.ts#los contadores declarados son el total menos lo que hizo el descubrimiento |
 | I-13 | P2 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda |
 | I-14 | P2 | tests/discovery.test.ts#dos tarjetas con la misma clase no se confunden en el delta |
-| I-15 | P3 | tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto |
 | I-16 | P3 | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta |
-| I-17 | P3 | tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó |
 
 <!-- generado:fin -->
 
@@ -91,21 +88,6 @@ aceptado: —
 Hallazgo P2-6 de la auditoría. `NodeSnap.index` y `nodeKey()` separan la etiqueta
 (selector CSS válido) de la identidad del nodo.
 
-## I-15 · Un prior que el tope dejó afuera se reporta ausente
-sev: P3
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que "el selector ya no está" y "no lo re-probamos" fueran afirmaciones distintas, y que solo la primera contara como no reproducido.
-paso: `rememberAbsentPriors` marcaba `absent` cualquier probe previo que la pasada no produjo; un prior fuera del tope de 3 sigue en la página y el rechequeo lo daba por resuelto.
-repro: un prior con `skipReason: "unverified"` ahora deja `notReproduced: false` y `resolved: false`; `absent` se reserva para cuando la cuenta del selector da 0.
-evidencia: 2026-12-10-hallazgos-menores.md
-test: tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto
-sha: 665344b
-aceptado: —
-
-Hallazgo P3-2 de la auditoría. Antes de declarar `absent`, el runtime cuenta el
-selector en la página.
-
 ## I-16 · Una navegación por query no invalida el censo
 sev: P3
 estado: arreglado
@@ -120,20 +102,6 @@ aceptado: —
 
 Hallazgo P3-3 de la auditoría. `isSameRoute` compara origen, path y query, y lo
 usan el runner y el runtime.
-
-## I-17 · Las etiquetas no explican el motivo
-sev: P3
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que la etiqueta de `not-safe` dijera por qué la política rechazó el click, y que un click declarado que navega usara el motivo `navigation`.
-paso: la navegación declarada se marcaba `not-safe` y la etiqueta decía "no es un click seguro", sin nombrar submit, formulario ni léxico.
-repro: `skipReasonLabel("not-safe")` ahora menciona submit y léxico; el paso de navegación declarada lleva `skipReason: "navigation"`.
-evidencia: 2026-12-10-hallazgos-menores.md
-test: tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó
-sha: 665344b
-aceptado: —
-
-Hallazgo P3-5 de la auditoría.
 
 ## I-13 · El reloj de 2,5 s no acota la corrida
 sev: P2
@@ -264,23 +232,6 @@ un motivo propio; `absent` quedó para el probe que no se reprodujo, y el panel 
 cuál es cuál. Falta la prueba del humano para pasar a cerrado. Queda abierto el P3-2:
 un prior que el tope de 3 deja afuera todavía se agrega como `absent`.
 
-## I-5 · El léxico destructivo no ve identificadores camelCase
-sev: P1
-estado: arreglado
-fecha: 2026-12-10
-esperaba: que un control de borrado (`deleteAccount`, `removeItem`) o de compra (`buyNow`, `payNow`) no se clickeara nunca; el léxico es el filtro que sostiene la etapa 0 del descubrimiento.
-paso: `hasDestructiveLexicon` exigía un separador `[^a-z0-9]` alrededor de la palabra, y un id o testid camelCase no lo tiene: `delete` seguido de `A` no matcheaba. Tampoco figuraban en la lista `quitar`, `vaciar`, `cerrar sesión`, `sign out` ni `purchase`.
-repro: con el léxico viejo, `deleteAccount`, `removeItem`, `buyNow`, `payNow`, `logoutAll` y `Quitar` devolvían `false` y `classifyClick(button#deleteAccount)` devolvía `{ click: true }`. Con el fix, los catorce identificadores del test devuelven `true` y los cinco negativos (`payload`, `dropdown`, `buyer`, `comprare`, `recomprar`) siguen en `false`.
-evidencia: 2026-12-10-lexico-camelcase.md
-test: tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro
-sha: 89be69d
-aceptado: —
-
-Hallazgo P1-2 de la auditoría antagonista de las etapas 0-1. `normalizeForLexicon`
-separa camelCase y convierte cualquier separador en espacio antes de comparar, y
-la lista suma `quitar`, `vaciar`, `cerrar sesión`, `sign out` y `purchase`. Falta
-la prueba del humano para pasar a cerrado.
-
 ## I-4 · El navegador resuelve a un directorio y la corrida cae a la heurística estática
 sev: P1
 estado: arreglado
@@ -309,6 +260,9 @@ ahora el log lo dice con la ruta concreta en vez de atribuirlo a la falta de nav
 | I-1 | 2026-12-01 | 8de15cd | tests/flow-actions.test.ts#assert_visual | 2026-12-01 "ok" |
 | I-2 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ya lo corri y dice esto: Mapa actualizado y verificado (0 tokens IA)" |
 | I-3 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ok" |
+| I-5 | 2026-12-10 | 89be69d | tests/discovery.test.ts#el léxico ve camelCase y separadores: deleteAccount no es un botón seguro | 2026-12-10 "ok" |
+| I-15 | 2026-12-10 | 665344b | tests/recheck.test.ts#un prior que solo quedó fuera del tope tampoco se declara resuelto | 2026-12-10 "ok" |
+| I-17 | 2026-12-10 | 665344b | tests/discovery.test.ts#la etiqueta de not-safe dice que la política lo rechazó | 2026-12-10 "ok" |
 
 ## Descartados
 
