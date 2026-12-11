@@ -1,4 +1,4 @@
-<#
+﻿<#
   qa-lib.ps1 - Utilidades compartidas por los dos entornos.
 
   qa-env.ps1   levanta el entorno de DESARROLLO (app 3110, fixtures, demo).
@@ -15,6 +15,11 @@
       silencio (rompería las filas `baseUrl` de la base y los links del registro
       de issues).
 #>
+
+# Windows PowerShell 5.1 escribe con la code page del sistema, así que un acento
+# sale como "Ã³" en la consola y en cualquier log capturado. Los scripts van en
+# UTF-8 con BOM (para que 5.1 los lea bien) y la salida se fija acá.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 function Test-QaPort([int]$Port) {
   return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)

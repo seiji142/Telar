@@ -1,4 +1,4 @@
-<#
+﻿<#
   qa-env.ps1 - Levanta el entorno de verificación con puertos fijos.
 
   Uso:

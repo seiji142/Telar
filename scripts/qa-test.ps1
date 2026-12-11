@@ -1,4 +1,4 @@
-<#
+﻿<#
   qa-test.ps1 - Entorno de TEST único, con URL fija y catálogo de proyectos.
 
   Uso:
