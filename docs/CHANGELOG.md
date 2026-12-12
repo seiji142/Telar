@@ -27,6 +27,8 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-12 | Un checkout de otro proyecto dentro del árbol se compila con tus rutas: excluí la carpeta que los hospeda del `tsconfig` y del lint. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | Un worktree se queda en el commit con el que nació: al reusarlo, movelo al `HEAD` del proyecto o juzga código viejo. | LOCAL | — |
 | 2026-12-12 | "Corrida exitosa" no es "el flujo quedó OK": un parche que arregla una métrica de auditoría con el flujo en ADVERTENCIA es `partial`, no `failed`. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo): compilá el proyecto **después** de copiar y revertí si el parche agregó un error. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Dos corridas que comparten un sandbox se pisan: la segunda resetea y la primera compila sin su parche. Candado por proyecto. | GENERAL | `.ai/context.md` |
 
 ## Entradas
 
@@ -35,7 +37,7 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 - **Cambió:** el reparador escribe el parche en un `git worktree` del proyecto auditado (`storage/worktrees/<projectId>`, fuera de su carpeta), compila ahí y solo copia al proyecto si compila. El veredicto viaja en `RepairPatch.isolation` (`worktree`, o `none` con motivo). Sin repo, sin compilador o sin dependencias se cae al comportamiento anterior y el badge lo dice en gris. De paso, el status de la corrida distingue `verified | partial | failed` mirando también los checks de auditoría que dejaron de fallar.
 - **Por qué:** el gate ya evitaba dejar el build roto, pero durante segundos el proyecto del usuario sí lo estuvo, y un corte en el medio dejaba el archivo roto sin nadie que lo restaure. El roadmap prometía cero riesgo y había una ventana.
 - **Medido:** 200/200 tests (13 del módulo, incluido un `npm install` real y un symlink que apunta afuera). En el entorno de test, sobre `QA · demo shop` con un target de 16×16 plantado: gate `ok` dentro del worktree, `isolation=worktree`, el CSS real cambió una sola vez y la re-medición dio `target-size pass=True`. Cuatro defectos encontrados midiendo: ENOENT de npm, lockfile sin paquetes, sandbox escaneado por el build propio (rompió el deploy) y worktree reusado en un commit viejo.
-- **REPLAN:** spec `docs/specs/aislamiento-worktree.md` implementado. Queda fuera, por decisión humana: servir el worktree y correr Playwright adentro (el "verde" sigue midiendo el proyecto real).
+- **REPLAN:** spec `docs/specs/aislamiento-worktree.md` implementado. Queda fuera, por decisión humana: servir el worktree y correr Playwright adentro (el "verde" sigue midiendo el proyecto real). El auditor de seguridad (rol 3) aprobó sin bloqueantes y reprodujo los tres vectores clásicos con código real; cuatro de sus seis menores se corrigieron acá (candado por proyecto, veredicto sin medir, `checkout` fallido, promoción sin re-compilar el proyecto real). Deuda anotada: `writeProjectFile` sin guard de symlink y worktrees sin limpieza al borrar un proyecto.
 
 ### 2026-12-11 — Entorno de test propio, con URL fija y catálogo
 
