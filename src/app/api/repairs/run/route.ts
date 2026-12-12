@@ -10,7 +10,8 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
-import { ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import { promotePatch } from "@/lib/repair-promote";
 import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
@@ -34,6 +35,7 @@ const runRepairSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  let lockedProjectId: number | null = null;
   try {
     const raw = await request.json();
     const parsed = runRepairSchema.safeParse(raw);
@@ -64,6 +66,17 @@ export async function POST(request: Request) {
     if (!project) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
+
+    // Two runs of the same project share one sandbox, and the second one resets
+    // it: the first would compile a tree without its own patch. Refusing here is
+    // the honest answer; the panel can retry when the other run ends.
+    if (!beginRepair(project.id)) {
+      return NextResponse.json(
+        { error: "Ya hay una reparación en curso para este proyecto. Esperá a que termine." },
+        { status: 409 }
+      );
+    }
+    lockedProjectId = project.id;
 
     const files = await db
       .select()
@@ -180,12 +193,39 @@ export async function POST(request: Request) {
 
           if (accepted) {
             // The patch earned its way out of the sandbox: now the project gets
-            // it. Without isolation it was written there already.
-            if (isolated) await writeProjectFile(project.rootPath, filePath, content);
+            // it, and the real tree has the last word. It can hold local changes
+            // and its own node_modules, so a patch that compiled there can still
+            // break the build here (spec D3, the direction that matters).
+            const outcome = isolated
+              ? await promotePatch({
+                  projectRoot: project.rootPath,
+                  filePath,
+                  content,
+                  before,
+                  compile: (rootPath) => typecheckProject({ rootPath }),
+                  write: async (target, bytes) => {
+                    await writeProjectFile(project.rootPath, target, bytes);
+                  },
+                  diagnosticKey,
+                })
+              : { promoted: true, verified: false, errors: undefined, durationMs: 0 };
+
+            if (!outcome.promoted) {
+              // Back in the sandbox too, so the next attempt compiles a clean tree.
+              if (isolated) await stagePatch(filePath, before);
+              return {
+                ok: false,
+                status: "failed",
+                reason: "errores-en-el-proyecto",
+                errors: outcome.errors,
+                durationMs: gate.durationMs + outcome.durationMs,
+              };
+            }
+
             return {
               ok: true,
               status: gate.status === "ok" ? "ok" : "preexisting",
-              durationMs: gate.durationMs,
+              durationMs: gate.durationMs + outcome.durationMs,
             };
           }
 
@@ -320,6 +360,7 @@ export async function POST(request: Request) {
       resolvedFindings: resolvedTargets,
       failingChecksBefore: failingChecks(flow.diagnostics),
       failingChecksAfter: failingChecks(verified.diagnostics),
+      checksMeasured: verified.engine === "playwright",
     });
     const [savedRun] = await db
       .insert(repairRuns)
@@ -398,6 +439,8 @@ export async function POST(request: Request) {
       { error: "Error ejecutando el agente reparador de Capa 3." },
       { status: 500 }
     );
+  } finally {
+    if (lockedProjectId !== null) endRepair(lockedProjectId);
   }
 }
 

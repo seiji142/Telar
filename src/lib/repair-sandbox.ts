@@ -94,7 +94,7 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
     // A reused worktree stays at the HEAD it was created with: a commit made
     // since then would be judged against yesterday's code. `-f` discards only
     // what lives in the sandbox (seeded files, rejected patches), never the
-    // project. If it fails, seeding still covers the involved files.
+    // project.
     const head = await runner({
       program: "git",
       args: ["-C", root, "rev-parse", "HEAD"],
@@ -103,13 +103,20 @@ export async function ensureSandbox(input: SandboxInput): Promise<Sandbox> {
     });
     const commit = head.stdout.trim();
     // `rev-parse` prints a sha; anything else is not something to hand to git.
-    if (head.code === 0 && /^[0-9a-f]{7,64}$/.test(commit)) {
-      await runner({
-        program: "git",
-        args: ["-C", sandbox, "checkout", "-f", "-q", "--detach", commit],
-        cwd: sandbox,
-        timeoutMs: 30_000,
-      });
+    if (head.code !== 0 || !/^[0-9a-f]{7,64}$/.test(commit)) {
+      return { kind: "none", root, projectRoot: root, reason: "worktree-fallo", ready: true };
+    }
+    const moved = await runner({
+      program: "git",
+      args: ["-C", sandbox, "checkout", "-f", "-q", "--detach", commit],
+      cwd: sandbox,
+      timeoutMs: 30_000,
+    });
+    // A failed move (an `index.lock` left by a killed run, a pruned worktree)
+    // would leave the sandbox on an older commit: the gate would approve code
+    // from yesterday. No move, no verdict.
+    if (moved.code !== 0) {
+      return { kind: "none", root, projectRoot: root, reason: "worktree-fallo", ready: true };
     }
   }
 
@@ -186,6 +193,25 @@ async function firstExisting(target: string): Promise<string> {
 /** True when the patch really lives somewhere disposable and compiled there. */
 export function isolationActive(sandbox: Sandbox): boolean {
   return sandbox.kind === "worktree" && sandbox.ready;
+}
+
+/**
+ * Runs in flight, per project. Two runs share one sandbox, and the second one
+ * resets it: the first would compile a tree without its own patch and promote
+ * bytes nobody verified. The state is per process, which is what this app is
+ * (one `next start`, one user); a multi-worker deploy would need a real lock.
+ */
+const runsInFlight = new Set<number>();
+
+/** False when another repair of the same project is still running. */
+export function beginRepair(projectId: number): boolean {
+  if (runsInFlight.has(projectId)) return false;
+  runsInFlight.add(projectId);
+  return true;
+}
+
+export function endRepair(projectId: number): void {
+  runsInFlight.delete(projectId);
 }
 
 async function ensureDependencies(sandbox: string, runner: SandboxRunner, timeoutMs: number): Promise<boolean> {

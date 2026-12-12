@@ -362,11 +362,6 @@ export interface RepairToolCall {
 }
 
 /**
- * Compile gate verdict stored with a patch that reached disk. Only approved
- * patches are recorded here, so there is no "failed" state: a rejected attempt
- * never becomes rollback material and lives in the run's tool calls instead.
- */
-/**
  * Where the patch was tested before it reached the project folder.
  * `none` means the project has no repository to isolate into, so the patch was
  * written first and restored on failure: the panel must say that, not imply the

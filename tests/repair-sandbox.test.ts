@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  beginRepair,
+  endRepair,
   ensureSandbox,
   isolationActive,
   sandboxPathFor,
@@ -19,6 +21,9 @@ function stubRunner(result: { code: number | null } = { code: 0 }) {
   const calls: SandboxCommand[] = [];
   const runner = async (command: SandboxCommand) => {
     calls.push(command);
+    if (command.program === "git" && command.args.includes("rev-parse")) {
+      return { code: 0, stdout: "abc1234\n", stderr: "", timedOut: false };
+    }
     if (command.program === "git" && command.args.includes("worktree")) {
       // Simulate what git does: create the worktree folder with its `.git` file
       // and a checkout of HEAD (the fixture copies the tracked files it needs).
@@ -282,6 +287,47 @@ test(
 
 test("el path del sandbox cuelga de nuestra carpeta, por proyecto", () => {
   assert.equal(sandboxPathFor("C:/telar/storage/worktrees", 42), path.join(path.resolve("C:/telar/storage/worktrees"), "42"));
+});
+
+test("una corrida por proyecto: la segunda no puede pisar el sandbox de la primera", () => {
+  // Comparten sandbox y el segundo `checkout -f` borraría el parche staged del
+  // primero: el primero compilaría un árbol sin su parche y lo promovería.
+  assert.equal(beginRepair(101), true);
+  assert.equal(beginRepair(101), false);
+  assert.equal(beginRepair(102), true, "otro proyecto no comparte sandbox");
+  endRepair(101);
+  assert.equal(beginRepair(101), true, "al terminar se puede reintentar");
+  endRepair(101);
+  endRepair(102);
+});
+
+test("un worktree que no se puede mover al HEAD actual no da veredicto", async () => {
+  // Si el checkout falla (index.lock, worktree podado), compilar ahí juzgaría
+  // código viejo y aceptaría un parche contra ayer.
+  const root = await makeRepo(["package.json"]);
+  const out = await mkdtemp(path.join(tmpdir(), "sandbox-out-"));
+  const sandboxRoot = path.join(out, "13");
+  const runner = async (command: SandboxCommand) => {
+    if (command.program === "git" && command.args.includes("rev-parse")) {
+      return { code: 0, stdout: "abc1234\n", stderr: "", timedOut: false };
+    }
+    if (command.program === "git" && command.args.includes("checkout")) {
+      return { code: 1, stdout: "", stderr: "fatal: index.lock", timedOut: false };
+    }
+    return { code: 0, stdout: "", stderr: "", timedOut: false };
+  };
+  try {
+    // Primero existe el worktree (el stub lo crea con su `.git`), después la
+    // reutilización intenta moverlo y falla.
+    await ensureSandbox({ projectRoot: root, sandboxRoot, runner: stubRunner().runner });
+    const sandbox = await ensureSandbox({ projectRoot: root, sandboxRoot, runner });
+    assert.equal(sandbox.kind, "none");
+    assert.equal(sandbox.reason, "worktree-fallo");
+    assert.equal(isolationActive(sandbox), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(out, { recursive: true, force: true });
+  }
 });
 
 test("un symlink dentro del sandbox no deja escribir afuera", async () => {

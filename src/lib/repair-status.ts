@@ -20,13 +20,19 @@ export interface RepairStatusInput {
   resolvedFindings: number;
   failingChecksBefore: number;
   failingChecksAfter: number;
+  /**
+   * False when the final verification fell back to the heuristic: its audit
+   * checks are all green by construction, so comparing them would report an
+   * improvement nobody measured.
+   */
+  checksMeasured: boolean;
 }
 
 export function repairStatusFor(input: RepairStatusInput): RepairStatus {
   if (input.patches === 0) return "failed";
   if (input.flowStatus === "OK") return "verified";
   if (input.resolvedFindings > 0) return "partial";
-  if (input.failingChecksAfter < input.failingChecksBefore) return "partial";
+  if (input.checksMeasured && input.failingChecksAfter < input.failingChecksBefore) return "partial";
   return "failed";
 }
 

@@ -71,7 +71,9 @@ nadie que lo restaure.
 - `src/db/schema.ts`: `RepairPatch.isolation?: { kind, reason? }`.
 - `src/lib/repair-status.ts` (nuevo): el veredicto de la corrida
   (`verified | partial | failed`) mira hallazgos resueltos **y** checks de
-  auditoría que dejaron de fallar.
+  auditoría que dejaron de fallar (solo si la verificación fue real).
+- `src/lib/repair-promote.ts` (nuevo): copia el parche al proyecto y lo deja solo
+  si el proyecto sigue compilando (D7).
 - `src/components/StatusPill.tsx`: muestra el aislamiento junto al veredicto del
   gate (verde cuando el parche se probó en un worktree, gris con el motivo
   cuando no).
@@ -139,6 +141,31 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
 (`sin compilador`). Lo mismo cuando las dependencias no se pudieron instalar
 (`dependencias-fallaron`).
 
+### D7 — La promoción vuelve a compilar el proyecto real
+
+El sandbox es un primer filtro, no una prueba sobre el árbol real: sale de `HEAD`
+más los archivos involucrados (D3), mientras el proyecto puede tener cambios
+locales en otros archivos y sus propios `node_modules`. El spec de D3 admitía la
+dirección benigna (el sandbox reporta un error que el proyecto no tiene); la otra
+—compila en el sandbox y rompe el proyecto al copiarse— dejaría al humano con el
+árbol roto y el panel en verde.
+
+Por eso, al promover, se compila el proyecto **antes** de copiar (línea base),
+se copia, y se compila otra vez: si el parche agregó un error ahí, el archivo
+vuelve a sus bytes anteriores y el parche se rechaza con
+`reason: "errores-en-el-proyecto"`. Cuesta dos compilaciones por parche
+aceptado; es el invariante que `gate-typecheck.md` ya había comprado, y el
+sandbox solo saca el caso común de la carpeta real.
+
+### D8 — Una reparación a la vez por proyecto
+
+Dos corridas del mismo proyecto comparten sandbox y la segunda lo reinicia: la
+primera compilaría un árbol sin su propio parche y promovería bytes que nadie
+verificó (medido por el auditor). El route rechaza la segunda con 409 y el
+candado se libera en `finally`. Es estado del proceso: sirve para un `next start`
+de un usuario, que es lo que es la app; un despliegue multi-worker pediría un
+candado real.
+
 ### Alternativas descartadas
 
 - **Copiar el proyecto entero a un temporal:** duplica `node_modules` y datos en
@@ -157,21 +184,39 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
   cuando el veredicto del sandbox es `ok`.
 - **Auditoría (rol 3):** toca filesystem de proyectos ajenos y ejecuta `git`.
   Puntos: el sandbox no puede escribirse dentro del proyecto auditado; rutas
-  validadas contra el root del sandbox; `git worktree remove` sin `--force` si
-  hay cambios; nunca `git clean`.
+  validadas contra el root del sandbox; symlinks que escapan; `git worktree
+  remove` sin `--force` si hay cambios; nunca `git clean`.
+
+  **Resultado (2026-12-12): aprueba, sin bloqueantes.** El auditor reprodujo los
+  tres vectores con código real (escape de ruta por `..`/absoluta/UNC/junction,
+  inyección de comandos, veredicto falso por parche no aplicado) y ninguno pasó.
+  Dejó seis menores; cuatro se corrigieron en este cambio: concurrencia entre dos
+  corridas del mismo proyecto (D8), `partial` sobre datos heurísticos (ahora
+  exige `engine === "playwright"`), `checkout -f` fallido que se ignoraba (D3) y
+  la promoción sin re-compilar el proyecto real (D7). Quedan dos anotados como
+  deuda: `writeProjectFile` no tiene el guard de symlink del sandbox (pre-existente,
+  ahora en el camino de promoción) y `storage/worktrees/<id>` no se limpia al
+  borrar el proyecto (disco, no seguridad).
 - **Que revisa `my-review`:** que el fallback sin git no mienta, que el promote
   no copie archivos fuera del proyecto, y que el veredicto de aislamiento no se
   renderice como éxito cuando es `none`.
 
 ### Medido el 2026-12-11
 
-- `tests/repair-sandbox.test.ts`: 13 casos (sin git → `none`; worktree creado
+- `tests/repair-sandbox.test.ts`: 15 casos (sin git → `none`; worktree creado
   fuera del proyecto y reutilizado; install una vez y de nuevo al cambiar el
   lockfile; sandbox dentro del proyecto rechazado; escritura que escapa
   rechazada; **un symlink que apunta afuera no se escribe**; siembra de archivos
   involucrados; `isolationActive` solo con worktree listo; dependencias fallidas
   → `ready: false`; **install real de `npm` en Windows**; worktree reutilizado
-  que sigue el `HEAD` nuevo del proyecto; `storage/` excluido del build propio).
+  que sigue el `HEAD` nuevo del proyecto; **una corrida por proyecto**; **un
+  worktree que no se puede mover no da veredicto**; `storage/` excluido del build
+  propio).
+- `tests/repair-promote.test.ts`: 6 casos (compila y se queda; el proyecto real
+  agrega un error → vuelve el original; proyecto ya roto sin error nuevo; sin
+  compilador se escribe y se dice; compilador que desaparece; duración sumada).
+- `tests/repair-status.test.ts`: 7 casos (incluye "sin parche es `failed`",
+  "sin medir no hay mejora").
 - Corrida de integración con un repo git real (proyecto temporal, `tsconfig`,
   `typescript` por junction dentro del sandbox):
 
@@ -263,6 +308,16 @@ se verifica como hoy. Un proyecto sin git se comporta como antes y el panel dice
   que arregló una métrica de auditoría (target de 16→24px) con el flujo aún en
   ADVERTENCIA por ruido de consola se reportaba `failed`, contradiciendo la
   pantalla. El veredicto vive en `repair-status.ts` y compara checks fallidos
-  antes/después (`partial` cuando bajó, aunque el flujo siga en advertencia).
-- Qué sección de este spec cambia por el fix: §3, §4, §5 (D1, D6), §6 y §8.
+  antes/después (`partial` cuando bajó), solo si la verificación fue la real:
+  el heurístico devuelve todos los checks verdes por construcción.
+- Fix aplicado [LOCAL]: el sandbox no prueba el árbol real. La promoción compila
+  el proyecto antes y después de copiar y revierte si el parche agregó un error
+  ahí (D7); sin eso, un cambio local en un archivo no involucrado podía dejar el
+  árbol roto con el panel en verde.
+- Fix aplicado [LOCAL]: dos corridas del mismo proyecto compartían sandbox y la
+  segunda borraba el parche staged de la primera, que luego compilaba sin él y lo
+  promovía (reproducido por el auditor con git real). El route responde 409 (D8).
+- Fix aplicado [LOCAL]: un `checkout -f` fallido se ignoraba y el gate compilaba
+  el commit anterior, aceptando contra código viejo. Ahora no hay veredicto (D3).
+- Qué sección de este spec cambia por el fix: §3, §4, §5 (D1, D3, D6, D7, D8), §6 y §8.
 - Test anti-regresión que lo cubre: `tests/repair-sandbox.test.ts` completo.
