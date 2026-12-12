@@ -8,7 +8,7 @@ import {
   resolveSceneMeta,
   type SnapshotPhase,
 } from "@/lib/snapshot-renderer";
-import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
+import { findingFileName, findingsDirectory, screensDirectory, snapshotCandidates } from "@/lib/screens";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -88,17 +88,21 @@ export async function GET(
     const fileLabel = phase === "before" ? "inicio" : "fin";
     const fileName = `${flow.code.toLowerCase()}-${fileLabel}.png`;
 
+    // A repair freezes its own pair under a capture id; the history asks for it
+    // with `?repair=`. The live file stays as the fallback so old runs, plain
+    // flows and a frame that failed to copy still render something.
+    const captureId = url.searchParams.get("repair");
+
     // A real Playwright run leaves a capture on disk; the synthesized PNG is
     // only the fallback for flows that were never executed for real.
     let pngBuffer: Buffer | Uint8Array | null = null;
-    try {
-      const realPath = path.join(
-        screensDirectory(flow.projectId),
-        screenFileName(flow.code, fileLabel, viewport)
-      );
-      pngBuffer = await readFile(realPath);
-    } catch {
-      pngBuffer = null;
+    for (const name of snapshotCandidates({ flowCode: flow.code, phase: fileLabel, viewport, captureId })) {
+      try {
+        pngBuffer = await readFile(path.join(screensDirectory(flow.projectId), name));
+        break;
+      } catch {
+        pngBuffer = null;
+      }
     }
 
     if (!pngBuffer) {
