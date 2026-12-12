@@ -480,8 +480,9 @@ export const DEFAULT_AUDIT_TASKS = [
     modulePath: "packages/repair-agent/sandbox/git-worktree-guard.ts",
     priority: "critica",
     effort: "3 días",
-    completed: false,
-    notes: "Garantiza cero riesgo en la rama principal del desarrollador.",
+    completed: true,
+    notes:
+      "El parche se escribe en un worktree del proyecto, compila ahí y se copia solo si compila y el proyecto real sigue compilando. Sin repo o sin compilador se cae al camino anterior y el panel lo dice.",
   },
   {
     phase: 4,
