@@ -38,6 +38,25 @@ function isFailure(event: NetworkEvent): boolean {
   return event.status === 0 || event.status >= 400;
 }
 
+/**
+ * Dev-server chatter is not a defect of the audited app. Next's client opens a
+ * WebSocket to `/_next/hmr` for Fast Refresh; a headless Chromium that is not
+ * watching the bundle logs the failed handshake as a console error, and the flow
+ * stayed in ADVERTENCIA forever with nothing to repair.
+ *
+ * Only the dev endpoints are listed: a failed request to a real app resource is
+ * still a finding, in prod or in dev.
+ */
+const DEV_SERVER_NOISE: RegExp[] = [
+  /WebSocket connection to '[^']*\/(_next|__nextjs)[^']*' failed/i,
+  /\/_next\/webpack-hmr/i,
+  /\[next\.js\]\[hmr\]/i,
+];
+
+export function isDevServerNoise(message: string): boolean {
+  return DEV_SERVER_NOISE.some((pattern) => pattern.test(message));
+}
+
 /** The app's own endpoints; a third-party 404 is not a defect in the app. */
 export function isSameOriginRequest(baseUrl: string, requestUrl: string): boolean {
   try {

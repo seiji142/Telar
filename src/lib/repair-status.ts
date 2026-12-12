@@ -6,11 +6,16 @@
  * the ones the probes happened to produce. Labelling that "failed" contradicts
  * the screen, which now shows the check green.
  *
+ * A run with nothing to aim at is not a failure either: the flow reached the
+ * agent with no findings and no failing step, so the honest word is "no
+ * changes", not "failed".
+ *
  * - `verified`: the flow is OK and at least one patch was applied.
  * - `partial`: the flow still warns, but something measurable improved.
- * - `failed`: nothing improved, or nothing was applied.
+ * - `failed`: there were targets and nothing improved.
+ * - `no_changes`: the run started with no targets at all.
  */
-export type RepairStatus = "verified" | "partial" | "failed";
+export type RepairStatus = "verified" | "partial" | "failed" | "no_changes";
 
 export interface RepairStatusInput {
   flowStatus: "OK" | "ADVERTENCIA" | "FALLIDO";
@@ -26,10 +31,15 @@ export interface RepairStatusInput {
    * improvement nobody measured.
    */
   checksMeasured: boolean;
+  /** Targets the flow had when the run started (findings + failing steps). */
+  targetsAtStart: number;
 }
 
 export function repairStatusFor(input: RepairStatusInput): RepairStatus {
-  if (input.patches === 0) return "failed";
+  if (input.patches === 0) {
+    // Nothing to fix is not a failure: no target, no work, no lie.
+    return input.targetsAtStart === 0 ? "no_changes" : "failed";
+  }
   if (input.flowStatus === "OK") return "verified";
   if (input.resolvedFindings > 0) return "partial";
   if (input.checksMeasured && input.failingChecksAfter < input.failingChecksBefore) return "partial";

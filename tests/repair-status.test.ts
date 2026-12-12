@@ -3,10 +3,15 @@ import assert from "node:assert/strict";
 
 import { failingChecks, repairStatusFor } from "../src/lib/repair-status.ts";
 
-const base = { flowStatus: "ADVERTENCIA" as const, patches: 1, resolvedFindings: 0, failingChecksBefore: 0, failingChecksAfter: 0, checksMeasured: true };
+const base = { flowStatus: "ADVERTENCIA" as const, patches: 1, resolvedFindings: 0, failingChecksBefore: 0, failingChecksAfter: 0, checksMeasured: true, targetsAtStart: 1 };
 
-test("sin parche aplicado la corrida es un fallo, aunque el flujo ya estuviera OK", () => {
-  assert.equal(repairStatusFor({ ...base, patches: 0, flowStatus: "OK" }), "failed");
+test("sin parche aplicado y con blancos, la corrida es un fallo", () => {
+  assert.equal(repairStatusFor({ ...base, patches: 0, targetsAtStart: 2 }), "failed");
+});
+
+test("un flujo sin blancos no es un fallo: es una corrida sin cambios", () => {
+  // FLW-01: 0 hallazgos, 0 checks fallidos, solo ruido del servidor de desarrollo.
+  assert.equal(repairStatusFor({ ...base, patches: 0, targetsAtStart: 0 }), "no_changes");
 });
 
 test("flujo OK y un parche es verificado", () => {

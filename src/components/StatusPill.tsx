@@ -33,7 +33,7 @@ export function StatusPill({
       ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
       : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-500/12 text-amber-300 border-amber-500/25"
-        : s === "REVERTED" || s === "OMITIDO"
+        : s === "REVERTED" || s === "OMITIDO" || s === "NO_CHANGES"
           ? "bg-slate-500/15 text-slate-300 border-slate-500/30"
           : "bg-red-500/12 text-red-300 border-red-500/25";
 
@@ -42,12 +42,20 @@ export function StatusPill({
       ? "bg-emerald-400"
       : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-400"
-        : s === "REVERTED" || s === "OMITIDO"
+        : s === "REVERTED" || s === "OMITIDO" || s === "NO_CHANGES"
           ? "bg-slate-400"
           : "bg-red-400";
 
   const label =
-    s === "VERIFIED" ? "VERIFICADO" : s === "REVERTED" ? "REVERTIDO" : s === "PARTIAL" ? "PARCIAL" : s;
+    s === "VERIFIED"
+      ? "VERIFICADO"
+      : s === "REVERTED"
+        ? "REVERTIDO"
+        : s === "PARTIAL"
+          ? "PARCIAL"
+          : s === "NO_CHANGES"
+            ? "SIN CAMBIOS"
+            : s;
 
   return (
     <span

@@ -119,6 +119,10 @@ export function RepairAgentView({
   // What the agent will aim at: each discovery finding with its selector, the
   // offender and the file:line. The flow summary alone ("1 mobile alert") made
   // it look like that was the only defect worth repairing.
+  //
+  // A failing declared step with no discovery item is a target too — the server
+  // counts it that way (`remainingTargets`), and if the panel did not, the button
+  // would say "nothing to repair" while the agent still had work.
   const repairTargets = [
     ...(selectedFlow?.diagnostics.discovery?.items ?? [])
       .filter((item) => item.finding === true || (item.finding === undefined && Boolean(item.offenderSelector)))
@@ -146,6 +150,23 @@ export function RepairAgentView({
       line: target.line ?? null,
     })),
   ];
+  // The declared steps the flow still fails, minus the ones already listed.
+  const seenSelectors = new Set(repairTargets.map((target) => target.selector));
+  for (const step of selectedFlow?.steps ?? []) {
+    if (step.status !== "ADVERTENCIA" && step.status !== "FALLIDO") continue;
+    if (seenSelectors.has(step.selector)) continue;
+    seenSelectors.add(step.selector);
+    repairTargets.push({
+      stepId: step.id,
+      viewport: "mobile" as const,
+      label: step.label,
+      selector: step.selector,
+      offender: null,
+      filePath: null,
+      line: null,
+    });
+  }
+  const hasTargets = repairTargets.length > 0;
 
   const estimatedTokens = selectedFlow?.estimatedRepairTokens ?? 0;
   const repoBaseline = Math.max(project.totalRepoTokens, 12000);
@@ -471,13 +492,14 @@ export function RepairAgentView({
               )}
               <button
                 onClick={handleRun}
-                disabled={!selectedFlow || running}
+                disabled={!selectedFlow || running || !hasTargets}
+                title={!hasTargets && selectedFlow ? "Este flujo no tiene hallazgos ni pasos fallidos: no hay qué reparar." : undefined}
                 className="inline-flex items-center gap-2 rounded-lg bg-indigo-500 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {running
                   ? `Aplicando parche… ${formatElapsed(elapsedMs)}`
-                  : selectedFlow
+                  : selectedFlow && hasTargets
                     ? `Reparar ${selectedFlow.code} con IA`
                     : "Sin fallos por reparar"}
               </button>
