@@ -92,11 +92,15 @@ documentado; las corridas nuevas ya no dependen de él.
 
 | Paso | Resultado |
 |---|---|
-| Reparación del demo (parche de 24 px) | run con `beforeSnapshotUrl` y `afterSnapshotUrl` con `?repair=` |
-| Zona del botón en la captura congelada vs el "antes" | **difiere** (24 px vs 16 px) |
-| Mapeo posterior del proyecto | el archivo vivo `flw-03-fin.png` cambia |
-| La misma URL del run después del mapeo | **hash idéntico**: la evidencia no se movió |
+| Reparación del demo (parche de 24 px) | run 17, URLs con `?repair=mxk806uw`, gate `ok` |
+| Zona del botón, antes vs después congelados | **2237 de 19200 píxeles distintos** |
+| Mapeo posterior **con el demo revertido al defecto** | el archivo vivo pasa de `bc3faa9b` a `efbed340` |
+| La misma URL del run después de ese mapeo | `bc3faa9b`: **no cambió** |
 | Suite | 215/215 |
+
+Antes del fix, el panel servía el archivo vivo: por eso el par del run 16 mostraba
+la página de un mapeo posterior y su zona del botón tenía **0 píxeles distintos**.
+Esa es la comparación que este cambio separa.
 
 ## 7. Criterio de aceptación
 
