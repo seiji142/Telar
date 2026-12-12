@@ -22,8 +22,20 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-11 | Una URL de prueba sin revisión fija no es un entorno: el puerto se lo queda cualquier checkout y sirve un build viejo. El entorno se despliega aparte e imprime `ref@sha`. | GENERAL | `.ai/context.md` |
 | 2026-12-11 | Windows PowerShell 5.1 lee un `.ps1`/JSON sin BOM como ANSI: los scripts van en UTF-8 con BOM, el JSON se lee con `-Encoding UTF8` y la salida se fija a UTF-8. | GENERAL | `.ai/context.md` |
 | 2026-12-11 | El MCP `git_publisher` no sigue a `session_move`: `git_crear_rama` puede crear la rama en el worktree anterior. Verificá con `git_ver_ramas` antes de commitear. | GENERAL | `.ai/commands.md` |
+| 2026-12-12 | `execFile("npm")` en Windows da `ENOENT`: `npm` es un `.cmd`. Invocá su CLI con el mismo `node` o el instalador nunca corre y el fallo se disfraza de `skipped`. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | `npm ci` bajo `NODE_ENV=production` no instala devDependencies: un sandbox de compilación necesita `--include=dev`, y las flags van en el marcador para forzar reinstalar. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un checkout de otro proyecto dentro del árbol se compila con tus rutas: excluí la carpeta que los hospeda del `tsconfig` y del lint. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un worktree se queda en el commit con el que nació: al reusarlo, movelo al `HEAD` del proyecto o juzga código viejo. | LOCAL | — |
+| 2026-12-12 | "Corrida exitosa" no es "el flujo quedó OK": un parche que arregla una métrica de auditoría con el flujo en ADVERTENCIA es `partial`, no `failed`. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-12 — El parche se prueba en un worktree antes de tocar el proyecto
+
+- **Cambió:** el reparador escribe el parche en un `git worktree` del proyecto auditado (`storage/worktrees/<projectId>`, fuera de su carpeta), compila ahí y solo copia al proyecto si compila. El veredicto viaja en `RepairPatch.isolation` (`worktree`, o `none` con motivo). Sin repo, sin compilador o sin dependencias se cae al comportamiento anterior y el badge lo dice en gris. De paso, el status de la corrida distingue `verified | partial | failed` mirando también los checks de auditoría que dejaron de fallar.
+- **Por qué:** el gate ya evitaba dejar el build roto, pero durante segundos el proyecto del usuario sí lo estuvo, y un corte en el medio dejaba el archivo roto sin nadie que lo restaure. El roadmap prometía cero riesgo y había una ventana.
+- **Medido:** 200/200 tests (13 del módulo, incluido un `npm install` real y un symlink que apunta afuera). En el entorno de test, sobre `QA · demo shop` con un target de 16×16 plantado: gate `ok` dentro del worktree, `isolation=worktree`, el CSS real cambió una sola vez y la re-medición dio `target-size pass=True`. Cuatro defectos encontrados midiendo: ENOENT de npm, lockfile sin paquetes, sandbox escaneado por el build propio (rompió el deploy) y worktree reusado en un commit viejo.
+- **REPLAN:** spec `docs/specs/aislamiento-worktree.md` implementado. Queda fuera, por decisión humana: servir el worktree y correr Playwright adentro (el "verde" sigue midiendo el proyecto real).
 
 ### 2026-12-11 — Entorno de test propio, con URL fija y catálogo
 

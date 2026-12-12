@@ -197,6 +197,18 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
   | **Hash del CSS real antes/después** | **distinto** (se promovió al compilar) |
   | Re-medición del flujo | `target-size: pass=True` |
 
+- **Medido el 2026-12-12, parche que NO compila en el sandbox real del entorno
+  de test** (mismo `storage/worktrees/10`, heredado de la corrida anterior):
+
+  | Paso | Resultado |
+  |---|---|
+  | `ensureSandbox` | `worktree`, `ready: true`, `isolationActive: true` |
+  | Parche roto en `src/app/page.tsx` (tipos) | escrito **solo** en el sandbox |
+  | Gate | `failed · TS2322` (`string` no asignable a `number`) |
+  | **Hash de `page.tsx` real** | **idéntico** |
+  | Contenido del sandbox | con el parche roto |
+  | Sandbox restaurado | compila `ok` |
+
   La corrida anterior, sin `--include=dev`, había caído a
   `isolation=none/sin-compilador`: el sandbox no tenía compilador y el parche se
   escribió directo. Es la diferencia que el badge muestra, y por eso se mide.
