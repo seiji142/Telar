@@ -111,7 +111,11 @@ documentado; las corridas nuevas ya no dependen de él.
 | Zona del botón, antes vs después congelados | **2237 de 19200 píxeles distintos** |
 | Mapeo posterior **con el demo revertido al defecto** | el archivo vivo pasa de `bc3faa9b` a `efbed340` |
 | La misma URL del run después de ese mapeo | `bc3faa9b`: **no cambió** |
-| Suite | 215/215 |
+| Suite | 216/216 |
+
+Con el código final (candado de mapeo incluido) se repitió en el run 18: misma
+zona con 2237/19200 píxeles distintos, y un mapeo lanzado mientras la reparación
+corría respondió **409** en vez de pisar la captura.
 
 Antes del fix, el panel servía el archivo vivo: por eso el par del run 16 mostraba
 la página de un mapeo posterior y su zona del botón tenía **0 píxeles distintos**.
