@@ -161,7 +161,10 @@ test("una ruta que intenta escapar del sandbox se rechaza", async () => {
   try {
     const sandbox = await ensureSandbox({ projectRoot: root, sandboxRoot: path.join(out, "6"), runner: stubRunner().runner });
     await assert.rejects(() => writeInSandbox(sandbox, "../afuera.css", "x"), /fuera del sandbox/);
-    await assert.rejects(() => writeInSandbox(sandbox, "C:\\Windows\\evil.css", "x"), /fuera del sandbox/);
+    // Una ruta absoluta de este sistema, no una de Windows: en Linux "C:\..."
+    // es un nombre de archivo valido y no escapa.
+    const absolute = path.join(path.parse(root).root, "evil.css");
+    await assert.rejects(() => writeInSandbox(sandbox, absolute, "x"), /fuera del sandbox/);
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(out, { recursive: true, force: true });

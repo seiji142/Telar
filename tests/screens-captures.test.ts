@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 
 import { isCaptureId, repairCaptureFileName, screenFileName, snapshotCandidates } from "../src/lib/screens.ts";
 
 test("un código de flujo con separadores no escapa de la carpeta de capturas", () => {
   assert.equal(repairCaptureFileName("../evil", "abc123", "fin", "mobile"), "evil-fin-reparacion-abc123.png");
-  assert.equal(repairCaptureFileName("a\\b", "abc123", "fin", "mobile"), "b-fin-reparacion-abc123.png");
+  // El separador del sistema: `path.basename` en Linux no trata la barra
+  // invertida como separador, y ahí es un nombre de archivo válido.
+  const nested = ["a", "b"].join(path.sep);
+  assert.equal(repairCaptureFileName(nested, "abc123", "fin", "mobile"), "b-fin-reparacion-abc123.png");
 });
 
 test("la captura de una reparación lleva su id y el viewport", () => {
