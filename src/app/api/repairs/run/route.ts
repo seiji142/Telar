@@ -406,15 +406,16 @@ export async function POST(request: Request) {
         patches,
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
-        beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png?repair=${captureId}`,
+        // The URLs are built here, not taken from the agent: its versions point
+        // at the live files, which the next mapping overwrites. This run's pair
+        // is frozen under `captureId`.
+        beforeSnapshotUrl: `/api/snapshots/${flow.id}/before.png?repair=${captureId}`,
         // A partial fix still produced an after frame: the verdict is about the
         // whole flow, the frame is evidence about this patch. Hiding it because
         // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
-        // The frozen frame is the one this run captured, not whatever the next
-        // mapping wrote.
         afterSnapshotUrl:
           repairStatus !== "failed" && verified.engine === "playwright"
-            ? result.afterSnapshotUrl ?? `/api/snapshots/${flow.id}/after.png?repair=${captureId}`
+            ? `/api/snapshots/${flow.id}/after.png?repair=${captureId}`
             : null,
         pixelDiffPercent:
           repairStatus !== "failed" && verified.engine === "playwright"
