@@ -133,6 +133,16 @@ export async function POST(request: Request) {
       : { kind: "none" as const, reason: sandbox.reason ?? "sin-compilador" };
     const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
 
+    /**
+     * Where the patch lives while the gate judges it: the sandbox when there is
+     * one, the project folder otherwise (the pre-isolation behaviour). The real
+     * folder only receives bytes the compiler approved, or a revert.
+     */
+    const stagePatch = async (filePath: string, content: string) => {
+      if (isolated) await writeInSandbox(sandbox, filePath, content);
+      else await writeProjectFile(project.rootPath, filePath, content);
+    };
+
     const result = await runSurgicalRepair({
       project,
       flow,
@@ -142,10 +152,7 @@ export async function POST(request: Request) {
       hooks: {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).
-        applyPatchToDisk: async ({ filePath, content }) => {
-          if (isolated) await writeInSandbox(sandbox, filePath, content);
-          else await writeProjectFile(project.rootPath, filePath, content);
-        },
+        applyPatchToDisk: ({ filePath, content }) => stagePatch(filePath, content),
         // `next dev` serves a file with a type error, so the flow alone cannot
         // tell a repair from a repo that no longer builds. The compiler verdict
         // travels with the patch and, when it fails, back to the model.
@@ -184,8 +191,7 @@ export async function POST(request: Request) {
 
           // Rejected: the tree goes back to the previous bytes so the next
           // attempt compiles against a clean state.
-          if (isolated) await writeInSandbox(sandbox, filePath, before);
-          else await writeProjectFile(project.rootPath, filePath, before);
+          await stagePatch(filePath, before);
           return {
             ok: false,
             status: "failed",
