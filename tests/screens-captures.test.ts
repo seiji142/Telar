@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 
 import { isCaptureId, repairCaptureFileName, screenFileName, snapshotCandidates } from "../src/lib/screens.ts";
 
+test("un código de flujo con separadores no escapa de la carpeta de capturas", () => {
+  assert.equal(repairCaptureFileName("../evil", "abc123", "fin", "mobile"), "evil-fin-reparacion-abc123.png");
+  assert.equal(repairCaptureFileName("a\\b", "abc123", "fin", "mobile"), "b-fin-reparacion-abc123.png");
+});
+
 test("la captura de una reparación lleva su id y el viewport", () => {
   assert.equal(repairCaptureFileName("FLW-03", "abc123", "fin", "mobile"), "flw-03-fin-reparacion-abc123.png");
   assert.equal(repairCaptureFileName("FLW-03", "abc123", "inicio", "desktop"), "flw-03-inicio-reparacion-abc123-desktop.png");

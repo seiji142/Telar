@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { copyFile, readdir } from "node:fs/promises";
+import { access, copyFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { db } from "@/db";
@@ -339,6 +339,19 @@ export async function POST(request: Request) {
         // back to the live frame.
       }
     }
+
+    // Claim the frozen pair only for the frames that really exist. A run with no
+    // pre-repair frame must not dress the live (post-patch) one as its "antes".
+    const frozenExists = async (phase: "inicio" | "fin") => {
+      try {
+        await access(frozenPath(phase, "mobile"));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const beforeFrozen = await frozenExists("inicio");
+    const afterFrozen = await frozenExists("fin");
     // A resolved finding disappears from the steps, but its frame was asked for
     // explicitly: the pair is only claimed for the files that really exist.
     const afterFiles = await listFindingFiles(project.id, flow.code, "despues");
@@ -408,20 +421,24 @@ export async function POST(request: Request) {
         verifiedAfter: verified.status,
         // The URLs are built here, not taken from the agent: its versions point
         // at the live files, which the next mapping overwrites. This run's pair
-        // is frozen under `captureId`.
-        beforeSnapshotUrl: `/api/snapshots/${flow.id}/before.png?repair=${captureId}`,
+        // is frozen under `captureId` — and only claimed when the frozen file is
+        // really there. Otherwise the panel would show the live frame, which is
+        // the next mapping's page dressed as this run's evidence.
+        beforeSnapshotUrl: beforeFrozen
+          ? `/api/snapshots/${flow.id}/before.png?repair=${captureId}`
+          : null,
         // A partial fix still produced an after frame: the verdict is about the
         // whole flow, the frame is evidence about this patch. Hiding it because
         // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
         afterSnapshotUrl:
-          repairStatus !== "failed" && verified.engine === "playwright"
+          repairStatus !== "failed" && verified.engine === "playwright" && afterFrozen
             ? `/api/snapshots/${flow.id}/after.png?repair=${captureId}`
             : null,
+        // The measured frame difference wins over the agent's synthetic one: the
+        // pair on screen is the real one, so the number next to it must be too.
         pixelDiffPercent:
           repairStatus !== "failed" && verified.engine === "playwright"
-            ? // The agent skips the synthetic diff on a real run; the final
-              // verification already measured the frame difference.
-              result.pixelDiffPercent ?? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? null
+            ? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? result.pixelDiffPercent ?? null
             : null,
       })
       .returning();

@@ -44,7 +44,11 @@ export function repairCaptureFileName(
   viewport: "desktop" | "mobile"
 ): string {
   const suffix = viewport === "mobile" ? "" : `-${viewport}`;
-  return `${flowCode.toLowerCase()}-${phase}-reparacion-${captureId}${suffix}.png`;
+  // The code comes from the database and today is always `FLW-XX`, but a name
+  // that reaches `path.join` is sanitized anyway: the day someone lets a flow be
+  // renamed, this cannot walk out of the screens folder.
+  const safeCode = path.basename(flowCode.toLowerCase());
+  return `${safeCode}-${phase}-reparacion-${captureId}${suffix}.png`;
 }
 
 /** True when a capture id is safe to put in a file name. */

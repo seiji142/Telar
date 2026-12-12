@@ -86,7 +86,6 @@ export async function GET(
     }
 
     const fileLabel = phase === "before" ? "inicio" : "fin";
-    const fileName = `${flow.code.toLowerCase()}-${fileLabel}.png`;
 
     // A repair freezes its own pair under a capture id; the history asks for it
     // with `?repair=`. The live file stays as the fallback so old runs, plain
@@ -116,7 +115,10 @@ export async function GET(
       "Cache-Control": "no-store",
     };
     if (isDownload) {
-      headers["Content-Disposition"] = `attachment; filename="${fileName}"`;
+      // The file that was actually served, not the live one: downloading a
+      // frozen frame under the live name would mislabel the evidence.
+      const served = snapshotCandidates({ flowCode: flow.code, phase: fileLabel, viewport, captureId })[0];
+      headers["Content-Disposition"] = `attachment; filename="${served}"`;
     }
 
     return new Response(new Uint8Array(pngBuffer), { status: 200, headers });

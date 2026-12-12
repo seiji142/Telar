@@ -42,7 +42,9 @@ distintos** — eran la misma página, sin el parche.
   URLs del historial con `?repair=<id>`, y resolución en la ruta de snapshots
   (congelada primero, viva de respaldo).
 - **Excluye (explícito):** recortes del offender para hallazgos de auditoría
-  (hoy solo existen para probes) y limpieza de capturas viejas.
+  (hoy solo existen para probes) y limpieza de capturas viejas. Los recortes
+  por hallazgo (`copyFindingPhase`) siguen con nombre por flujo: se pisan entre
+  reparaciones, la misma clase de bug, fuera de este alcance.
 
 ## 3. Módulos / piezas
 
@@ -88,6 +90,19 @@ documentado; las corridas nuevas ya no dependen de él.
   arma un nombre de archivo. Punto: sin traversal (`isCaptureId`), sin lectura
   fuera de `storage/qa-screens/<projectId>`.
 
+  **Resultado (2026-12-12): aprueba, sin bloqueantes.** El auditor probó 21 GETs
+  hostiles contra la ruta (`../`, `..%5c`, ruta absoluta, `%00`, largo inválido)
+  y un cruce de flujos: todos cayeron al archivo vivo del flujo pedido, sin 500
+  ni eco de ruta. Confirmó con bytes en disco que el "antes" congelado es
+  idéntico al vivo previo y que el "después" congelado conserva el parche aunque
+  el vivo se haya revertido. De sus siete menores se cerraron cuatro: la URL
+  `?repair=` solo se guarda si la copia congelada existe (si no, `null` en vez de
+  mostrar el vivo como evidencia), el `Content-Disposition` usa el nombre real,
+  el `flowCode` pasa por `path.basename` y el diff medido gana al sintético. Un
+  mapeo ahora respeta el candado de reparación (409) para no pisar el frame que
+  la corrida está por congelar. Quedan anotados: los recortes de hallazgo siguen
+  siendo por flujo y no hay limpieza de capturas viejas.
+
 ### Medido el 2026-12-12
 
 | Paso | Resultado |
@@ -115,5 +130,8 @@ confirma el humano en el panel antes del PR.
   esta corrida", la imagen se congela al cerrarla.
 - Fix aplicado [LOCAL]: el "antes" preservado existía desde antes pero nadie lo
   servía; tener la copia no alcanza si la URL sigue apuntando al vivo.
-- Qué sección de este spec cambia por el fix: §6 (mediciones) y §8.
+- Fix aplicado [LOCAL]: una URL `?repair=` guardada cuando la copia falló es peor
+  que no tener URL: muestra el vivo (la página del mapeo siguiente) como
+  evidencia del run. Ahora se guarda `null` y el panel no inventa el par.
+- Qué sección de este spec cambia por el fix: §2, §6 (mediciones y auditoría) y §8.
 - Test anti-regresión que lo cubre: `tests/screens-captures.test.ts`.
