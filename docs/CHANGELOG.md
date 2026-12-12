@@ -30,8 +30,17 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-12 | Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo): compilá el proyecto **después** de copiar y revertí si el parche agregó un error. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | Dos corridas que comparten un sandbox se pisan: la segunda resetea y la primera compila sin su parche. Candado por proyecto. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | Una evidencia servida desde un archivo vivo deja de ser evidencia: la próxima corrida lo pisa. Si el panel dice "esto pasó en esta corrida", la imagen se congela al cerrarla. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | El ruido del servidor de desarrollo (socket de HMR) no es evidencia sobre la app auditada: si entra al veredicto, deja flujos en alerta perpetua. Filtrar por endpoint y contarlo. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | "No hay nada que hacer" necesita su propio estado (`no_changes`), no `failed`: culpar al agente por una tarea imposible quema tokens. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-12 — Un flujo sin nada que reparar no se repara ni se reporta como fallo
+
+- **Cambió:** el ruido del WebSocket de HMR de `next dev` deja de contar como error de consola (`isDevServerNoise`, con lista blanca de endpoints y conteo en `heuristicNotes`); el botón de reparación se deshabilita y dice "Sin fallos por reparar" cuando la lista de blancos está vacía (hallazgos + pasos fallidos + tap targets, igual que `remainingTargets`); y una corrida sin blancos se reporta `no_changes` ("SIN CAMBIOS") en vez de `failed`.
+- **Por qué:** el home del demo quedaba en ADVERTENCIA por el socket del dev server y el panel ofrecía repararlo; la corrida gastó 1.467 tokens para que el modelo respondiera "no hay hallazgos" y el resultado se mostraba FAILED, culpando al agente por una tarea imposible.
+- **Medido:** tras mapear, los cuatro flujos del demo en OK con `consoleErrors` 0 y las notas reportando 6/6/8/6 mensajes HMR ignorados; un flujo con excepción real y sin blancos mostró el botón deshabilitado con su motivo, y la corrida por API dio `no_changes` con 0 parches. Suite 219/219.
+- **REPLAN:** spec `docs/specs/reparacion-sin-fallos.md` implementado. Deuda: un error de consola real de la app no tiene archivo:línea y sigue sin ser un blanco reparables; y en `next dev` el overlay de Next intercepta `console.error`, así que solo las excepciones reales llegan al runner.
 
 ### 2026-12-12 — La captura "después" pertenece a la corrida que la produjo
 

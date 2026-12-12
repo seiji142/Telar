@@ -389,6 +389,9 @@ export async function POST(request: Request) {
     // A patch that fixed some findings while others remain is not a failure:
     // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
+    // What the flow offered before the run: with zero targets the agent cannot
+    // patch anything, and calling that "failed" blames it for not working.
+    const targetsAtStart = remainingTargets({ steps: flow.steps, diagnostics: flow.diagnostics }).length;
     const repairStatus = repairStatusFor({
       flowStatus: verified.status,
       patches: patches.length,
@@ -396,6 +399,7 @@ export async function POST(request: Request) {
       failingChecksBefore: failingChecks(flow.diagnostics),
       failingChecksAfter: failingChecks(verified.diagnostics),
       checksMeasured: verified.engine === "playwright",
+      targetsAtStart,
     });
     const [savedRun] = await db
       .insert(repairRuns)
