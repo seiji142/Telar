@@ -16,6 +16,7 @@ import {
 } from "@/lib/mapper-engine";
 import { ensureDiscoverStep } from "@/lib/discovery/plan";
 import { verifyFlow } from "@/lib/flow-verifier";
+import { beginRepair, endRepair } from "@/lib/repair-sandbox";
 import { scanProject, planRouteInvolvement, type ScannedFile } from "@/lib/project-scanner";
 import { asc, desc, eq } from "drizzle-orm";
 
@@ -26,6 +27,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const startedAt = Date.now();
+  let lockedProjectId: number | null = null;
   try {
     const { id } = await context.params;
     const projectId = Number(id);
@@ -47,6 +49,16 @@ export async function POST(
     if (!project) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
+
+    // A mapping rewrites every capture of the project. If a repair is running,
+    // it would overwrite the frame the repair is about to freeze.
+    if (!beginRepair(projectId)) {
+      return NextResponse.json(
+        { error: "Hay una reparación en curso para este proyecto. Esperá a que termine." },
+        { status: 409 }
+      );
+    }
+    lockedProjectId = projectId;
 
     // Step 1: Re-read the project folder from disk (0 AI tokens). If the folder
     // is not reachable — the seeded demos point at fictional paths — we fall
@@ -280,5 +292,7 @@ export async function POST(
   } catch (error) {
     console.error("POST /api/projects/[id]/map error:", error);
     return NextResponse.json({ error: "Falló la ejecución del mapeador determinista." }, { status: 500 });
+  } finally {
+    if (lockedProjectId !== null) endRepair(lockedProjectId);
   }
 }

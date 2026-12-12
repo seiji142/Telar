@@ -25,9 +25,9 @@ cerrar se borran del árbol: git conserva la historia.
 |---|---:|
 | abierto | 0 |
 | arreglado | 0 |
-| cerrado | 19 |
+| cerrado | 22 |
 | descartado | 0 |
-| **total** | 19 |
+| **total** | 22 |
 
 ### Abiertos
 
@@ -59,6 +59,9 @@ cerrar se borran del árbol: git conserva la historia.
 | I-9 | 2026-12-10 | 1652127 | — (real-20261210-140241) | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-13 | 2026-12-10 | fddedf5 | tests/discovery.test.ts#el tiempo de un probe se recorta al reloj que queda | 2026-12-10 "lo revisé y estaba bien hasta audit I-9 scroll-bottom" |
 | I-19 | 2026-12-10 | 6f1478c | — (real-20261210-220300) | 2026-12-10 "quedó genial" |
+| I-20 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el reloj muestra mm:ss desde el arranque | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
+| I-21 | 2026-12-11 | 430e277 | tests/repair-run-clock.test.ts#el deadline vence recién al llegar, no antes | 2026-12-11 "los pasos quedaron bien. Lo unico es que quedo en parcial??" |
+| I-22 | 2026-12-11 | 300cf13 | — (ui-20261211-183000) | 2026-12-11 "1 cerramos asi." |
 | I-11 | 2026-12-10 | 6fdce57 | tests/discovery-dom.test.ts#un tooltip montado fuera del subtree se ve en el snapshot del hover | 2026-12-10 "ya los vi" |
 | I-10 | 2026-12-10 | 1652127 | tests/discovery.test.ts#solo un corte por reloj declara el presupuesto agotado | 2026-12-10 "ya los vi" |
 | I-16 | 2026-12-10 | 665344b | tests/flow-status.test.ts#el mismo camino con query distinta es otra ruta | 2026-12-10 "ya los vi" |

@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { resolveBrowser } from "../src/lib/browser.ts";
+import { removeTempDir } from "./temp.ts";
 
 const ENV_VARIABLES = [
   "QA_BROWSER_PATH",
@@ -31,7 +32,7 @@ function withIsolatedPath<T>(body: (dir: string) => T): T {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   }
 }
 

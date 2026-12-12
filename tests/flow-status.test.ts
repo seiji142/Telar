@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { declaredCounters, deriveFlowStatus, isLikelyBlank, isSameOriginRequest, isSameRoute } from "../src/lib/flow-status.ts";
+import { declaredCounters, deriveFlowStatus, isDevServerNoise, isLikelyBlank, isSameOriginRequest, isSameRoute } from "../src/lib/flow-status.ts";
 
 const clean = {
   stepFailed: false,
@@ -153,4 +153,22 @@ test("los contadores declarados son el total menos lo que hizo el descubrimiento
     declaredCounters({ failures: 0, uncaught: 0, console: 0 }, { failures: 3, uncaught: 1, console: 1 }),
     { failures: 0, uncaught: 0, console: 0 }
   );
+});
+
+test("el socket de HMR del servidor de desarrollo es ruido, no un defecto", () => {
+  const noise = [
+    "WebSocket connection to 'ws://127.0.0.1:3301/_next/hmr?id=abc' failed: Error during WebSocket handshake",
+    "WebSocket connection to 'ws://127.0.0.1:3110/__nextjs_original-stack-frame' failed",
+  ];
+  for (const message of noise) assert.equal(isDevServerNoise(message), true, message);
+});
+
+test("un error real de la app no se confunde con ruido del servidor", () => {
+  const real = [
+    "TypeError: Cannot read properties of null (reading 'value')",
+    "Failed to load resource: the server responded with a status of 500",
+    "WebSocket connection to 'ws://127.0.0.1:3301/socket' failed",
+    "Uncaught Error: boom",
+  ];
+  for (const message of real) assert.equal(isDevServerNoise(message), false, message);
 });

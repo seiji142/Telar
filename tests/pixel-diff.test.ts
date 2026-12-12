@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 
 import { diffCapturedPngs } from "../src/lib/snapshot-renderer.ts";
+import { removeTempDir } from "./temp.ts";
 
 /** A flat PNG with one filled band, so the two frames differ in a known area. */
 async function writePng(file: string, bandHeight: number): Promise<void> {
@@ -40,7 +41,7 @@ test("el diff de dos capturas reales cuenta solo los píxeles que cambiaron", as
     const same = await diffCapturedPngs(before, before);
     assert.deepEqual(same, { changedPixels: 0, pixelDiffPercent: 0 });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   }
 });
 
@@ -59,6 +60,6 @@ test("sin la segunda captura o con tamaños distintos no se inventa un número",
     assert.equal(await diffCapturedPngs(small, path.join(dir, "no-existe.png")), null);
     assert.equal(await diffCapturedPngs(small, big), null, "tamaños distintos no son comparables");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   }
 });

@@ -9,6 +9,8 @@ import {
   jsonb,
 } from "drizzle-orm/pg-core";
 
+import type { PatchGate } from "../lib/patch-gate";
+
 export interface ExtractedSelector {
   selector: string;
   strategy: "data-testid" | "id" | "name" | "aria-label" | "role" | "css";
@@ -359,6 +361,18 @@ export interface RepairToolCall {
   };
 }
 
+/**
+ * Where the patch was tested before it reached the project folder.
+ * `none` means the project has no repository to isolate into, so the patch was
+ * written first and restored on failure: the panel must say that, not imply the
+ * stronger guarantee.
+ */
+export interface PatchIsolation {
+  kind: "worktree" | "none";
+  /** Why there is no isolation: sin-git, worktree-fallo, dependencias-fallaron, sin-compilador. */
+  reason?: string;
+}
+
 export interface RepairPatch {
   filePath: string;
   searchBlock: string;
@@ -368,6 +382,8 @@ export interface RepairPatch {
   linesAdded: number;
   linesRemoved: number;
   explanation: string;
+  gate?: PatchGate;
+  isolation?: PatchIsolation;
 }
 
 export const projects = pgTable("projects", {

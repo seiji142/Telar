@@ -11,6 +11,7 @@ import {
   evaluateFlowDeterministically,
 } from "@/lib/mapper-engine";
 import { readFileWindow } from "@/lib/file-window";
+import { describeGateFailure, gatePatchOnDisk, type PatchGateHooks } from "@/lib/patch-gate";
 import {
   GROQ_REQUEST_TOKEN_BUDGET,
   describeGroqError,
@@ -75,11 +76,11 @@ export interface RepairTarget {
 
 /**
  * Side effects the repair agent needs from its caller: writing a patch to the
- * real project folder, and verifying against the running app. Both are
- * optional so the agent still works as a pure simulator.
+ * real project folder, verifying against the running app, and compiling what
+ * the patch left on disk. All are optional so the agent still works as a pure
+ * simulator; the gate itself lives in `patch-gate.ts`.
  */
-export interface RepairHooks {
-  applyPatchToDisk?: (patch: { filePath: string; content: string }) => Promise<void>;
+export interface RepairHooks extends PatchGateHooks {
   verify?: (files: ProjectFileRecord[]) => Promise<RepairVerification>;
 }
 
@@ -694,9 +695,26 @@ export async function runSurgicalRepair(params: {
                   writeError = error instanceof Error ? error.message : String(error);
                 }
 
+                // Then compile. `next dev` serves a page with a type error just
+                // fine, so the flow alone would call this patch a success and
+                // leave the project unable to build.
+                const gated = writeError ? {} : await gatePatchOnDisk(hooks, { filePath: fp, content: after, before });
+                const gate = gated.gate;
+                const gateFailure = gated.failure ?? null;
+
                 if (writeError) {
                   toolOutput = JSON.stringify({ ok: false, error: `No se pudo escribir en disco: ${writeError}` });
                   resultSummary = `Error de escritura en ${fp}`;
+                } else if (gateFailure) {
+                  toolOutput = JSON.stringify({
+                    ok: false,
+                    error:
+                      `El parche no compila (${gateFailure.reason}) y no quedó aplicado: ` +
+                      `el archivo volvió a su contenido anterior. Corregí el bloque y volvé a aplicar.`,
+                    errores: gateFailure.errors ?? [],
+                    restaurado: gateFailure.restored,
+                  });
+                  resultSummary = describeGateFailure(fp, gateFailure);
                 } else {
                   found.content = after;
                   found.lineCount = after.split("\n").length;
@@ -712,6 +730,7 @@ export async function runSurgicalRepair(params: {
                     linesAdded: diff.added,
                     linesRemoved: diff.removed,
                     explanation,
+                    gate,
                   });
                   toolOutput = JSON.stringify({ ok: true, linesAdded: diff.added, linesRemoved: diff.removed });
                   resultSummary = `Parche aplicado en ${fp} (+${diff.added} / -${diff.removed} líneas)`;
@@ -960,7 +979,7 @@ async function runLocalSurgicalEngine(
       completionTokens += patchOutTokens;
 
       // Same rule as the live agent: a patch the browser cannot see does not
-      // count as a repair.
+      // count as a repair, and one the compiler rejects does not either.
       let writeError: string | null = null;
       try {
         await hooks?.applyPatchToDisk?.({ filePath: fp, content: after });
@@ -980,6 +999,20 @@ async function runLocalSurgicalEngine(
         continue;
       }
 
+      const gated = await gatePatchOnDisk(hooks, { filePath: fp, content: after, before });
+      if (gated.failure) {
+        toolCalls.push({
+          step: step++,
+          tool: "apply_surgical_patch",
+          args: { file_path: fp, gate: gated.failure.reason },
+          resultSummary: describeGateFailure(fp, gated.failure),
+          durationMs: gated.failure.durationMs,
+          tokens: 0,
+        });
+        continue;
+      }
+      const gate = gated.gate;
+
       file.content = after;
       file.lineCount = after.split("\n").length;
       file.estimatedTokens = estimateTokens(after);
@@ -994,6 +1027,7 @@ async function runLocalSurgicalEngine(
         linesAdded: diff.added,
         linesRemoved: diff.removed,
         explanation: candidate.explanation,
+        gate,
       });
 
       updatedFiles.push({ fileId: file.id, filePath: fp, newContent: after });

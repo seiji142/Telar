@@ -1,0 +1,45 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #ffffff;
+  color: #111111;
+}
+
+main {
+  padding: 24px;
+}
+
+.row {
+  position: relative;
+  display: inline-block;
+}
+
+#buy {
+  padding: 12px 20px;
+  font-size: 16px;
+  background: #1d4ed8;
+  color: #ffffff;
+  border: 0;
+  border-radius: 6px;
+}
+
+/* 1400px es mas ancho que el viewport desktop de 1280px: el defecto solo
+   existe mientras el tooltip esta abierto. */
+.tooltip {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 1400px;
+  padding: 12px;
+  background: #eef2ff;
+  border: 1px solid #818cf8;
+}
+
+.row:hover .tooltip {
+  display: block;
+}

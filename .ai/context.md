@@ -99,6 +99,34 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un
   overlay abierto (portal en el `body` o hermano en la misma seccion) desaparece
   del delta si solo miras el subtree, y el probe se reporta `effect=none`.
+- `next dev` sirve un archivo con error de tipos: el flujo cierra OK sobre un
+  repo que no compila. Para decir que un parche sirvio, compile primero (con el
+  `tsc` del proyecto auditado) y guarde una linea base, o un proyecto ya roto
+  rechazaria todos los parches.
+- Una URL de prueba sin revision fija no es un entorno: el puerto lo toma
+  cualquier checkout y sirve un build viejo. El entorno de test se despliega
+  aparte (`scripts/qa-test.ps1`, `:3300`, base propia) y anuncia `ref@sha`.
+- Windows PowerShell 5.1 lee un `.ps1` o un JSON sin BOM como ANSI: los scripts
+  van en UTF-8 con BOM, el JSON se lee con `-Encoding UTF8` y la salida se fija
+  a UTF-8, o los acentos llegan como `Ã³` a la consola y a los logs.
+- `execFile("npm")` en Windows da `ENOENT`: `npm` es un `.cmd`. Invocá
+  `npm-cli.js` con el `node` del proceso (sigue sin shell y el timeout mata lo
+  que arrancó). Y `npm ci` bajo `NODE_ENV=production` **omite devDependencies**:
+  un sandbox de compilación necesita `--include=dev`.
+- Un checkout que se escribe dentro del árbol de la app lo compila su
+  `tsconfig` (`**/*.ts`): excluí esa carpeta (`storage`) del `tsconfig` y del
+  lint, o el build propio compila código ajeno con tus rutas.
+- Un `git worktree` se queda en el commit con el que nació: al reusarlo, movedlo
+  al `HEAD` del proyecto. Si ese `checkout` falla, no compiles: juzgarías ayer.
+- Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo):
+  después de copiar el parche, compilá el proyecto y revertí si agregó un error.
+- Dos corridas que comparten sandbox se pisan: la segunda resetea y la primera
+  compila sin su parche. Candado por proyecto.
+- "Corrida exitosa" no es "flujo OK": un parche que arregla una métrica medida es
+  `partial`, no `failed`. Y solo compará métricas si la verificación fue la real:
+  el heurístico devuelve todo verde por construcción.
+- Windows: `rmSync` de un archivo recién escrito puede dar `EPERM`; usá
+  `maxRetries` o el rojo cae sobre un test que pasó.
 
 ## Ramas del Proyecto
 

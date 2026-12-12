@@ -32,6 +32,7 @@ import {
 import {
   declaredCounters as declaredCountersFrom,
   deriveFlowStatus,
+  isDevServerNoise,
   isLikelyBlank,
   isSameOriginRequest,
   isSameRoute,
@@ -150,6 +151,8 @@ interface ViewportRun {
   sameOriginFailures: NetworkEvent[];
   /** Uncaught page exceptions, which are defects rather than logged noise. */
   uncaughtErrors: string[];
+  /** Console messages from the dev server (HMR socket) that the verdict ignores. */
+  ignoredDevNoise: number;
   /**
    * Counters captured right before discovery started. A probe is an experiment,
    * not the user's journey: a 4xx or an exception it triggers is reported on the
@@ -181,6 +184,8 @@ async function runViewport(
 
   const page = await context.newPage();
   const consoleErrors: ConsoleEvent[] = [];
+  /** Dev-server messages dropped from the verdict, reported in the notes. */
+  let ignoredDevNoise = 0;
   const networkEvents: NetworkEvent[] = [];
   const sameOriginFailures: NetworkEvent[] = [];
   const uncaughtErrors: string[] = [];
@@ -206,9 +211,16 @@ async function runViewport(
     const type = message.type();
     if (type !== "error" && type !== "warning") return;
     if (type === "warning") return;
+    const text = message.text();
+    // The dev server's own socket is not the app's defect; ignoring it keeps a
+    // clean flow from living in ADVERTENCIA forever. It is counted, not hidden.
+    if (isDevServerNoise(text)) {
+      ignoredDevNoise++;
+      return;
+    }
     consoleErrors.push({
       level: "error",
-      message: message.text().slice(0, 500),
+      message: text.slice(0, 500),
       source: message.location().url || input.flow.route,
       line: message.location().lineNumber ?? 0,
     });
@@ -623,6 +635,7 @@ async function runViewport(
     assertFailure,
     sameOriginFailures,
     uncaughtErrors,
+    ignoredDevNoise,
     blankPage: isLikelyBlank(geometry),
     beforePath,
     afterPath,
@@ -918,6 +931,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
 
   const sameOriginFailures = [...desktop.sameOriginFailures, ...mobile.sameOriginFailures];
   const uncaughtErrors = [...desktop.uncaughtErrors, ...mobile.uncaughtErrors];
+  const ignoredDevNoise = desktop.ignoredDevNoise + mobile.ignoredDevNoise;
   // The verdict only counts what the declared flow caused. A probe's 4xx or
   // exception is reported on the probe (ADVERTENCIA) and would otherwise fail a
   // flow for an experiment nobody asked the page to survive.
@@ -1115,7 +1129,11 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
         };
       }),
       visualEvidence: evidence,
-      heuristicNotes: `Ejecución real con ${resolution.source} · ${resolution.executablePath}`,
+      heuristicNotes: `Ejecución real con ${resolution.source} · ${resolution.executablePath}${
+        ignoredDevNoise > 0
+          ? ` · ${ignoredDevNoise} mensaje(s) del servidor de desarrollo (HMR) ignorados`
+          : ""
+      }`,
     },
     screenshots: {
       before: mobile.beforePath,

@@ -18,8 +18,65 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-02 | Un contador acumulado se le atribuye al probe por su crecimiento, nunca por su total. | LOCAL | — |
 | 2026-12-10 | Un identificador no es prosa: `deleteAccount` no tiene límite de palabra. Normalizá camelCase y separadores antes de comparar un léxico. | GENERAL | `.ai/context.md` |
 | 2026-12-10 | El snapshot de un probe tiene que alcanzar lo que cuelga fuera del root: un overlay abierto (portal en el `body` o hermano en la misma sección) desaparece del delta si solo mirás el subtree. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | `next dev` sirve un archivo con error de tipos: el flujo cierra OK sobre un repo que no compila. Un parche se acepta recién cuando compila, y el gate necesita línea base para no rechazar todo en un proyecto ya roto. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | Una URL de prueba sin revisión fija no es un entorno: el puerto se lo queda cualquier checkout y sirve un build viejo. El entorno se despliega aparte e imprime `ref@sha`. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | Windows PowerShell 5.1 lee un `.ps1`/JSON sin BOM como ANSI: los scripts van en UTF-8 con BOM, el JSON se lee con `-Encoding UTF8` y la salida se fija a UTF-8. | GENERAL | `.ai/context.md` |
+| 2026-12-11 | El MCP `git_publisher` no sigue a `session_move`: `git_crear_rama` puede crear la rama en el worktree anterior. Verificá con `git_ver_ramas` antes de commitear. | GENERAL | `.ai/commands.md` |
+| 2026-12-12 | `execFile("npm")` en Windows da `ENOENT`: `npm` es un `.cmd`. Invocá su CLI con el mismo `node` o el instalador nunca corre y el fallo se disfraza de `skipped`. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | `npm ci` bajo `NODE_ENV=production` no instala devDependencies: un sandbox de compilación necesita `--include=dev`, y las flags van en el marcador para forzar reinstalar. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un checkout de otro proyecto dentro del árbol se compila con tus rutas: excluí la carpeta que los hospeda del `tsconfig` y del lint. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un worktree se queda en el commit con el que nació: al reusarlo, movelo al `HEAD` del proyecto o juzga código viejo. | LOCAL | — |
+| 2026-12-12 | "Corrida exitosa" no es "el flujo quedó OK": un parche que arregla una métrica de auditoría con el flujo en ADVERTENCIA es `partial`, no `failed`. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo): compilá el proyecto **después** de copiar y revertí si el parche agregó un error. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Dos corridas que comparten un sandbox se pisan: la segunda resetea y la primera compila sin su parche. Candado por proyecto. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Una evidencia servida desde un archivo vivo deja de ser evidencia: la próxima corrida lo pisa. Si el panel dice "esto pasó en esta corrida", la imagen se congela al cerrarla. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | El ruido del servidor de desarrollo (socket de HMR) no es evidencia sobre la app auditada: si entra al veredicto, deja flujos en alerta perpetua. Filtrar por endpoint y contarlo. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | "No hay nada que hacer" necesita su propio estado (`no_changes`), no `failed`: culpar al agente por una tarea imposible quema tokens. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-12 — Un flujo sin nada que reparar no se repara ni se reporta como fallo
+
+- **Cambió:** el ruido del WebSocket de HMR de `next dev` deja de contar como error de consola (`isDevServerNoise`, con lista blanca de endpoints y conteo en `heuristicNotes`); el botón de reparación se deshabilita y dice "Sin fallos por reparar" cuando la lista de blancos está vacía (hallazgos + pasos fallidos + tap targets, igual que `remainingTargets`); y una corrida sin blancos se reporta `no_changes` ("SIN CAMBIOS") en vez de `failed`.
+- **Por qué:** el home del demo quedaba en ADVERTENCIA por el socket del dev server y el panel ofrecía repararlo; la corrida gastó 1.467 tokens para que el modelo respondiera "no hay hallazgos" y el resultado se mostraba FAILED, culpando al agente por una tarea imposible.
+- **Medido:** tras mapear, los cuatro flujos del demo en OK con `consoleErrors` 0 y las notas reportando 6/6/8/6 mensajes HMR ignorados; un flujo con excepción real y sin blancos mostró el botón deshabilitado con su motivo, y la corrida por API dio `no_changes` con 0 parches. Suite 219/219.
+- **REPLAN:** spec `docs/specs/reparacion-sin-fallos.md` implementado. Deuda: un error de consola real de la app no tiene archivo:línea y sigue sin ser un blanco reparables; y en `next dev` el overlay de Next intercepta `console.error`, así que solo las excepciones reales llegan al runner.
+
+### 2026-12-12 — La captura "después" pertenece a la corrida que la produjo
+
+- **Cambió:** cada reparación genera un id de captura y congela su par antes/después (`inicio-reparacion-<id>`, `fin-reparacion-<id>`) para mobile y desktop; las URLs del historial llevan `?repair=<id>` y la ruta de snapshots sirve esa copia, con el archivo vivo de respaldo. El route pasa a ser dueño de esas URLs: el agente las seteaba apuntando al vivo y anulaba el congelado.
+- **Por qué:** el panel servía ambas imágenes del archivo vivo, así que cualquier mapeo posterior las pisaba: el historial mostraba una página que nadie reparó. Medido en el run 16: la pareja en pantalla se había capturado cinco minutos después y tenía 0 píxeles distintos en el botón parcheado.
+- **Medido:** run 17 sobre el demo: zona del botón con 2237 de 19200 píxeles distintos entre las capturas congeladas; tras mapear **con el demo revertido al defecto**, el archivo vivo cambió (`bc3faa9b` → `efbed340`) y la URL del run quedó idéntica (`bc3faa9b`). Run 18 repitió la medición con el código final (2237/19200 px) y un mapeo durante la reparación respondió 409. Suite 216/216. Auditoría rol 3: aprueba sin bloqueantes (21 GETs hostiles sin traversal, sin cruce entre flujos); cuatro de sus siete menores cerrados (URL solo si la copia existe, nombre de descarga real, `path.basename` del códigoo, diff medido sobre el sintético) y un mapeo ya no puede correr durante una reparación (409).
+- **REPLAN:** spec `docs/specs/captura-despues-reparacion.md` implementado. Queda como deuda el recorte del offender para hallazgos de auditoría (hoy solo existe para probes) y la limpieza de capturas viejas.
+
+### 2026-12-12 — El parche se prueba en un worktree antes de tocar el proyecto
+
+- **Cambió:** el reparador escribe el parche en un `git worktree` del proyecto auditado (`storage/worktrees/<projectId>`, fuera de su carpeta), compila ahí y solo copia al proyecto si compila. El veredicto viaja en `RepairPatch.isolation` (`worktree`, o `none` con motivo). Sin repo, sin compilador o sin dependencias se cae al comportamiento anterior y el badge lo dice en gris. De paso, el status de la corrida distingue `verified | partial | failed` mirando también los checks de auditoría que dejaron de fallar.
+- **Por qué:** el gate ya evitaba dejar el build roto, pero durante segundos el proyecto del usuario sí lo estuvo, y un corte en el medio dejaba el archivo roto sin nadie que lo restaure. El roadmap prometía cero riesgo y había una ventana.
+- **Medido:** 200/200 tests (13 del módulo, incluido un `npm install` real y un symlink que apunta afuera). En el entorno de test, sobre `QA · demo shop` con un target de 16×16 plantado: gate `ok` dentro del worktree, `isolation=worktree`, el CSS real cambió una sola vez y la re-medición dio `target-size pass=True`. Cuatro defectos encontrados midiendo: ENOENT de npm, lockfile sin paquetes, sandbox escaneado por el build propio (rompió el deploy) y worktree reusado en un commit viejo.
+- **REPLAN:** spec `docs/specs/aislamiento-worktree.md` implementado. Queda fuera, por decisión humana: servir el worktree y correr Playwright adentro (el "verde" sigue midiendo el proyecto real). El auditor de seguridad (rol 3) aprobó sin bloqueantes y reprodujo los tres vectores clásicos con código real; cuatro de sus seis menores se corrigieron acá (candado por proyecto, veredicto sin medir, `checkout` fallido, promoción sin re-compilar el proyecto real). Deuda anotada: `writeProjectFile` sin guard de symlink y worktrees sin limpieza al borrar un proyecto.
+- **Replan (2026-12-12):** mergeado a `develop` (`bbb6d48` + `50e2efd` del roadmap). Spec vigente; el roadmap de fase 4 ya marca el aislamiento como hecho. Lecciones promovidas a `.ai/context.md` (npm en Windows y `--include=dev`, `storage` fuera del build propio, worktree anclado a `HEAD`, sandbox que no prueba el árbol real, candado por proyecto, `partial` vs `failed`, `rmSync` con reintentos). **Próxima tarea:** router de modelos y presupuesto de tokens del reparador (fase 4, pendiente de spec): las corridas de esta noche murieron por el límite de 8000 tok/min y por turnos repetidos leyendo el mismo archivo.
+
+### 2026-12-11 — Entorno de test propio, con URL fija y catálogo
+
+- **Cambió:** `scripts/qa-test.ps1` despliega un entorno de test en una carpeta reusable (`QA_TEST_ROOT`, `C:\dev\qa-test`): checkout propio con revisión fijada, cluster y base propios (`:5433`, `app_db_test`), app en `:3300`, catálogo `qa/projects.json`, `-Status`/`-Stop`/`-Prune`. Las utilidades de puertos y estado se movieron a `scripts/qa-lib.ps1`, que ahora comparten los dos entornos.
+- **Por qué:** el 2026-12-11 la URL de trabajo sirvió el build de ayer del checkout principal mientras el cambio se medía en un worktree; nadie podía saber qué revisión estaba mirando. Y los proyectos apuntaban a carpetas de `C:\dev\wt` que se borran, dejando filas zombi.
+- **Medido:** tres deploys seguidos (sin duplicar proyectos, ids 4-8 estables), mapeo real de los 5 fixtures, `-Prune` borró los 3 zombis del seed, `-Stop` bajó sus 7 procesos dejando `:3110` y `:5432` intactos, y un puerto ajeno en `:3320` abortó con PID y comando. Dos defectos encontrados en las corridas: reinstalaba dependencias al reiniciar (hash del lockfile perdido) y los acentos salían rotos en PowerShell 5.1.
+- **REPLAN:** spec `docs/specs/entorno-de-test.md` implementado. Próxima tarea pendiente de decisión: un target TypeScript con defecto real en el catálogo, para ver el badge verde de compilación compilando de verdad (hoy el demo shop está healthy y los fixtures son HTML).
+
+### 2026-12-11 — Un parche que no compila no se acepta (gate de compilación)
+
+- **Cambió:** después de escribir el parche, el reparador compila el proyecto auditado con su propio `tsc` (`--noEmit`) y su propio `tsconfig`. Si el parche **introduce** un error de tipos, restaura el archivo en disco y le devuelve los errores al modelo como error de herramienta, dentro del presupuesto de turnos. El veredicto viaja en `RepairPatch.gate` (`jsonb`, sin migración): `ok`, `skipped` (sin `tsconfig` o sin TypeScript local) o `preexisting` (el proyecto ya no compilaba y el parche no agrega nada).
+- **Por qué:** `next dev` sirve un archivo con error de tipos, así que Playwright cerraba el flujo OK sobre un repo que ya no hacía `build`. Mismo falso verde que cerró la auditoría de las etapas 0-1, un piso más abajo.
+- **Medido:** 176/176 tests; con un proyecto real, parche sano `ok` en 1,5 s, tipo roto `failed` con `TS2322` y el archivo restaurado, error nuevo sobre un proyecto ya roto rechazado, y parche inocuo sobre un proyecto roto aceptado como `preexisting`. En el entorno de test, una reparación real sobre un fixture registró `gate=skipped · sin-tsconfig` y el panel lo muestra en ámbar.
+- **REPLAN:** spec `docs/specs/gate-typecheck.md` implementado. El aislamiento con `git worktree` (la otra mitad de la fase 4) queda afuera a propósito: 54-60 s de `npm install` por corrida y el junction descartado porque rompe Turbopack.
+
+### 2026-12-11 — Publicación a `main` (PR #20)
+
+- **Cambió:** `develop` llegó a `main` por el PR #20 (merge `b96e5f6`), con los 19 issues de la auditoría de las etapas 0-1 ya cerrados por el humano.
+- **Por qué:** todo el trabajo de la auditoría y sus fixes vivía solo en `develop`, 77 commits por delante de `main`.
+- **Medido:** validación pre-PR sobre `develop`: `npm run test` 163/163, typecheck sin errores, lint 0 errores (6 warnings previos de `ScreenshotCompare`), build OK. CI del PR y CI de `main` en verde.
+- **REPLAN:** el spec de descubrimiento sigue vigente y sin cambios; la lección del overlay ya está promovida a `.ai/context.md`; **próxima tarea pendiente de decisión** entre el indexador AST (roadmap fase 3), el aislamiento con `git worktree` + gate `tsc --noEmit` (fase 4) o calibrar el estimador de tokens del reparador.
 
 ### 2026-12-10 — Un overlay fuera del subtree también entra en el snapshot (I-18)
 
@@ -27,7 +84,7 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 - **Por qué:** un tooltip hermano del host dentro de `main` no estaba en el subtree ni era rama del `body`; cerrado entraba por la pasada de ocultos, abierto salía del snapshot y el hover se reportaba `effect=none` con overflow 0. Es el mismo falso verde de I-11 con otra forma.
 - **Fix:** una sola pasada en `page-probes.ts` que subsume el portal y el hermano; el test nuevo arma el tip como hermano dentro de `main` y exige que entre abierto.
 - **Medido:** fixture `sibling-tip` en `:3340` (tip de 1500px), proyecto 111 → `hover .host ADVERTENCIA · effect=changed · overflow=220 · offender=.tip`; con el código viejo, `effect=none`, offender null. `npm run test` 162/162, typecheck y build limpios.
-- **REPLAN:** P2 cerrado en la rama; **I-18 queda en verificación** esperando la mirada del humano. Con esto no queda ningún issue abierto de la auditoría.
+- **REPLAN:** P2 cerrado en la rama; **I-18 quedó en verificación** y lo cerró el humano el 2026-12-10. Con esto no queda ningún issue abierto de la auditoría.
 
 ### 2026-12-10 — Los cinco hallazgos menores de la auditoría (I-14 a I-17 y el borrado de código muerto)
 

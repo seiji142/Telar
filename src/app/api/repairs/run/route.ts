@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { copyFile, readdir } from "node:fs/promises";
+import { access, copyFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { db } from "@/db";
@@ -7,8 +7,12 @@ import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
 import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { writeProjectFile } from "@/lib/project-writer";
-import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
+import { findingFileName, findingsDirectory, repairCaptureFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
+import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
+import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import { promotePatch } from "@/lib/repair-promote";
+import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -31,6 +35,7 @@ const runRepairSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  let lockedProjectId: number | null = null;
   try {
     const raw = await request.json();
     const parsed = runRepairSchema.safeParse(raw);
@@ -62,22 +67,41 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
 
+    // Two runs of the same project share one sandbox, and the second one resets
+    // it: the first would compile a tree without its own patch. Refusing here is
+    // the honest answer; the panel can retry when the other run ends.
+    if (!beginRepair(project.id)) {
+      return NextResponse.json(
+        { error: "Ya hay una reparación en curso para este proyecto. Esperá a que termine." },
+        { status: 409 }
+      );
+    }
+    lockedProjectId = project.id;
+
     const files = await db
       .select()
       .from(projectFiles)
       .where(eq(projectFiles.projectId, project.id));
 
-    // Verification rewrites the "antes" capture with the patched page. Keep a
-    // copy of the pre-repair frame so the evidence pair keeps its meaning.
+    // Verification rewrites both frames of the flow, and any later mapping does
+    // it again. The run's evidence is frozen under a capture id of its own, so
+    // the history never shows a page somebody else captured.
     const screens = screensDirectory(project.id);
-    const beforeFile = path.join(screens, screenFileName(flow.code, "inicio", "mobile"));
-    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-inicio-reparacion.png`);
+    const captureId = Date.now().toString(36);
+    const viewports = ["mobile", "desktop"] as const;
+    const livePath = (phase: "inicio" | "fin", viewport: (typeof viewports)[number]) =>
+      path.join(screens, screenFileName(flow.code, phase, viewport));
+    const frozenPath = (phase: "inicio" | "fin", viewport: (typeof viewports)[number]) =>
+      path.join(screens, repairCaptureFileName(flow.code, captureId, phase, viewport));
+
     let preserved = false;
-    try {
-      await copyFile(beforeFile, preservedBefore);
-      preserved = true;
-    } catch {
-      preserved = false;
+    for (const viewport of viewports) {
+      try {
+        await copyFile(livePath("inicio", viewport), frozenPath("inicio", viewport));
+        preserved = true;
+      } catch {
+        // No frame yet (the flow was never run): the fallback serves the live one.
+      }
     }
 
     // Same rule for the per-finding crops: what the page looked like before the
@@ -89,6 +113,57 @@ export async function POST(request: Request) {
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
+    // The patch is tested first in a worktree of the project, outside its
+    // folder. Without a repo there is no isolation: it behaves as before and the
+    // verdict says so, instead of promising a guarantee it cannot keep.
+    const sandbox = await ensureSandbox({
+      projectRoot: project.rootPath,
+      sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
+    });
+    let isolated = isolationActive(sandbox);
+    if (isolated) {
+      const involved = new Set(flow.involvedFiles);
+      await seedSandbox(
+        sandbox,
+        files.filter((file) => involved.has(file.filePath)).map((file) => ({ filePath: file.filePath, content: file.content }))
+      );
+    }
+    // Patch, baseline and gate must all speak about the same tree.
+    let buildRoot = isolated ? sandbox.root : project.rootPath;
+
+    // Baseline: compiling before the first patch separates "this patch broke
+    // the build" from "the project already did not compile". Without it every
+    // patch on a broken project would be rejected and the feature would look
+    // like a regression of the repair agent.
+    let baselineGate = await typecheckProject({ rootPath: buildRoot });
+
+    // No compiler means no judge: a patch inside an isolated tree could never
+    // earn its way out, so it would be silently discarded while the run says it
+    // was applied. Isolation without a verdict is theater: write to the project
+    // as before and let the badge say nothing was compiled.
+    if (isolated && baselineGate.status === "skipped") {
+      isolated = false;
+      buildRoot = project.rootPath;
+      baselineGate = await typecheckProject({ rootPath: buildRoot });
+    }
+
+    // A sandbox whose dependencies failed also cannot compile anything: saying
+    // `skipped` there would hide why. The badge carries the real reason.
+    const isolation = isolated
+      ? { kind: "worktree" as const }
+      : { kind: "none" as const, reason: sandbox.reason ?? "sin-compilador" };
+    const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
+
+    /**
+     * Where the patch lives while the gate judges it: the sandbox when there is
+     * one, the project folder otherwise (the pre-isolation behaviour). The real
+     * folder only receives bytes the compiler approved, or a revert.
+     */
+    const stagePatch = async (filePath: string, content: string) => {
+      if (isolated) await writeInSandbox(sandbox, filePath, content);
+      else await writeProjectFile(project.rootPath, filePath, content);
+    };
+
     const result = await runSurgicalRepair({
       project,
       flow,
@@ -96,10 +171,82 @@ export async function POST(request: Request) {
       model,
       groqApiKey,
       hooks: {
-        // The repair is real: the patch lands in the project folder so the
-        // running app serves it, and rollback restores it from the same record.
-        applyPatchToDisk: async ({ filePath, content }) => {
-          await writeProjectFile(project.rootPath, filePath, content);
+        // The patch lands in the sandbox first; the project folder only sees it
+        // after the compile gate approves it (see `gatePatch`).
+        applyPatchToDisk: ({ filePath, content }) => stagePatch(filePath, content),
+        // `next dev` serves a file with a type error, so the flow alone cannot
+        // tell a repair from a repo that no longer builds. The compiler verdict
+        // travels with the patch and, when it fails, back to the model.
+        gatePatch: async ({ filePath, content, before }) => {
+          const gate = await typecheckProject({ rootPath: buildRoot });
+          if (gate.status === "skipped") {
+            // The compiler stopped answering (tsconfig or TypeScript vanished
+            // between the baseline and now). There is no judge to earn a
+            // promotion, and discarding the patch would read as success: it is
+            // written to the project and the badge says it was not compiled.
+            if (isolated) await writeProjectFile(project.rootPath, filePath, content);
+            return {
+              ok: true,
+              status: "skipped",
+              reason: gate.reason ?? "no-verificable",
+              durationMs: gate.durationMs,
+            };
+          }
+          // Only the errors this patch introduced reject it: a project that was
+          // already uncompilable gets the repair it asked for, and the badge
+          // says the truth about it.
+          const introduced = introducedDiagnostics(gate.errors, baselineKeys);
+          const accepted =
+            gate.status === "ok" || (introduced.length === 0 && baselineGate.status === "failed");
+
+          if (accepted) {
+            // The patch earned its way out of the sandbox: now the project gets
+            // it, and the real tree has the last word. It can hold local changes
+            // and its own node_modules, so a patch that compiled there can still
+            // break the build here (spec D3, the direction that matters).
+            const outcome = isolated
+              ? await promotePatch({
+                  projectRoot: project.rootPath,
+                  filePath,
+                  content,
+                  before,
+                  compile: (rootPath) => typecheckProject({ rootPath }),
+                  write: async (target, bytes) => {
+                    await writeProjectFile(project.rootPath, target, bytes);
+                  },
+                  diagnosticKey,
+                })
+              : { promoted: true, verified: false, errors: undefined, durationMs: 0 };
+
+            if (!outcome.promoted) {
+              // Back in the sandbox too, so the next attempt compiles a clean tree.
+              if (isolated) await stagePatch(filePath, before);
+              return {
+                ok: false,
+                status: "failed",
+                reason: "errores-en-el-proyecto",
+                errors: outcome.errors,
+                durationMs: gate.durationMs + outcome.durationMs,
+              };
+            }
+
+            return {
+              ok: true,
+              status: gate.status === "ok" ? "ok" : "preexisting",
+              durationMs: gate.durationMs + outcome.durationMs,
+            };
+          }
+
+          // Rejected: the tree goes back to the previous bytes so the next
+          // attempt compiles against a clean state.
+          await stagePatch(filePath, before);
+          return {
+            ok: false,
+            status: "failed",
+            reason: gate.reason ?? "errores",
+            errors: introduced.length > 0 ? introduced : gate.errors,
+            durationMs: gate.durationMs,
+          };
         },
         verify: async (workingFiles) => {
           const verification = await verifyFlow({
@@ -122,6 +269,10 @@ export async function POST(request: Request) {
         // read the steps from before the repair.
       },
     });
+
+    // Every patch carries where it was tested before reaching the project:
+    // a worktree when the project has a repo, `none` when it does not.
+    const patches = result.patches.map((patch) => ({ ...patch, isolation }));
 
     // Persist any surgical patches directly into project_files
     for (const upd of result.updatedFiles) {
@@ -163,17 +314,44 @@ export async function POST(request: Request) {
       evidenceTargets,
     });
 
+    // Putting the pre-repair frame back keeps the live pair meaning "the flow as
+    // it was" while the run's own copy stays frozen.
     if (preserved) {
-      try {
-        await copyFile(preservedBefore, beforeFile);
-      } catch (error) {
-        console.error("No se pudo restaurar la captura previa a la reparación:", error);
+      for (const viewport of viewports) {
+        try {
+          await copyFile(frozenPath("inicio", viewport), livePath("inicio", viewport));
+        } catch {
+          // A viewport that had no frame has nothing to restore.
+        }
       }
     }
 
     // The final verification just wrote the fresh frame over the current one.
     // Keep it as `despues` before any other run can overwrite it.
     await copyFindingPhase(project.id, flow.code, "despues");
+    // And freeze the page frame too: this is what the patch produced, and it is
+    // the only honest "después" for this run.
+    for (const viewport of viewports) {
+      try {
+        await copyFile(livePath("fin", viewport), frozenPath("fin", viewport));
+      } catch {
+        // The verification may have covered only one viewport; the other falls
+        // back to the live frame.
+      }
+    }
+
+    // Claim the frozen pair only for the frames that really exist. A run with no
+    // pre-repair frame must not dress the live (post-patch) one as its "antes".
+    const frozenExists = async (phase: "inicio" | "fin") => {
+      try {
+        await access(frozenPath(phase, "mobile"));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const beforeFrozen = await frozenExists("inicio");
+    const afterFrozen = await frozenExists("fin");
     // A resolved finding disappears from the steps, but its frame was asked for
     // explicitly: the pair is only claimed for the files that really exist.
     const afterFiles = await listFindingFiles(project.id, flow.code, "despues");
@@ -211,12 +389,18 @@ export async function POST(request: Request) {
     // A patch that fixed some findings while others remain is not a failure:
     // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
-    const repairStatus =
-      verified.status === "OK" && result.patches.length > 0
-        ? "verified"
-        : result.patches.length > 0 && resolvedTargets > 0
-          ? "partial"
-          : "failed";
+    // What the flow offered before the run: with zero targets the agent cannot
+    // patch anything, and calling that "failed" blames it for not working.
+    const targetsAtStart = remainingTargets({ steps: flow.steps, diagnostics: flow.diagnostics }).length;
+    const repairStatus = repairStatusFor({
+      flowStatus: verified.status,
+      patches: patches.length,
+      resolvedFindings: resolvedTargets,
+      failingChecksBefore: failingChecks(flow.diagnostics),
+      failingChecksAfter: failingChecks(verified.diagnostics),
+      checksMeasured: verified.engine === "playwright",
+      targetsAtStart,
+    });
     const [savedRun] = await db
       .insert(repairRuns)
       .values({
@@ -236,22 +420,29 @@ export async function POST(request: Request) {
         durationMs: result.durationMs,
         summary: result.summary,
         toolCalls: result.toolCalls,
-        patches: result.patches,
+        patches,
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
-        beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,
+        // The URLs are built here, not taken from the agent: its versions point
+        // at the live files, which the next mapping overwrites. This run's pair
+        // is frozen under `captureId` — and only claimed when the frozen file is
+        // really there. Otherwise the panel would show the live frame, which is
+        // the next mapping's page dressed as this run's evidence.
+        beforeSnapshotUrl: beforeFrozen
+          ? `/api/snapshots/${flow.id}/before.png?repair=${captureId}`
+          : null,
         // A partial fix still produced an after frame: the verdict is about the
         // whole flow, the frame is evidence about this patch. Hiding it because
         // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
         afterSnapshotUrl:
-          repairStatus !== "failed" && verified.engine === "playwright"
-            ? result.afterSnapshotUrl ?? `/api/snapshots/${flow.id}/after.png`
+          repairStatus !== "failed" && verified.engine === "playwright" && afterFrozen
+            ? `/api/snapshots/${flow.id}/after.png?repair=${captureId}`
             : null,
+        // The measured frame difference wins over the agent's synthetic one: the
+        // pair on screen is the real one, so the number next to it must be too.
         pixelDiffPercent:
           repairStatus !== "failed" && verified.engine === "playwright"
-            ? // The agent skips the synthetic diff on a real run; the final
-              // verification already measured the frame difference.
-              result.pixelDiffPercent ?? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? null
+            ? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? result.pixelDiffPercent ?? null
             : null,
       })
       .returning();
@@ -294,6 +485,8 @@ export async function POST(request: Request) {
       { error: "Error ejecutando el agente reparador de Capa 3." },
       { status: 500 }
     );
+  } finally {
+    if (lockedProjectId !== null) endRepair(lockedProjectId);
   }
 }
 

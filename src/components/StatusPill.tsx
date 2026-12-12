@@ -33,7 +33,7 @@ export function StatusPill({
       ? "bg-emerald-500/12 text-emerald-300 border-emerald-500/25"
       : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-500/12 text-amber-300 border-amber-500/25"
-        : s === "REVERTED" || s === "OMITIDO"
+        : s === "REVERTED" || s === "OMITIDO" || s === "NO_CHANGES"
           ? "bg-slate-500/15 text-slate-300 border-slate-500/30"
           : "bg-red-500/12 text-red-300 border-red-500/25";
 
@@ -42,12 +42,20 @@ export function StatusPill({
       ? "bg-emerald-400"
       : s === "ADVERTENCIA" || s === "PARTIAL"
         ? "bg-amber-400"
-        : s === "REVERTED" || s === "OMITIDO"
+        : s === "REVERTED" || s === "OMITIDO" || s === "NO_CHANGES"
           ? "bg-slate-400"
           : "bg-red-400";
 
   const label =
-    s === "VERIFIED" ? "VERIFICADO" : s === "REVERTED" ? "REVERTIDO" : s === "PARTIAL" ? "PARCIAL" : s;
+    s === "VERIFIED"
+      ? "VERIFICADO"
+      : s === "REVERTED"
+        ? "REVERTIDO"
+        : s === "PARTIAL"
+          ? "PARCIAL"
+          : s === "NO_CHANGES"
+            ? "SIN CAMBIOS"
+            : s;
 
   return (
     <span
@@ -61,6 +69,20 @@ export function StatusPill({
   );
 }
 
+/** Human wording for the gate's skip reasons; an unknown reason shows raw. */
+const GATE_SKIP_REASONS: Record<string, string> = {
+  "sin-tsconfig": "el proyecto no tiene tsconfig.json",
+  "sin-typescript-instalado": "el proyecto no tiene TypeScript instalado",
+};
+
+/** Why a patch could not be tested in a worktree first. */
+const ISOLATION_SKIP_REASONS: Record<string, string> = {
+  "sin-git": "el proyecto no es un repo git, así que el parche se escribió directo",
+  "worktree-fallo": "no se pudo preparar el worktree; el parche se escribió directo",
+  "dependencias-fallaron": "el worktree no pudo instalar dependencias; el parche se escribió directo",
+  "sin-compilador": "el proyecto no tiene tsconfig o TypeScript, así que no hubo veredicto",
+};
+
 export function UnifiedDiffViewer({
   filePath,
   beforeContent,
@@ -68,6 +90,8 @@ export function UnifiedDiffViewer({
   linesAdded,
   linesRemoved,
   explanation,
+  gate,
+  isolation,
 }: {
   filePath: string;
   beforeContent: string;
@@ -75,6 +99,19 @@ export function UnifiedDiffViewer({
   linesAdded: number;
   linesRemoved: number;
   explanation?: string;
+  /**
+   * Compile gate verdict for this patch. `skipped` means the project could not
+   * be compiled (no tsconfig, no local TypeScript); `preexisting` means it did
+   * not compile before either, but this patch added no new error. Neither must
+   * ever read as a pass.
+   */
+  gate?: { status: "ok" | "preexisting" | "skipped"; reason?: string; durationMs?: number };
+  /**
+   * Where the patch was tested before reaching the project. `none` means it was
+   * written to the real folder first: saying it silently would imply a
+   * guarantee the project cannot give without a repository.
+   */
+  isolation?: { kind: "worktree" | "none"; reason?: string };
 }) {
   const diff = React.useMemo(
     () => computeSimpleDiff(beforeContent, afterContent),
@@ -107,6 +144,40 @@ export function UnifiedDiffViewer({
       {explanation && (
         <p className="border-b border-[#1A202E] bg-[#0D1017] px-3.5 py-2 text-xs text-slate-300 leading-relaxed">
           {explanation}
+        </p>
+      )}
+      {gate && (
+        <p className="flex items-center gap-1.5 border-b border-[#1A202E] bg-[#0D1017] px-3.5 py-1.5 font-mono text-[10px] tracking-tight">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${gate.status === "ok" ? "bg-emerald-400" : "bg-amber-400"}`}
+          />
+          {gate.status === "ok" ? (
+            <span className="text-emerald-300">
+              compilación OK{typeof gate.durationMs === "number" ? ` · ${(gate.durationMs / 1000).toFixed(1)}s` : ""}
+            </span>
+          ) : gate.status === "preexisting" ? (
+            <span className="text-amber-300">
+              no agrega errores de compilación · el proyecto ya no compilaba
+            </span>
+          ) : (
+            <span className="text-amber-300">
+              sin compilar: {GATE_SKIP_REASONS[gate.reason ?? ""] ?? gate.reason ?? "no verificable"}
+            </span>
+          )}
+        </p>
+      )}
+      {isolation && (
+        <p className="flex items-center gap-1.5 border-b border-[#1A202E] bg-[#0D1017] px-3.5 py-1.5 font-mono text-[10px] tracking-tight">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${isolation.kind === "worktree" ? "bg-emerald-400" : "bg-slate-500"}`}
+          />
+          {isolation.kind === "worktree" ? (
+            <span className="text-emerald-300">probado en un worktree antes de tocar el proyecto</span>
+          ) : (
+            <span className="text-slate-400">
+              sin aislamiento: {ISOLATION_SKIP_REASONS[isolation.reason ?? ""] ?? isolation.reason ?? "no verificable"}
+            </span>
+          )}
         </p>
       )}
       <div className="overflow-x-auto py-1 font-mono text-[12px] leading-[1.6]">

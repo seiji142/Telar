@@ -34,6 +34,14 @@ Guard de rama (ver `.ai/rules.md` §10): al empezar, declarar
 `git rev-parse --show-toplevel` y `git branch --show-current`; en la carpeta
 principal, `git_ver_estado` antes de **cada** commit.
 
+**`session_move` no mueve al MCP git_publisher.** El server resuelve el repo
+desde su propio cwd, que puede ser el worktree anterior: pasó el 2026-12-11 —
+`git_crear_rama` después de `session_move` creó la rama en el worktree vecino y
+dejó la sesión detached. Después de crear la rama, `git_ver_ramas` muestra en
+qué carpeta quedó cada una (`(ruta)` al lado): si no es la tuya, se corrige con
+`git -C <otro-worktree> checkout <su-rama>` y `git checkout <la-tuya>` desde el
+tuyo, antes de commitear.
+
 Al cerrar la tarea, el worktree se borra con `git_worktree_eliminar`
 (MCP git_publisher): rehúsa por defecto (árbol sucio / carpeta no vacía). No
 borrar a mano con `Remove-Item`/`rm`.
@@ -51,6 +59,34 @@ Cada worktree necesita su propio `.env.local` (está en `.gitignore`): sin
 `session_move`. Si no, su cwd vive dentro del worktree y el borrado en Windows
 choca con un proceso vivo: la propia tool lo documenta (hace evict de los
 hijos que tienen cwd adentro). El orden es: merge → `session_move` → borrar.
+
+## Entornos: desarrollo y test
+
+Dos entornos, dos propósitos, cero solapamiento de puertos:
+
+| | Desarrollo | Test |
+|---|---|---|
+| Comando | `.\scripts\qa-env.ps1` | `.\scripts\qa-test.ps1` |
+| Qué sirve | el checkout donde lo corrés (`next start`) | una revisión fija de `C:\dev\qa-test\app` (`develop` o `-Ref`) |
+| URL | `http://127.0.0.1:3110` | `http://127.0.0.1:3300` |
+| Base | `app_db` en `:5432` (cluster del checkout) | `app_db_test` en `:5433` (cluster propio) |
+| Proyectos | lo que mapees | `qa/projects.json` de la revisión desplegada |
+
+Reglas:
+
+- **La app no se levanta a mano.** Un `next start` manual compitió con el
+  entorno real el 2026-12-11 y la URL sirvió un build viejo de otro checkout
+  mientras el cambio se medía en un worktree. Se usa `qa-env.ps1` (desarrollo)
+  o `qa-test.ps1` (test).
+- `qa-test.ps1` imprime `sirviendo <ref>@<sha>`: si algo se rompe, sabés qué
+  revisión estabas mirando.
+- `-Stop` baja solo los PIDs que anotó el script; nunca se mata por puerto.
+- `-Prune` borra los proyectos cuya carpeta ya no existe (los `C:\dev\wt\*`
+  efímeros, y las filas zombi del seed). Sin `-Prune` no se borra nada.
+- Un target del catálogo con `ephemeral: true` ausente es un aviso; uno estable
+  ausente aborta el deploy antes de mapear.
+- Las funciones compartidas (puertos, estado, health) viven en
+  `scripts/qa-lib.ps1`; si arreglás un bug ahí, arregla los dos entornos.
 
 ## Clasificacion del cambio: ODD por defecto, SDD cuando se dispara
 
