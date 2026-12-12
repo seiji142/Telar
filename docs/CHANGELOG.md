@@ -29,8 +29,16 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-12 | "Corrida exitosa" no es "el flujo quedó OK": un parche que arregla una métrica de auditoría con el flujo en ADVERTENCIA es `partial`, no `failed`. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo): compilá el proyecto **después** de copiar y revertí si el parche agregó un error. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | Dos corridas que comparten un sandbox se pisan: la segunda resetea y la primera compila sin su parche. Candado por proyecto. | GENERAL | `.ai/context.md` |
+| 2026-12-12 | Una evidencia servida desde un archivo vivo deja de ser evidencia: la próxima corrida lo pisa. Si el panel dice "esto pasó en esta corrida", la imagen se congela al cerrarla. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-12 — La captura "después" pertenece a la corrida que la produjo
+
+- **Cambió:** cada reparación genera un id de captura y congela su par antes/después (`inicio-reparacion-<id>`, `fin-reparacion-<id>`) para mobile y desktop; las URLs del historial llevan `?repair=<id>` y la ruta de snapshots sirve esa copia, con el archivo vivo de respaldo. El route pasa a ser dueño de esas URLs: el agente las seteaba apuntando al vivo y anulaba el congelado.
+- **Por qué:** el panel servía ambas imágenes del archivo vivo, así que cualquier mapeo posterior las pisaba: el historial mostraba una página que nadie reparó. Medido en el run 16: la pareja en pantalla se había capturado cinco minutos después y tenía 0 píxeles distintos en el botón parcheado.
+- **Medido:** run 17 sobre el demo: zona del botón con 2237 de 19200 píxeles distintos entre las capturas congeladas; tras mapear **con el demo revertido al defecto**, el archivo vivo cambió (`bc3faa9b` → `efbed340`) y la URL del run quedó idéntica (`bc3faa9b`). Run 18 repitió la medición con el código final (2237/19200 px) y un mapeo durante la reparación respondió 409. Suite 216/216. Auditoría rol 3: aprueba sin bloqueantes (21 GETs hostiles sin traversal, sin cruce entre flujos); cuatro de sus siete menores cerrados (URL solo si la copia existe, nombre de descarga real, `path.basename` del códigoo, diff medido sobre el sintético) y un mapeo ya no puede correr durante una reparación (409).
+- **REPLAN:** spec `docs/specs/captura-despues-reparacion.md` implementado. Queda como deuda el recorte del offender para hallazgos de auditoría (hoy solo existe para probes) y la limpieza de capturas viejas.
 
 ### 2026-12-12 — El parche se prueba en un worktree antes de tocar el proyecto
 

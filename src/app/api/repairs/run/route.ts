@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { copyFile, readdir } from "node:fs/promises";
+import { access, copyFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { db } from "@/db";
@@ -7,7 +7,7 @@ import { projectFiles, projects, qaFlows, repairRuns } from "@/db/schema";
 import { estimateTokens, extractStableSelectors, isFixtureProject } from "@/lib/mapper-engine";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { writeProjectFile } from "@/lib/project-writer";
-import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
+import { findingFileName, findingsDirectory, repairCaptureFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
 import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
@@ -83,17 +83,25 @@ export async function POST(request: Request) {
       .from(projectFiles)
       .where(eq(projectFiles.projectId, project.id));
 
-    // Verification rewrites the "antes" capture with the patched page. Keep a
-    // copy of the pre-repair frame so the evidence pair keeps its meaning.
+    // Verification rewrites both frames of the flow, and any later mapping does
+    // it again. The run's evidence is frozen under a capture id of its own, so
+    // the history never shows a page somebody else captured.
     const screens = screensDirectory(project.id);
-    const beforeFile = path.join(screens, screenFileName(flow.code, "inicio", "mobile"));
-    const preservedBefore = path.join(screens, `${flow.code.toLowerCase()}-inicio-reparacion.png`);
+    const captureId = Date.now().toString(36);
+    const viewports = ["mobile", "desktop"] as const;
+    const livePath = (phase: "inicio" | "fin", viewport: (typeof viewports)[number]) =>
+      path.join(screens, screenFileName(flow.code, phase, viewport));
+    const frozenPath = (phase: "inicio" | "fin", viewport: (typeof viewports)[number]) =>
+      path.join(screens, repairCaptureFileName(flow.code, captureId, phase, viewport));
+
     let preserved = false;
-    try {
-      await copyFile(beforeFile, preservedBefore);
-      preserved = true;
-    } catch {
-      preserved = false;
+    for (const viewport of viewports) {
+      try {
+        await copyFile(livePath("inicio", viewport), frozenPath("inicio", viewport));
+        preserved = true;
+      } catch {
+        // No frame yet (the flow was never run): the fallback serves the live one.
+      }
     }
 
     // Same rule for the per-finding crops: what the page looked like before the
@@ -306,17 +314,44 @@ export async function POST(request: Request) {
       evidenceTargets,
     });
 
+    // Putting the pre-repair frame back keeps the live pair meaning "the flow as
+    // it was" while the run's own copy stays frozen.
     if (preserved) {
-      try {
-        await copyFile(preservedBefore, beforeFile);
-      } catch (error) {
-        console.error("No se pudo restaurar la captura previa a la reparación:", error);
+      for (const viewport of viewports) {
+        try {
+          await copyFile(frozenPath("inicio", viewport), livePath("inicio", viewport));
+        } catch {
+          // A viewport that had no frame has nothing to restore.
+        }
       }
     }
 
     // The final verification just wrote the fresh frame over the current one.
     // Keep it as `despues` before any other run can overwrite it.
     await copyFindingPhase(project.id, flow.code, "despues");
+    // And freeze the page frame too: this is what the patch produced, and it is
+    // the only honest "después" for this run.
+    for (const viewport of viewports) {
+      try {
+        await copyFile(livePath("fin", viewport), frozenPath("fin", viewport));
+      } catch {
+        // The verification may have covered only one viewport; the other falls
+        // back to the live frame.
+      }
+    }
+
+    // Claim the frozen pair only for the frames that really exist. A run with no
+    // pre-repair frame must not dress the live (post-patch) one as its "antes".
+    const frozenExists = async (phase: "inicio" | "fin") => {
+      try {
+        await access(frozenPath(phase, "mobile"));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const beforeFrozen = await frozenExists("inicio");
+    const afterFrozen = await frozenExists("fin");
     // A resolved finding disappears from the steps, but its frame was asked for
     // explicitly: the pair is only claimed for the files that really exist.
     const afterFiles = await listFindingFiles(project.id, flow.code, "despues");
@@ -384,19 +419,26 @@ export async function POST(request: Request) {
         patches,
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
-        beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,
+        // The URLs are built here, not taken from the agent: its versions point
+        // at the live files, which the next mapping overwrites. This run's pair
+        // is frozen under `captureId` — and only claimed when the frozen file is
+        // really there. Otherwise the panel would show the live frame, which is
+        // the next mapping's page dressed as this run's evidence.
+        beforeSnapshotUrl: beforeFrozen
+          ? `/api/snapshots/${flow.id}/before.png?repair=${captureId}`
+          : null,
         // A partial fix still produced an after frame: the verdict is about the
         // whole flow, the frame is evidence about this patch. Hiding it because
         // the flow stayed ADVERTENCIA left the repair panel with "pendiente".
         afterSnapshotUrl:
-          repairStatus !== "failed" && verified.engine === "playwright"
-            ? result.afterSnapshotUrl ?? `/api/snapshots/${flow.id}/after.png`
+          repairStatus !== "failed" && verified.engine === "playwright" && afterFrozen
+            ? `/api/snapshots/${flow.id}/after.png?repair=${captureId}`
             : null,
+        // The measured frame difference wins over the agent's synthetic one: the
+        // pair on screen is the real one, so the number next to it must be too.
         pixelDiffPercent:
           repairStatus !== "failed" && verified.engine === "playwright"
-            ? // The agent skips the synthetic diff on a real run; the final
-              // verification already measured the frame difference.
-              result.pixelDiffPercent ?? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? null
+            ? verified.diagnostics.visualEvidence?.pixelDiffPercent ?? result.pixelDiffPercent ?? null
             : null,
       })
       .returning();
