@@ -10,6 +10,9 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
+import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import { promotePatch } from "@/lib/repair-promote";
+import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -32,6 +35,7 @@ const runRepairSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  let lockedProjectId: number | null = null;
   try {
     const raw = await request.json();
     const parsed = runRepairSchema.safeParse(raw);
@@ -63,6 +67,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
 
+    // Two runs of the same project share one sandbox, and the second one resets
+    // it: the first would compile a tree without its own patch. Refusing here is
+    // the honest answer; the panel can retry when the other run ends.
+    if (!beginRepair(project.id)) {
+      return NextResponse.json(
+        { error: "Ya hay una reparación en curso para este proyecto. Esperá a que termine." },
+        { status: 409 }
+      );
+    }
+    lockedProjectId = project.id;
+
     const files = await db
       .select()
       .from(projectFiles)
@@ -90,12 +105,56 @@ export async function POST(request: Request) {
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
+    // The patch is tested first in a worktree of the project, outside its
+    // folder. Without a repo there is no isolation: it behaves as before and the
+    // verdict says so, instead of promising a guarantee it cannot keep.
+    const sandbox = await ensureSandbox({
+      projectRoot: project.rootPath,
+      sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
+    });
+    let isolated = isolationActive(sandbox);
+    if (isolated) {
+      const involved = new Set(flow.involvedFiles);
+      await seedSandbox(
+        sandbox,
+        files.filter((file) => involved.has(file.filePath)).map((file) => ({ filePath: file.filePath, content: file.content }))
+      );
+    }
+    // Patch, baseline and gate must all speak about the same tree.
+    let buildRoot = isolated ? sandbox.root : project.rootPath;
+
     // Baseline: compiling before the first patch separates "this patch broke
     // the build" from "the project already did not compile". Without it every
     // patch on a broken project would be rejected and the feature would look
     // like a regression of the repair agent.
-    const baselineGate = await typecheckProject({ rootPath: project.rootPath });
+    let baselineGate = await typecheckProject({ rootPath: buildRoot });
+
+    // No compiler means no judge: a patch inside an isolated tree could never
+    // earn its way out, so it would be silently discarded while the run says it
+    // was applied. Isolation without a verdict is theater: write to the project
+    // as before and let the badge say nothing was compiled.
+    if (isolated && baselineGate.status === "skipped") {
+      isolated = false;
+      buildRoot = project.rootPath;
+      baselineGate = await typecheckProject({ rootPath: buildRoot });
+    }
+
+    // A sandbox whose dependencies failed also cannot compile anything: saying
+    // `skipped` there would hide why. The badge carries the real reason.
+    const isolation = isolated
+      ? { kind: "worktree" as const }
+      : { kind: "none" as const, reason: sandbox.reason ?? "sin-compilador" };
     const baselineKeys = new Set((baselineGate.errors ?? []).map(diagnosticKey));
+
+    /**
+     * Where the patch lives while the gate judges it: the sandbox when there is
+     * one, the project folder otherwise (the pre-isolation behaviour). The real
+     * folder only receives bytes the compiler approved, or a revert.
+     */
+    const stagePatch = async (filePath: string, content: string) => {
+      if (isolated) await writeInSandbox(sandbox, filePath, content);
+      else await writeProjectFile(project.rootPath, filePath, content);
+    };
 
     const result = await runSurgicalRepair({
       project,
@@ -104,28 +163,20 @@ export async function POST(request: Request) {
       model,
       groqApiKey,
       hooks: {
-        // The repair is real: the patch lands in the project folder so the
-        // running app serves it, and rollback restores it from the same record.
-        applyPatchToDisk: async ({ filePath, content }) => {
-          await writeProjectFile(project.rootPath, filePath, content);
-        },
+        // The patch lands in the sandbox first; the project folder only sees it
+        // after the compile gate approves it (see `gatePatch`).
+        applyPatchToDisk: ({ filePath, content }) => stagePatch(filePath, content),
         // `next dev` serves a file with a type error, so the flow alone cannot
         // tell a repair from a repo that no longer builds. The compiler verdict
         // travels with the patch and, when it fails, back to the model.
-        gatePatch: async () => {
-          if (baselineGate.status === "skipped") {
-            return {
-              ok: true,
-              status: "skipped",
-              reason: baselineGate.reason ?? "no-verificable",
-              durationMs: 0,
-            };
-          }
-          const gate = await typecheckProject({ rootPath: project.rootPath });
-          if (gate.status === "ok") {
-            return { ok: true, status: "ok", durationMs: gate.durationMs };
-          }
+        gatePatch: async ({ filePath, content, before }) => {
+          const gate = await typecheckProject({ rootPath: buildRoot });
           if (gate.status === "skipped") {
+            // The compiler stopped answering (tsconfig or TypeScript vanished
+            // between the baseline and now). There is no judge to earn a
+            // promotion, and discarding the patch would read as success: it is
+            // written to the project and the badge says it was not compiled.
+            if (isolated) await writeProjectFile(project.rootPath, filePath, content);
             return {
               ok: true,
               status: "skipped",
@@ -137,9 +188,50 @@ export async function POST(request: Request) {
           // already uncompilable gets the repair it asked for, and the badge
           // says the truth about it.
           const introduced = introducedDiagnostics(gate.errors, baselineKeys);
-          if (introduced.length === 0 && baselineGate.status === "failed") {
-            return { ok: true, status: "preexisting", durationMs: gate.durationMs };
+          const accepted =
+            gate.status === "ok" || (introduced.length === 0 && baselineGate.status === "failed");
+
+          if (accepted) {
+            // The patch earned its way out of the sandbox: now the project gets
+            // it, and the real tree has the last word. It can hold local changes
+            // and its own node_modules, so a patch that compiled there can still
+            // break the build here (spec D3, the direction that matters).
+            const outcome = isolated
+              ? await promotePatch({
+                  projectRoot: project.rootPath,
+                  filePath,
+                  content,
+                  before,
+                  compile: (rootPath) => typecheckProject({ rootPath }),
+                  write: async (target, bytes) => {
+                    await writeProjectFile(project.rootPath, target, bytes);
+                  },
+                  diagnosticKey,
+                })
+              : { promoted: true, verified: false, errors: undefined, durationMs: 0 };
+
+            if (!outcome.promoted) {
+              // Back in the sandbox too, so the next attempt compiles a clean tree.
+              if (isolated) await stagePatch(filePath, before);
+              return {
+                ok: false,
+                status: "failed",
+                reason: "errores-en-el-proyecto",
+                errors: outcome.errors,
+                durationMs: gate.durationMs + outcome.durationMs,
+              };
+            }
+
+            return {
+              ok: true,
+              status: gate.status === "ok" ? "ok" : "preexisting",
+              durationMs: gate.durationMs + outcome.durationMs,
+            };
           }
+
+          // Rejected: the tree goes back to the previous bytes so the next
+          // attempt compiles against a clean state.
+          await stagePatch(filePath, before);
           return {
             ok: false,
             status: "failed",
@@ -169,6 +261,10 @@ export async function POST(request: Request) {
         // read the steps from before the repair.
       },
     });
+
+    // Every patch carries where it was tested before reaching the project:
+    // a worktree when the project has a repo, `none` when it does not.
+    const patches = result.patches.map((patch) => ({ ...patch, isolation }));
 
     // Persist any surgical patches directly into project_files
     for (const upd of result.updatedFiles) {
@@ -258,12 +354,14 @@ export async function POST(request: Request) {
     // A patch that fixed some findings while others remain is not a failure:
     // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
-    const repairStatus =
-      verified.status === "OK" && result.patches.length > 0
-        ? "verified"
-        : result.patches.length > 0 && resolvedTargets > 0
-          ? "partial"
-          : "failed";
+    const repairStatus = repairStatusFor({
+      flowStatus: verified.status,
+      patches: patches.length,
+      resolvedFindings: resolvedTargets,
+      failingChecksBefore: failingChecks(flow.diagnostics),
+      failingChecksAfter: failingChecks(verified.diagnostics),
+      checksMeasured: verified.engine === "playwright",
+    });
     const [savedRun] = await db
       .insert(repairRuns)
       .values({
@@ -283,7 +381,7 @@ export async function POST(request: Request) {
         durationMs: result.durationMs,
         summary: result.summary,
         toolCalls: result.toolCalls,
-        patches: result.patches,
+        patches,
         verifiedBefore: result.verifiedBefore,
         verifiedAfter: verified.status,
         beforeSnapshotUrl: result.beforeSnapshotUrl ?? `/api/snapshots/${flow.id}/before.png`,
@@ -341,6 +439,8 @@ export async function POST(request: Request) {
       { error: "Error ejecutando el agente reparador de Capa 3." },
       { status: 500 }
     );
+  } finally {
+    if (lockedProjectId !== null) endRepair(lockedProjectId);
   }
 }
 
