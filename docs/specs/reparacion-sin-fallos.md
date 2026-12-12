@@ -98,6 +98,21 @@ parches sigue siendo `failed`: ahí el modelo no logró cerrar lo que había.
 - **`my-review`:** que el filtro no tape un error real y que el estado nuevo no
   se use para disfrazar un fallo.
 
+### Medido el 2026-12-12
+
+| Paso | Resultado |
+|---|---|
+| Mapeo del demo con el filtro | FLW-01..04 en **OK**, `consoleErrors` 0 en los cuatro |
+| Notas del motor | `6 / 6 / 8 / 6 mensaje(s) del servidor de desarrollo (HMR) ignorados` |
+| Flujo con excepción real y sin blancos (FLW-04, `runtime_js`) | botón **"Sin fallos por reparar"**, `disabled`, con el motivo en el `title` |
+| Corrida por API sobre ese flujo | `no_changes`, 0 parches, 2.655 tokens |
+| Suite | 219/219 |
+
+Hallazgo lateral: en `next dev`, el overlay de Next intercepta `console.error`
+de la app, así que un error lanzado con `console.error` desde un componente
+**no llega al CDP**; una excepción real (`pageerror`) sí. Se usó una excepción
+inline para la prueba.
+
 ## 7. Criterio de aceptación
 
 Tras mapear, el home del demo queda OK y el botón de un flujo sin hallazgos está
@@ -111,6 +126,9 @@ humano en el panel antes del PR.
   Filtrar por lista blanca de endpoints y contarlo, no esconderlo.
 - Fix aplicado [GENERAL]: "no hay nada que hacer" necesita su propio estado; usar
   `failed` para eso culpa al agente y gasta tokens en una tarea imposible.
+- Fix aplicado [LOCAL]: en `next dev` el overlay intercepta `console.error` de la
+  app y no llega al CDP; para probar el camino de error hay que lanzar una
+  excepción real (`pageerror`), no un log.
 - Qué sección de este spec cambia por el fix: §6 (mediciones) y §8.
 - Test anti-regresión que lo cubre: `tests/flow-status.test.ts` y
   `tests/repair-status.test.ts`.
