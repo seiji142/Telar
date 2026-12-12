@@ -11,6 +11,7 @@ import { findingFileName, findingsDirectory, screenFileName, screensDirectory } 
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
 import { ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
@@ -307,12 +308,13 @@ export async function POST(request: Request) {
     // A patch that fixed some findings while others remain is not a failure:
     // the flow-level verdict stays ADVERTENCIA, so the run needs its own word.
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
-    const repairStatus =
-      verified.status === "OK" && patches.length > 0
-        ? "verified"
-        : patches.length > 0 && resolvedTargets > 0
-          ? "partial"
-          : "failed";
+    const repairStatus = repairStatusFor({
+      flowStatus: verified.status,
+      patches: patches.length,
+      resolvedFindings: resolvedTargets,
+      failingChecksBefore: failingChecks(flow.diagnostics),
+      failingChecksAfter: failingChecks(verified.diagnostics),
+    });
     const [savedRun] = await db
       .insert(repairRuns)
       .values({

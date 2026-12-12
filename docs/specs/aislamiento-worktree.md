@@ -68,9 +68,13 @@ nadie que lo restaure.
 - `src/app/api/repairs/run/route.ts`: el hook `applyPatchToDisk` escribe en el
   sandbox; `gatePatch` compila el sandbox; al aprobar, se promueve el archivo.
 - `src/lib/repair-agent.ts`: no cambia su contrato; sigue llamando al hook.
-- `src/db/schema.ts`: `RepairPatch.isolation?: "worktree" | "none"`.
+- `src/db/schema.ts`: `RepairPatch.isolation?: { kind, reason? }`.
+- `src/lib/repair-status.ts` (nuevo): el veredicto de la corrida
+  (`verified | partial | failed`) mira hallazgos resueltos **y** checks de
+  auditoría que dejaron de fallar.
 - `src/components/StatusPill.tsx`: muestra el aislamiento junto al veredicto del
-  gate.
+  gate (verde cuando el parche se probó en un worktree, gris con el motivo
+  cuando no).
 
 ## 4. Stack y dependencias
 
@@ -179,7 +183,23 @@ se desactiva: se escribe en el proyecto como en D5 y el badge lo dice
   | **Hash del archivo real antes/después** | **idéntico** (`1 + 1` intacto) |
   | Archivo en el sandbox | con el parche roto |
 
-- Suite completa: 193/193. `typecheck` y `build` limpios, `lint` 0 errores.
+- Suite completa: 200/200. `typecheck` y `build` limpios, `lint` 0 errores.
+
+- **Corrida real en el entorno de test** (`QA · demo shop`, defecto plantado de
+  16×16 que viola WCAG 2.5.8, `FLW-03 /checkout`):
+
+  | Paso | Resultado |
+  |---|---|
+  | Hallazgo medido antes | `target-size: 1 elementos < 24px` |
+  | `ensureSandbox` | `kind: "worktree"`, TypeScript presente tras el install |
+  | Parche del modelo | `src/app/globals.css`, gate `ok` **dentro del worktree** |
+  | `isolation` en el parche | `worktree` |
+  | **Hash del CSS real antes/después** | **distinto** (se promovió al compilar) |
+  | Re-medición del flujo | `target-size: pass=True` |
+
+  La corrida anterior, sin `--include=dev`, había caído a
+  `isolation=none/sin-compilador`: el sandbox no tenía compilador y el parche se
+  escribió directo. Es la diferencia que el badge muestra, y por eso se mide.
 
 ## 7. Criterio de aceptación
 
@@ -223,5 +243,14 @@ se verifica como hoy. Un proyecto sin git se comporta como antes y el panel dice
 - Fix aplicado [LOCAL]: un worktree reutilizado se queda en el commit con el que
   nació; el veredicto juzgaba el árbol de ayer. El reuso ahora hace
   `checkout -f --detach` al `HEAD` del proyecto, con test real de git.
+- Fix aplicado [LOCAL]: `npm ci` bajo `NODE_ENV=production` no instala
+  devDependencies, así que el sandbox quedaba sin TypeScript y el aislamiento se
+  apagaba solo. Ahora el install lleva `--include=dev` y las flags forman parte
+  del marcador: cambiarlas fuerza reinstalar.
+- Fix aplicado [LOCAL]: "corrida exitosa" no es "el flujo quedó OK". Un parche
+  que arregló una métrica de auditoría (target de 16→24px) con el flujo aún en
+  ADVERTENCIA por ruido de consola se reportaba `failed`, contradiciendo la
+  pantalla. El veredicto vive en `repair-status.ts` y compara checks fallidos
+  antes/después (`partial` cuando bajó, aunque el flujo siga en advertencia).
 - Qué sección de este spec cambia por el fix: §3, §4, §5 (D1, D6), §6 y §8.
 - Test anti-regresión que lo cubre: `tests/repair-sandbox.test.ts` completo.
