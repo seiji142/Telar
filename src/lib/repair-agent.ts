@@ -26,6 +26,7 @@ import {
   type GroqAccount,
 } from "@/lib/groq-window";
 import { classifyBatch, escalate, externalProviderEnabled, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
+import { locatePatchBlock } from "@/lib/patch-match";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 import type { TargetOrigin } from "@/lib/repair-routing";
 
@@ -768,17 +769,19 @@ export async function runSurgicalRepair(params: {
               const replace = String(args.replace || "");
               const explanation = String(args.explanation || "Parche quirúrgico aplicado por Groq.");
               const found = workingFiles.find((f) => f.filePath === fp && allowedSet.has(f.filePath));
+              const match = found ? locatePatchBlock(found.content, search, replace) : null;
               if (!found) {
                 rejected += 1;
                 toolOutput = JSON.stringify({ ok: false, error: "Archivo no permitido." });
                 resultSummary = `Error: ${fp} no está en archivos involucrados`;
-              } else if (!search || !found.content.includes(search)) {
+              } else if (!match) {
                 rejected += 1;
                 toolOutput = JSON.stringify({ ok: false, error: "El bloque search no coincide exactamente." });
                 resultSummary = `Sin coincidencia exacta en ${fp}`;
               } else {
                 const before = found.content;
-                const after = before.replace(search, replace);
+                const after =
+                  before.slice(0, match.index) + match.replacement + before.slice(match.index + match.length);
                 const diff = computeSimpleDiff(before, after);
 
                 // Write first: the browser verifies the real file, so a patch
