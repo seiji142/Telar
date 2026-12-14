@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import type {
   AxeViolation,
   ConsoleEvent,
@@ -48,6 +48,7 @@ import {
 } from "@/lib/discovery/evidence";
 import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { firstStackFrame } from "@/lib/console-targets";
+import { pickCssOrigin, type CssRuleOrigin, type MatchedCssRule } from "@/lib/css-origin";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -162,6 +163,8 @@ interface ViewportRun {
   tapTargetViolations: number;
   /** The elements behind the count, so a repair has something to aim at. */
   tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
+  /** The matched CSS rule that explains a resting overflow, when CDP resolves it to a project file. */
+  cssOrigin: CssRuleOrigin | null;
   /** Images that finished loading with zero natural width: a broken asset. */
   brokenImages: number;
   brokenImageOffenders: Array<{ selector: string; src: string }>;
@@ -617,6 +620,12 @@ async function runViewport(
   afterPath = await capture(page, screens, input.flow.code, "fin", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
+  // The matched CSS rule is better evidence than a text search: ask the
+  // browser which rules actually apply to the overflowing element.
+  const cssOrigin =
+    geometry.overflowPx > 0 && geometry.offender
+      ? await locateCssOrigin(context, page, geometry.offender.selector, input.files)
+      : null;
 
   let axe: AxeViolation[] = [];
   try {
@@ -662,6 +671,7 @@ async function runViewport(
     offender: geometry.offender,
     tapTargetViolations: geometry.tapTargetViolations,
     tapTargetOffenders: geometry.tapTargetOffenders,
+    cssOrigin,
     brokenImages: geometry.brokenImages,
     brokenImageOffenders: geometry.brokenImageOffenders,
     minInputFontPx: geometry.minInputFontPx,
@@ -938,6 +948,65 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
   );
 }
 
+interface CdpStyleSheetHeader {
+  styleSheetId: string;
+  sourceURL?: string;
+}
+
+interface CdpMatchedRule {
+  rule?: {
+    selectorList?: { text?: string };
+    styleSheetId?: string;
+    style?: { range?: { startLine?: number }; cssProperties?: Array<{ name?: string }> };
+  };
+}
+
+/**
+ * Asks the browser which CSS rules matched the overflowing element and resolves
+ * their stylesheets to the audited project. Returns null when nothing maps to a
+ * project file (a compiled chunk names no source); the heuristic lookup stays
+ * as the fallback.
+ */
+async function locateCssOrigin(
+  context: BrowserContext,
+  page: Page,
+  selector: string,
+  files: Array<{ filePath: string; content: string }>
+): Promise<CssRuleOrigin | null> {
+  if (!selector) return null;
+  let session: Awaited<ReturnType<BrowserContext["newCDPSession"]>> | null = null;
+  try {
+    session = await context.newCDPSession(page);
+    const sheets: Record<string, string> = {};
+    session.on("CSS.styleSheetAdded", (event: { header?: CdpStyleSheetHeader }) => {
+      const header = event.header;
+      if (header?.styleSheetId) sheets[header.styleSheetId] = header.sourceURL ?? "";
+    });
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await session.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector,
+    });
+    if (!nodeId) return null;
+    const { matchedCSSRules } = await session.send("CSS.getMatchedStylesForNode", { nodeId });
+    const rules: MatchedCssRule[] = ((matchedCSSRules ?? []) as CdpMatchedRule[]).map((matched) => ({
+      selectorText: matched.rule?.selectorList?.text ?? "",
+      properties: (matched.rule?.style?.cssProperties ?? [])
+        .map((property) => String(property.name ?? "").toLowerCase())
+        .filter(Boolean),
+      styleSheetId: matched.rule?.styleSheetId,
+      startLine: matched.rule?.style?.range?.startLine,
+    }));
+    return pickCssOrigin(rules, sheets, files);
+  } catch {
+    return null;
+  } finally {
+    await session?.detach().catch(() => undefined);
+  }
+}
+
 export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<PlaywrightRunResult> {
   const resolution = resolveBrowser();
   if (!resolution) {
@@ -1049,7 +1118,10 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
       : null);
 
-  const layoutRoot = findLayoutRoot(input.files, offender);
+  // The browser's matched rule (CDP) wins over the text search when it resolves
+  // to a project file; the heuristic stays as the fallback for compiled chunks.
+  const cdpOrigin = stepIsSource ? null : mobile.cssOrigin ?? desktop.cssOrigin;
+  const layoutRoot = cdpOrigin ?? findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
 
   const overflowViewportWidth =
