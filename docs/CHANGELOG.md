@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — La evidencia visual alcanza a los hallazgos de auditoría
+
+- **Cambió:** `evidenceTargetsFromAudit` arma un blanco de captura por tap target (`tap-<selector>`) y por violación axe (`axe-<regla>-<selector>`), con su viewport (`both` se fotografía en los dos); el runner las suma a las capturas del mapeo y de la verificación, y `auditEvidenceFrom` empareja el antes/después contra las listas medidas: ausente en el después = resuelto. El snapshot sirve el recorte con el mismo `?step=&viewport=`.
+- **Por qué:** deuda declarada en el replan: el recorte del offender existía solo para probes, así que un tap target chico o una violación axe no tenían foto propia antes/después.
+- **Medido:** 272/272 tests (1 skip esperado de Windows sin permiso para symlinks de archivo), `tsc` limpio, lint 0 errores, build OK. `both` produce dos blancos (desktop y mobile) y un blanco de probe no se cuela en la evidencia de auditoría.
+- **REPLAN:** queda como deuda: interruptor por proyecto del proveedor externo (necesita columna), axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), error de consola real sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
 ### 2026-12-14 — Deuda saldada: chips honestos, guard de symlink y poda de worktrees
 
 - **Cambió:** los chips del historial muestran estado y hora (`✓`/`◐`/`✗`/`·`/`↺`) en vez de `FLW-XX ✓` para todo; `writeProjectFile` rechaza enlaces simbólicos y verifica que la ruta real del padre y del destino quede dentro del proyecto; borrar un proyecto desregistra su `git worktree` (`worktree remove --force` + `prune`) y borra `storage/worktrees/<id>` con reintentos, sin convertir un fallo de limpieza en 500.

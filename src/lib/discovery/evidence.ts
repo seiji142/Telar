@@ -6,7 +6,7 @@
  * simple: if a proposed change is visual, it has to be seen.
  */
 
-import type { DiscoveryReport, FindingEvidence, FlowStep } from "@/db/schema";
+import type { DiscoveryReport, FindingEvidence, FlowDiagnostics, FlowStep } from "@/db/schema";
 
 /** The region of the page a finding is about. */
 export interface EvidenceTarget {
@@ -79,6 +79,105 @@ export function mergeEvidenceTargets(...groups: Array<EvidenceTarget[] | undefin
     }
   }
   return [...merged.values()];
+}
+
+type AuditDiagnostics = Pick<FlowDiagnostics, "tapTargetOffenders" | "axeViolations"> | null | undefined;
+
+interface AuditFinding extends EvidenceTarget {
+  label: string;
+}
+
+/** `#list` -> `list`, `[data-testid="list"]` -> `data-testid-list`: safe in a file name. */
+function selectorSlug(selector: string): string {
+  const slug = selector
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return slug || "element";
+}
+
+/**
+ * Audit findings (a tap target too small, an axe rule on an element) are not
+ * probes: they have no step to borrow a frame from, so each one names its own
+ * crop. Every frame is keyed by the element it is about, which is what makes
+ * the before/after pair line up.
+ */
+function auditFindings(diagnostics: AuditDiagnostics): Map<string, AuditFinding> {
+  const found = new Map<string, AuditFinding>();
+  for (const tap of diagnostics?.tapTargetOffenders ?? []) {
+    if (!tap.selector) continue;
+    const stepId = `tap-${selectorSlug(tap.selector)}`;
+    const key = `${stepId}:mobile`;
+    if (found.has(key)) continue;
+    found.set(key, {
+      stepId,
+      viewport: "mobile",
+      selectors: [tap.selector],
+      label: `Tap target ${tap.selector} (${tap.widthPx}×${tap.heightPx}px)`,
+    });
+  }
+  for (const violation of diagnostics?.axeViolations ?? []) {
+    if (!violation.selector) continue;
+    const stepId = `axe-${selectorSlug(violation.ruleId)}-${selectorSlug(violation.selector)}`;
+    // `both` is reported as one row: each viewport still gets its own frame.
+    const viewports = violation.viewport === "both" ? (["desktop", "mobile"] as const) : [violation.viewport];
+    for (const viewport of viewports) {
+      const key = `${stepId}:${viewport}`;
+      if (found.has(key)) continue;
+      found.set(key, {
+        stepId,
+        viewport,
+        selectors: [violation.selector],
+        label: `axe ${violation.ruleId}: ${violation.description} (${violation.selector})`,
+      });
+    }
+  }
+  return found;
+}
+
+/** Audit findings as capture targets, so a repair photographs the same region. */
+export function evidenceTargetsFromAudit(diagnostics: AuditDiagnostics): EvidenceTarget[] {
+  return [...auditFindings(diagnostics).values()].map(({ stepId, viewport, selectors }) => ({
+    stepId,
+    viewport,
+    selectors,
+  }));
+}
+
+/**
+ * Pairs an audit finding with the same measurement after the patch: absent
+ * means resolved. A target that was not an audit finding before is ignored, so
+ * this can run over the same target list the probes use.
+ */
+export function auditEvidenceFrom(args: {
+  targets: EvidenceTarget[];
+  before: AuditDiagnostics;
+  after: AuditDiagnostics;
+  flowId: number;
+  afterCaptured?: (target: EvidenceTarget) => boolean;
+}): FindingEvidence[] {
+  const before = auditFindings(args.before);
+  const after = auditFindings(args.after);
+  const evidence: FindingEvidence[] = [];
+  for (const target of args.targets) {
+    const key = `${target.stepId}:${target.viewport}`;
+    const original = before.get(key);
+    if (!original) continue;
+    const stillThere = after.has(key);
+    const hasAfter = args.afterCaptured ? args.afterCaptured(target) : stillThere;
+    evidence.push({
+      stepId: target.stepId,
+      viewport: target.viewport,
+      label: original.label,
+      selector: original.selectors[0],
+      beforeUrl: findingEvidenceUrl(args.flowId, "before", target.stepId, target.viewport),
+      afterUrl: hasAfter ? findingEvidenceUrl(args.flowId, "after", target.stepId, target.viewport) : null,
+      beforeStatus: "ADVERTENCIA",
+      afterStatus: stillThere ? "ADVERTENCIA" : "absent",
+      resolved: !stillThere,
+    });
+  }
+  return evidence;
 }
 
 /** URL the panel asks for a finding's frame. */

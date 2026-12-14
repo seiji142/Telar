@@ -41,6 +41,7 @@ import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
 import {
+  evidenceTargetsFromAudit,
   evidenceTargetsFromSteps,
   mergeEvidenceTargets,
   type EvidenceTarget,
@@ -609,6 +610,10 @@ async function runViewport(
     // when a repair did not resolve it: one frame per step, not two.
     const targets = mergeEvidenceTargets(
       evidenceTargetsFromSteps(steps, viewport.name),
+      evidenceTargetsFromAudit({
+        tapTargetOffenders: geometry.tapTargetOffenders,
+        axeViolations: axe,
+      }),
       (input.evidenceTargets ?? []).filter((target) => target.viewport === viewport.name)
     );
     await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, targets);
