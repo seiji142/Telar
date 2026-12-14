@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { PatchGate } from "../lib/patch-gate";
+import type { StaticA11yFinding } from "../lib/jsx-a11y-lint";
 
 export interface ExtractedSelector {
   selector: string;
@@ -281,6 +282,11 @@ export interface FlowDiagnostics {
     filePath?: string;
     line?: number;
   }>;
+  /**
+   * Static accessibility findings from the sources (eslint-plugin-jsx-a11y
+   * recommended rules): no browser needed, each with its file and line.
+   */
+  staticA11y?: StaticA11yFinding[];
   discovery?: DiscoveryReport;
   /**
    * Stage 4: the probe a repair aimed at, measured again by the verification.

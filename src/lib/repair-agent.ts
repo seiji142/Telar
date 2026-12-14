@@ -296,6 +296,13 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
       fragmento: filePath ? sourceFragment(files, filePath, event.line > 0 ? event.line : undefined) : undefined,
     };
   });
+  const accesibilidadEstatica = (flow.diagnostics.staticA11y ?? []).slice(0, 6).map((finding) => ({
+    regla: finding.ruleId.replace(/^jsx-a11y\//, ""),
+    mensaje: finding.message,
+    archivo: finding.filePath,
+    linea: finding.line,
+    fragmento: sourceFragment(files, finding.filePath, finding.line),
+  }));
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -312,6 +319,7 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
       hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
       auditoria: auditoria.length > 0 ? auditoria : undefined,
       accesibilidad: accesibilidad.length > 0 ? accesibilidad : undefined,
+      accesibilidadEstatica: accesibilidadEstatica.length > 0 ? accesibilidadEstatica : undefined,
     },
   };
   return JSON.stringify(payload, null, 2);

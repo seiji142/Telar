@@ -164,6 +164,18 @@ export function RepairAgentView({
       filePath: target.filePath ?? null,
       line: target.line ?? null,
     })),
+    // Static jsx-a11y findings are already located in the source: the panel
+    // must list them or its button would say "nothing to repair" while the
+    // server still has targets.
+    ...(selectedFlow?.diagnostics.staticA11y ?? []).map((finding) => ({
+      stepId: `static-a11y:${finding.filePath}:${finding.line}:${finding.ruleId}`,
+      viewport: "desktop" as const,
+      label: `${finding.ruleId.replace(/^jsx-a11y\//, "")}: ${finding.message}`,
+      selector: `static-a11y:${finding.filePath}:${finding.line}:${finding.ruleId}`,
+      offender: null,
+      filePath: finding.filePath,
+      line: finding.line,
+    })),
   ];
   // The declared steps the flow still fails, minus the ones already listed.
   const seenSelectors = new Set(repairTargets.map((target) => target.selector));
