@@ -25,7 +25,7 @@ import {
   repairRunTokenBudget,
   type GroqAccount,
 } from "@/lib/groq-window";
-import { classifyBatch, escalate, externalProviderEnabled, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
+import { classifyBatch, escalate, externalProviderForProject, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
 import { locatePatchBlock } from "@/lib/patch-match";
 import { axeTargets, fileSelectors } from "@/lib/axe-targets";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
@@ -483,6 +483,8 @@ export async function runSurgicalRepair(params: {
   groqApiKeySecondary?: string;
   /** What the flow offered before the run: the router classifies on it. */
   targetsAtStart?: RepairTarget[];
+  /** This project's code may go to an external provider (machine opt-in still applies). */
+  allowExternalProvider?: boolean;
   hooks?: RepairHooks;
 }): Promise<SurgicalRepairResult> {
   const start = Date.now();
@@ -490,8 +492,13 @@ export async function runSurgicalRepair(params: {
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
   const secondaryKey = (params.groqApiKeySecondary || process.env.GROQ_API_KEY_2 || "").trim();
   // Sending the audited project's source to a free tier also sends it to the
-  // provider's training data, so both the key and an explicit opt-in are needed.
-  const geminiKey = externalProviderEnabled() ? (process.env.GEMINI_API_KEY || "").trim() : "";
+  // provider's training data, so the machine opt-in and the project switch are
+  // both required: either one alone keeps the router local.
+  const geminiKey = externalProviderForProject({
+    projectAllows: params.allowExternalProvider === true,
+  })
+    ? (process.env.GEMINI_API_KEY || "").trim()
+    : "";
   const verifiedBefore = (flow.status as "OK" | "ADVERTENCIA" | "FALLIDO") || "FALLIDO";
 
   // Work on mutable copy of files map, scoped strictly to flow.involvedFiles.

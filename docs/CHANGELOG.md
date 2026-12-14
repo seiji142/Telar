@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Interruptor por proyecto para el proveedor externo
+
+- **Cambió:** `projects` gana `allow_external_provider` (booleano, apagado por defecto); `PATCH /api/projects/[id]` acepta `{ allowExternalProvider: boolean }`; el detalle del proyecto expone `externalProviderConfigured` (switch de máquina); el reparador usa `externalProviderForProject` (proyecto **y** máquina, nunca uno solo); el panel muestra el interruptor y lo deshabilita si la máquina no está habilitada.
+- **Por qué:** deuda declarada en el replan del router: el opt-in de Gemini era solo por entorno, así que no había forma de decidir por proyecto si su código puede salir.
+- **Medido:** 273 tests (272 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; test puro del doble interruptor (proyecto sin máquina = apagado).
+- **REPLAN:** queda como deuda: axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), error de consola real sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
 ### 2026-12-14 — La evidencia visual alcanza a los hallazgos de auditoría
 
 - **Cambió:** `evidenceTargetsFromAudit` arma un blanco de captura por tap target (`tap-<selector>`) y por violación axe (`axe-<regla>-<selector>`), con su viewport (`both` se fotografía en los dos); el runner las suma a las capturas del mapeo y de la verificación, y `auditEvidenceFrom` empareja el antes/después contra las listas medidas: ausente en el después = resuelto. El snapshot sirve el recorte con el mismo `?step=&viewport=`.

@@ -199,6 +199,7 @@ export async function POST(request: Request) {
         diagnostics: flow.diagnostics,
         files: fileSelectors(files),
       }),
+      allowExternalProvider: project.allowExternalProvider === true,
       hooks: {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).

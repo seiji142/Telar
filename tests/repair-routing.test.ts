@@ -6,6 +6,7 @@ import {
   classifyTarget,
   escalate,
   externalProviderEnabled,
+  externalProviderForProject,
   isModelOutputRejection,
   routeChain,
   type ModelRoute,
@@ -88,6 +89,18 @@ test("el proveedor que rechaza la salida del modelo es falla del modelo, no fin 
   assert.equal(isModelOutputRejection(400, '{"error":{"message":"Invalid API key"}}'), false);
   assert.equal(isModelOutputRejection(429, '{"error":{"message":"tool call rate limit"}}'), false);
   assert.equal(isModelOutputRejection(500, "Failed to parse tool call arguments"), false);
+});
+
+test("el interruptor por proyecto no alcanza sin el opt-in de la máquina", () => {
+  const env = { GEMINI_API_KEY: "clave", REPAIR_ALLOW_EXTERNAL_PROVIDER: "true" };
+  assert.equal(externalProviderForProject({ projectAllows: true, env }), true);
+  assert.equal(externalProviderForProject({ projectAllows: false, env }), false);
+  // Sin opt-in de máquina, el flag del proyecto no hace nada.
+  assert.equal(
+    externalProviderForProject({ projectAllows: true, env: { GEMINI_API_KEY: "clave" } }),
+    false
+  );
+  assert.equal(externalProviderForProject({ projectAllows: true, env: {} }), false);
 });
 
 test("el código no sale de la máquina sin clave y opt-in explícito", () => {

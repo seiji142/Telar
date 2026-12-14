@@ -9,8 +9,10 @@ import {
 } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { buildProjectMapContract } from "@/lib/mapper-engine";
+import { externalProviderEnabled } from "@/lib/repair-routing";
 import { defaultWorktreesRoot, removeSandbox, sandboxPathFor } from "@/lib/repair-sandbox";
 import { asc, desc, eq } from "drizzle-orm";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
@@ -53,10 +55,54 @@ export async function GET(
       contract,
       groqEnvConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
       groqSecondaryConfigured: Boolean(process.env.GROQ_API_KEY_2?.trim()),
+      // Machine-level switch only: the project flag lives on `project`. The
+      // panel disables the toggle when this is false.
+      externalProviderConfigured: externalProviderEnabled(),
     });
   } catch (error) {
     console.error("GET /api/projects/[id] error:", error);
     return NextResponse.json({ error: "Error cargando detalle del proyecto." }, { status: 500 });
+  }
+}
+
+const patchProjectSchema = z.object({
+  allowExternalProvider: z.boolean(),
+});
+
+/**
+ * The per-project switch for the external provider. It never replaces the
+ * machine opt-in: with `GEMINI_API_KEY` or `REPAIR_ALLOW_EXTERNAL_PROVIDER`
+ * missing, turning it on does nothing and the router stays local.
+ */
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const projectId = Number(id);
+    if (!Number.isInteger(projectId) || projectId <= 0) {
+      return NextResponse.json({ error: "ID de proyecto inválido." }, { status: 400 });
+    }
+    const parsed = patchProjectSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Se esperaba { allowExternalProvider: boolean }." },
+        { status: 400 }
+      );
+    }
+    const [updated] = await db
+      .update(projects)
+      .set({ allowExternalProvider: parsed.data.allowExternalProvider })
+      .where(eq(projects.id, projectId))
+      .returning();
+    if (!updated) {
+      return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
+    }
+    return NextResponse.json({ project: updated });
+  } catch (error) {
+    console.error("PATCH /api/projects/[id] error:", error);
+    return NextResponse.json({ error: "No se pudo actualizar el proyecto." }, { status: 500 });
   }
 }
 

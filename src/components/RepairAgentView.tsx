@@ -43,6 +43,11 @@ interface RepairAgentViewProps {
   onSelectTargetFlow: (id: number) => void;
   groqEnvConfigured: boolean;
   groqSecondaryConfigured: boolean;
+  /** Machine switch: the key and the explicit opt-in are present. */
+  externalProviderConfigured: boolean;
+  /** This project's flag; it only has an effect with the machine switch on. */
+  allowExternalProvider: boolean;
+  onToggleExternalProvider: (allow: boolean) => void;
   customGroqKey: string;
   onChangeGroqKey: (val: string) => void;
   selectedModel: GroqModelId;
@@ -61,6 +66,9 @@ export function RepairAgentView({
   onSelectTargetFlow,
   groqEnvConfigured,
   groqSecondaryConfigured,
+  externalProviderConfigured,
+  allowExternalProvider,
+  onToggleExternalProvider,
   customGroqKey,
   onChangeGroqKey,
   selectedModel,
@@ -363,6 +371,32 @@ export function RepairAgentView({
                 );
               })}
             </div>
+
+            {/* Per-project switch for the external provider. The machine still
+                needs its own opt-in: neither switch works alone. */}
+            <label
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] ${
+                allowExternalProvider && externalProviderConfigured
+                  ? "border-emerald-500/40 bg-emerald-500/[0.06] text-emerald-200"
+                  : "border-[#1F2636] bg-[#0C1017] text-slate-400"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-emerald-400"
+                checked={allowExternalProvider}
+                disabled={!externalProviderConfigured}
+                onChange={(e) => onToggleExternalProvider(e.target.checked)}
+              />
+              <span>
+                Permitir proveedor externo (Gemini) para este proyecto
+                <span className="mt-0.5 block text-[10px] text-slate-500">
+                  {externalProviderConfigured
+                    ? "Segundo interruptor: la máquina ya está habilitada. El tier gratuito usa el código enviado para entrenar."
+                    : "Apagado en esta máquina: faltan GEMINI_API_KEY o REPAIR_ALLOW_EXTERNAL_PROVIDER=true."}
+                </span>
+              </span>
+            </label>
 
             {selectedFlow ? (
               <div className="space-y-3 rounded-lg border border-[#1E2534] bg-[#0B0E15] p-4">

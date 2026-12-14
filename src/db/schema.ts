@@ -413,6 +413,13 @@ export const projects = pgTable("projects", {
   mapDurationMs: integer("map_duration_ms").notNull().default(0),
   mapperTokensUsed: integer("mapper_tokens_used").notNull().default(0),
   status: text("status").notNull().default("needs_repair"),
+  /**
+   * This project's code may leave the machine for an external provider
+   * (Gemini). Off by default: the machine still needs its own opt-in
+   * (`GEMINI_API_KEY` + `REPAIR_ALLOW_EXTERNAL_PROVIDER`) and the free tier
+   * trains on the content it receives.
+   */
+  allowExternalProvider: boolean("allow_external_provider").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

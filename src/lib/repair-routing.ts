@@ -102,6 +102,18 @@ export function externalProviderEnabled(env: Record<string, string | undefined> 
 }
 
 /**
+ * The per-project switch on top of the machine switch: the operator opts the
+ * machine in once, and each project decides whether its code may go out. Both
+ * are required; the project flag alone never enables anything.
+ */
+export function externalProviderForProject(input: {
+  projectAllows: boolean;
+  env?: Record<string, string | undefined>;
+}): boolean {
+  return input.projectAllows === true && externalProviderEnabled(input.env);
+}
+
+/**
  * A provider refusing the model's own output is a model failure, not the end of
  * the run. Measured on `openai/gpt-oss-20b`: HTTP 400 "Failed to parse tool
  * call arguments as JSON". The next model in the chain gets the same turn.
