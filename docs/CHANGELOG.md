@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 3, slice 3: `eslint-plugin-jsx-a11y` en proceso (hallazgos estáticos reparables)
+
+- **Cambió:** `src/lib/jsx-a11y-lint.ts` lintea los `.tsx/.jsx` del flujo con las reglas recomendadas de `eslint-plugin-jsx-a11y` en un `Linter` flat con parser de TypeScript y configuración fija (no lee config de ESLint del proyecto), acotado a 12 archivos y cacheado por hash de contenido. `verifyFlow` adjunta `staticA11y` a los diagnósticos en corridas reales y heurísticas; un flujo limpio con un hallazgo pasa a **ADVERTENCIA**; `remainingTargets` crea un blanco `a11y` por hallazgo (`archivo:línea`), el payload lleva regla, mensaje y fragmento, y el panel los lista. `eslint`, `eslint-plugin-jsx-a11y` y `@typescript-eslint/parser` pasan a `dependencies` y a `serverExternalPackages`.
+- **Por qué:** axe-core necesita navegador y algunos defectos de accesibilidad ya se ven en el fuente (`<img>` sin `alt`, `href="#"`); son la mitad estática que pedía el ítem de fase 3.
+- **Medido:** 310 tests (309 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. En `:3300`: inyectar `<img src="/logo-roto.png" />` en `src/app/page.tsx` del demo (línea 36) y re-mapear produjo `staticA11y: jsx-a11y/alt-text@src/app/page.tsx:36` con el flujo en ADVERTENCIA; restaurado el archivo y re-mapeado, el flujo vuelve a OK sin hallazgos estáticos. El demo shop sano no tiene ninguno de los 6 archivos TSX.
+- **REPLAN:** fase 3 sigue abierta solo por **Source Maps** para stack frames de chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
 ### 2026-12-14 — Fase 3, slice 2: el origen de un overflow sale de la regla CSS que coincide (CDP)
 
 - **Cambió:** el runner abre una sesión CDP sobre el elemento que desborda (`DOM.querySelector` + `CSS.getMatchedStylesForNode`), junta los headers de hojas (`CSS.styleSheetAdded`) y `pickCssOrigin` (`src/lib/css-origin.ts`) elige la regla que declara una propiedad de layout, ordenando por especificidad del selector (una clase le gana a un reset `*`) y resolviendo la hoja a un archivo del proyecto (los chunks `/_next/` y estilos inline se ignoran). Cuando el overflow lo produce un paso, se consulta primero el offender del paso y después el del cierre; si CDP no resuelve nada, `findLayoutRoot` sigue de respaldo.
