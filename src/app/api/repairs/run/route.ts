@@ -30,7 +30,9 @@ const ALLOWED_MODELS = [
 
 const runRepairSchema = z.object({
   flowId: z.number().int().positive(),
-  model: z.enum(ALLOWED_MODELS).default("openai/gpt-oss-120b"),
+  // `auto` is the default: the router classifies the targets and picks the model.
+  // A concrete id still works and pins it, disabling classification.
+  model: z.enum([...ALLOWED_MODELS, "auto"]).default("auto"),
   groqApiKey: z.string().max(200).optional(),
 });
 
@@ -170,6 +172,9 @@ export async function POST(request: Request) {
       files,
       model,
       groqApiKey,
+      // What the flow offered before the run, so the router classifies the batch
+      // on where each target was measured instead of guessing from a label.
+      targetsAtStart: remainingTargets({ steps: flow.steps, diagnostics: flow.diagnostics }),
       hooks: {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).
@@ -400,6 +405,7 @@ export async function POST(request: Request) {
       failingChecksAfter: failingChecks(verified.diagnostics),
       checksMeasured: verified.engine === "playwright",
       targetsAtStart,
+      budgetExhausted: result.budgetExhausted === true,
     });
     const [savedRun] = await db
       .insert(repairRuns)

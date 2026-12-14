@@ -9,9 +9,9 @@ export const GROQ_REQUEST_TOKEN_BUDGET = 7000;
 /** Same divisor the rest of the app uses; no tokenizer needed for a guard. */
 const CHARS_PER_TOKEN = 3.7;
 
-const PRUNED_TOOL_OUTPUT = JSON.stringify({
-  pruned: true,
-  nota: "Tramo ya leído. Pedí de nuevo el rango si lo necesitás.",
+const SHRUNK_TOOL_OUTPUT = JSON.stringify({
+  shortened: true,
+  nota: "Tramo omitido para entrar en el presupuesto. Pedí de nuevo el rango exacto si lo necesitás.",
 });
 
 export interface ChatMessageLike {
@@ -32,32 +32,52 @@ export function estimateMessageTokens(messages: ChatMessageLike[]): number {
   return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
+export interface FittedHistory<T> {
+  messages: T[];
+  /** Tool outputs that had to be shortened to fit. */
+  shrunk: number;
+  /** True when even an empty tool history does not fit the budget. */
+  exceeded: boolean;
+}
+
 /**
- * Replaces the oldest tool outputs with a stub until the conversation fits.
- * The system prompt, the diagnostic and the newest results stay intact, so the
- * model never loses what it needs for the current turn.
+ * Fits the conversation under the request budget **without rewriting its past**.
+ *
+ * The provider caches an exact prompt prefix, and cached tokens do not count
+ * against its rate limit. Rewriting the middle of the conversation — what the
+ * old pruner did — invalidated that cache exactly when a run grew, which is
+ * when the cache is worth the most. So the newest tool outputs are the ones
+ * that give way: the prefix stays byte-identical and only the tail changes.
+ *
+ * A conversation whose system prompt and diagnostic alone exceed the budget is
+ * reported as `exceeded` instead of being sent to be rejected: the caller
+ * closes the run and says why.
  */
-export function pruneToolOutputs<T extends ChatMessageLike>(
+export function fitHistoryToBudget<T extends ChatMessageLike>(
   messages: T[],
   promptBudgetTokens: number
-): { messages: T[]; prunedCount: number } {
+): FittedHistory<T> {
   if (estimateMessageTokens(messages) <= promptBudgetTokens) {
-    return { messages, prunedCount: 0 };
+    return { messages, shrunk: 0, exceeded: false };
   }
 
   const copy = messages.map((message) => ({ ...message }));
-  let prunedCount = 0;
+  let shrunk = 0;
 
-  for (let index = 0; index < copy.length; index += 1) {
+  for (let index = copy.length - 1; index >= 0; index -= 1) {
     const message = copy[index];
     if (message.role !== "tool") continue;
-    if (message.content === PRUNED_TOOL_OUTPUT) continue;
-    message.content = PRUNED_TOOL_OUTPUT;
-    prunedCount += 1;
+    if (message.content === SHRUNK_TOOL_OUTPUT) continue;
+    message.content = SHRUNK_TOOL_OUTPUT;
+    shrunk += 1;
     if (estimateMessageTokens(copy) <= promptBudgetTokens) break;
   }
 
-  return { messages: copy, prunedCount };
+  return {
+    messages: copy,
+    shrunk,
+    exceeded: estimateMessageTokens(copy) > promptBudgetTokens,
+  };
 }
 
 /** Human-readable reason taken from a Groq error body, without secrets. */

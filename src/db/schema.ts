@@ -384,6 +384,8 @@ export interface RepairPatch {
   explanation: string;
   gate?: PatchGate;
   isolation?: PatchIsolation;
+  /** Model that produced this patch: the router can send different ones per turn. */
+  model?: string;
 }
 
 export const projects = pgTable("projects", {

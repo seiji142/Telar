@@ -33,6 +33,11 @@ export interface RepairStatusInput {
   checksMeasured: boolean;
   /** Targets the flow had when the run started (findings + failing steps). */
   targetsAtStart: number;
+  /**
+   * The run stopped on its measured token budget. Work already applied is not a
+   * verdict on the patch: with something on disk the honest word is `partial`.
+   */
+  budgetExhausted?: boolean;
 }
 
 export function repairStatusFor(input: RepairStatusInput): RepairStatus {
@@ -41,6 +46,7 @@ export function repairStatusFor(input: RepairStatusInput): RepairStatus {
     return input.targetsAtStart === 0 ? "no_changes" : "failed";
   }
   if (input.flowStatus === "OK") return "verified";
+  if (input.budgetExhausted) return "partial";
   if (input.resolvedFindings > 0) return "partial";
   if (input.checksMeasured && input.failingChecksAfter < input.failingChecksBefore) return "partial";
   return "failed";
