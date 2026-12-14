@@ -457,7 +457,7 @@ export const DEFAULT_AUDIT_TASKS = [
     effort: "4 días",
     completed: false,
     notes:
-      "Slice 1 hecho (2026-12-14): escáner de etiquetas tolerante a llaves/comillas/flechas en lugar del regex que cortaba en `>` + índice de selectores con caché SHA-256 (`src/lib/selector-index.ts`). Pendiente: CDP CSS para el origen de la regla, `eslint-plugin-jsx-a11y` y Source Maps para chunks compilados.",
+      "Slices 1-2 hechos (2026-12-14): escáner de etiquetas tolerante a llaves/comillas/flechas + índice de selectores con caché SHA-256 (`src/lib/selector-index.ts`), y CDP CSS: la regla que coincide con el elemento del overflow resuelve su `archivo:línea` real (`src/lib/css-origin.ts`). Pendiente: `eslint-plugin-jsx-a11y` y Source Maps para chunks compilados.",
   },
   {
     phase: 3,

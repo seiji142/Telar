@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 3, slice 2: el origen de un overflow sale de la regla CSS que coincide (CDP)
+
+- **Cambió:** el runner abre una sesión CDP sobre el elemento que desborda (`DOM.querySelector` + `CSS.getMatchedStylesForNode`), junta los headers de hojas (`CSS.styleSheetAdded`) y `pickCssOrigin` (`src/lib/css-origin.ts`) elige la regla que declara una propiedad de layout, ordenando por especificidad del selector (una clase le gana a un reset `*`) y resolviendo la hoja a un archivo del proyecto (los chunks `/_next/` y estilos inline se ignoran). Cuando el overflow lo produce un paso, se consulta primero el offender del paso y después el del cierre; si CDP no resuelve nada, `findLayoutRoot` sigue de respaldo.
+- **Por qué:** el origen del overflow era una búsqueda de texto que devolvía la primera línea parecida a la regla; el navegador ya sabe qué reglas aplican al elemento.
+- **Medido:** 305 tests (304 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Prueba discriminante en `:3300`: con una regla señuelo `.late { opacity }` en la línea 1 y un reset `*` en la 3, el origen resolvió a `style.css:34` (la `.late` real con `width: 1500px`); tres corridas intermedias devolvieron línea 1, 3 (`*`) y 14 (`main`) y cada una destapó un arreglo (asociar por viewport y no por selector, ranking por especificidad, consultar primero al offender del paso). Restaurado el fixture, `.late` en `style.css:32`.
+- **REPLAN:** fase 3 sigue abierta: `eslint-plugin-jsx-a11y` y Source Maps para chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
 ### 2026-12-14 — Fase 3, slice 1: el índice de selectores tolera JSX real y se cachea por SHA-256
 
 - **Cambió:** `extractStableSelectors` y `getHeuristicFill` se mudan a `src/lib/selector-index.ts`; el regex `<(tag)([^>]*)>` se reemplaza por `scanTags`, que recorre la etiqueta con estado (comillas, `` ` ``, llaves `{ }`) hasta el `>` en profundidad 0 e ignora comentarios HTML; el índice se cachea por `sha256(contenido):ruta` (tope 200, se devuelve una copia por llamada). `mapper-engine` re-exporta ambos para no romper a sus consumidores.
