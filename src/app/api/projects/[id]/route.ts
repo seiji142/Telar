@@ -9,6 +9,7 @@ import {
 } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
 import { buildProjectMapContract } from "@/lib/mapper-engine";
+import { defaultWorktreesRoot, removeSandbox, sandboxPathFor } from "@/lib/repair-sandbox";
 import { asc, desc, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +73,17 @@ export async function DELETE(
     const [deleted] = await db.delete(projects).where(eq(projects.id, projectId)).returning();
     if (!deleted) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
+    }
+    // Its sandbox is a git worktree of the audited repo left under storage/:
+    // without this the folder and its registration stayed forever. A failure
+    // here is logged, never turned into a 500 for a row that is already gone.
+    try {
+      await removeSandbox({
+        sandboxRoot: sandboxPathFor(defaultWorktreesRoot(), projectId),
+        projectRoot: deleted.rootPath,
+      });
+    } catch (cleanupError) {
+      console.error("DELETE /api/projects/[id] sandbox cleanup:", cleanupError);
     }
     return NextResponse.json({ deletedId: deleted.id });
   } catch (error) {

@@ -18,6 +18,7 @@ import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import { runChipLabel } from "@/lib/repair-run-label";
 import {
   abortMessage,
   formatElapsed,
@@ -547,7 +548,7 @@ export function RepairAgentView({
                         : "border-[#222A3A] text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    {r.flowCode} {r.status === "reverted" ? "↺" : "✓"}
+                    {r.flowCode} {runChipLabel(r)}
                   </button>
                 ))}
               </div>

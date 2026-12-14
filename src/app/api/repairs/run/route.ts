@@ -10,7 +10,16 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, repairCaptureFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
-import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import {
+  beginRepair,
+  defaultWorktreesRoot,
+  endRepair,
+  ensureSandbox,
+  isolationActive,
+  sandboxPathFor,
+  seedSandbox,
+  writeInSandbox,
+} from "@/lib/repair-sandbox";
 import { promotePatch } from "@/lib/repair-promote";
 import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
@@ -121,7 +130,7 @@ export async function POST(request: Request) {
     // verdict says so, instead of promising a guarantee it cannot keep.
     const sandbox = await ensureSandbox({
       projectRoot: project.rootPath,
-      sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
+      sandboxRoot: sandboxPathFor(defaultWorktreesRoot(), project.id),
     });
     let isolated = isolationActive(sandbox);
     if (isolated) {

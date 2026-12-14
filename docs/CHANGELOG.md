@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Deuda saldada: chips honestos, guard de symlink y poda de worktrees
+
+- **Cambió:** los chips del historial muestran estado y hora (`✓`/`◐`/`✗`/`·`/`↺`) en vez de `FLW-XX ✓` para todo; `writeProjectFile` rechaza enlaces simbólicos y verifica que la ruta real del padre y del destino quede dentro del proyecto; borrar un proyecto desregistra su `git worktree` (`worktree remove --force` + `prune`) y borra `storage/worktrees/<id>` con reintentos, sin convertir un fallo de limpieza en 500.
+- **Por qué:** deuda declarada en el replan del router. Un chip con `✓` sobre una corrida fallida miente; un symlink dentro del proyecto auditado dejaba que un parche escribiera afuera; cada proyecto borrado dejaba su sandbox y su registro en el repo auditado.
+- **Medido:** 266/266 tests (1 skip esperado: Windows sin permiso para crear symlinks de archivo), `tsc` limpio, lint 0 errores, build OK. Un chip de un run fallido ya no lleva visto; un junction a una carpeta externa se rechaza (`ProjectWriteError`) y no escribe afuera.
+- **REPLAN:** quedan como deuda: recorte del offender para hallazgos de auditoría, interruptor por proyecto del proveedor externo (necesita columna), `nodes[0]` y reglas axe fuera del markup, error de consola sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
 ### 2026-12-14 — El reparador cierra en 1-2 turnos con router de modelos y presupuesto medido
 
 - **Cambió:** el router elige modelo por el origen del blanco (geometría → `gpt-oss-20b`, lógica/axe → `gpt-oss-120b`, reserva qwen, Gemini solo con clave y opt-in explícito) y escala al siguiente modelo cuando un parche se rechaza o el proveedor rechaza la salida del modelo. El lazo pide todos los parches en un turno; el turno 2 existe solo si hubo rechazo o la verificación gratuita mide algo pendiente. El presupuesto se controla con `usage` real (`REPAIR_RUN_TOKEN_BUDGET`, por defecto la ventana del proveedor) y al agotarse la corrida cierra `partial` con motivo conservando los parches. El ledger cobra por `(proveedor, organización, modelo)` y descuenta los tokens cacheados; la cuota diaria se lee de los headers. El panel muestra modelo por parche y `cached_tokens`.
