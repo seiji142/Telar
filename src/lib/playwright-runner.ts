@@ -621,20 +621,25 @@ async function runViewport(
 
   const geometry = await measureGeometry(page, viewport.width);
   // The matched CSS rule is better evidence than a text search: ask the
-  // browser which rules actually apply to the overflowing element. The closing
-  // state is queried first; when the overflow only exists during a step, the
-  // step's offender is queried at closing (if it is still there).
-  let cssOrigin: CssRuleOrigin | null = null;
-  if (geometry.overflowPx > 0 && geometry.offender) {
-    cssOrigin = await locateCssOrigin(context, page, geometry.offender.selector, input.files);
+  // browser which rules actually apply to the overflowing element. When the
+  // overflow belongs to a step, that step's offender names the element better
+  // than the resting page does (the widest-container heuristic can blame an
+  // ancestor), so it is queried first; the heuristic stays as the fallback.
+  const stepped = steps
+    .filter((step) => step.measurement && step.measurement.overflowPx > 0 && step.measurement.offenderSelector)
+    .sort((a, b) => (b.measurement!.overflowPx ?? 0) - (a.measurement!.overflowPx ?? 0))[0];
+  const steppedSelector = stepped?.measurement?.offenderSelector ?? null;
+  const candidates: string[] = [];
+  if (steppedSelector && (stepped?.measurement?.overflowPx ?? 0) >= geometry.overflowPx) {
+    candidates.push(steppedSelector);
   }
-  if (!cssOrigin) {
-    const steppedOffender = steps
-      .filter((step) => step.measurement && step.measurement.overflowPx > 0 && step.measurement.offenderSelector)
-      .sort((a, b) => (b.measurement!.overflowPx ?? 0) - (a.measurement!.overflowPx ?? 0))[0]?.measurement?.offenderSelector;
-    if (steppedOffender) {
-      cssOrigin = await locateCssOrigin(context, page, steppedOffender, input.files);
-    }
+  if (geometry.overflowPx > 0 && geometry.offender) candidates.push(geometry.offender.selector);
+  if (steppedSelector && !candidates.includes(steppedSelector)) candidates.push(steppedSelector);
+
+  let cssOrigin: CssRuleOrigin | null = null;
+  for (const selector of candidates) {
+    cssOrigin = await locateCssOrigin(context, page, selector, input.files);
+    if (cssOrigin) break;
   }
 
   let axe: AxeViolation[] = [];
