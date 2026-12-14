@@ -497,10 +497,12 @@ export async function runSurgicalRepair(params: {
   const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
   let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
   let latestPending: RepairTarget[] = [];
-  // The payload already carries a fragment per target, so a read is the
-  // exception: with a two-turn run, reading twice spends the whole budget.
+  // The payload already carries a fragment per target, so a read is not an
+  // exception anymore: with a two-turn run it spends the only patching turn.
+  // Measured on the first real run: the geometry model read style.css and left
+  // the run with zero patches.
   let readCalls = 0;
-  const MAX_READ_CALLS = 1;
+  const MAX_READ_CALLS = 0;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
@@ -593,6 +595,11 @@ export async function runSurgicalRepair(params: {
           tool_choice: "auto",
           temperature: 0.1,
           max_tokens: MAX_COMPLETION_TOKENS,
+          // gpt-oss reasons before every tool call and its default effort filled
+          // the completion cap: the measured turn was truncated and answered
+          // nothing. Low effort keeps the call inside the cap. The external
+          // provider does not document this field, so it only goes to Groq.
+          ...(route.provider === "groq" ? { reasoning_effort: "low" } : {}),
         });
         const estimatedPromptTokens = estimateTokens(requestBody);
         if (estimatedPromptTokens > GROQ_REQUEST_TOKEN_BUDGET) {
