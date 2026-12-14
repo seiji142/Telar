@@ -23,8 +23,8 @@ cerrar se borran del árbol: git conserva la historia.
 
 | Estado | N |
 |---|---:|
-| abierto | 1 |
-| arreglado | 0 |
+| abierto | 0 |
+| arreglado | 1 |
 | cerrado | 22 |
 | descartado | 0 |
 | **total** | 23 |
@@ -33,34 +33,32 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | título |
 |---|---|---|
-| I-23 | P2 | Una violación axe deja el flujo en ADVERTENCIA sin ser un blanco reparable |
 
 ### En verificación
 
 | # | sev | prueba |
 |---|---|---|
+| I-23 | P2 | tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento |
 
 <!-- generado:fin -->
 
 ## Abiertos
 
+## En verificación
+
 ## I-23 · Una violación axe deja el flujo en ADVERTENCIA sin ser un blanco reparable
 sev: P2
-estado: abierto
+estado: arreglado
 fecha: 2026-12-14
 esperaba: que un flujo que queda en ADVERTENCIA después de una reparación tenga ese motivo medido entre los blancos que el reparador puede cerrar, o que el flujo cierre en OK.
-paso: reparo el fixture `scroll-overflow` desde el panel: el parche arregla el overflow (probe 1149px → 0px) y la corrida queda `partial` con el flujo todavía en ADVERTENCIA por 2 violaciones axe `scrollable-region-focusable`, sin ningún blanco pendiente que el panel ofrezca.
-repro: —
+paso: reparo el fixture `scroll-overflow` desde el panel: el parche arreglaba el overflow (probe 1149px → 0px) y la corrida quedaba `partial` con el flujo todavía en ADVERTENCIA por 2 violaciones axe `scrollable-region-focusable`, sin ningún blanco pendiente que el panel ofreciera.
+repro: mapear `scroll-overflow` y reparar desde el panel con `auto`: ahora ofrece la violación axe como blanco; la corrida aplica `style.css` + `index.html` (+`tabindex="0"`) y el flujo sale de ADVERTENCIA (corrida 92 en `:3300`: `verified`, 2 turnos, 4.394 tok, `gpt-oss-120b`, axe 0).
 evidencia: 2026-12-14-axe-sin-blanco.md
-test: —
-sha: —
+test: tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento
+sha: 65315d7
 aceptado: —
 
-`remainingTargets` arma los blancos con hallazgos de discovery, tap targets y pasos fallidos. Las violaciones axe viven en `diagnostics.axeViolations`, se muestran en el panel y no entran nunca como blanco: el flujo queda en alerta con 0 blancos y el botón dice "sin fallos por reparar". El fixture lo dispara con un contenedor scrolleable sin `tabindex`, que un usuario de teclado no puede enfocar.
-
-Cómo reproducir: mapear `scroll-overflow` y reparar desde el panel; la corrida aplica su parche y queda `partial` (corrida 91 del entorno de test: 1.600 tokens, `gpt-oss-20b`).
-
-## En verificación
+`remainingTargets` suma ahora los blancos axe (`axeTargets` en `src/lib/axe-targets.ts`): un blanco por regla+elemento, con archivo y línea resueltos por los selectores extraídos del mapeo (coincidencia exacta, o por valor del selector si es única; con dos candidatos el blanco queda sin archivo). El payload lleva regla, impacto, arreglo y fragmento, y `a11y` se clasifica como lógica. Spec: `docs/specs/axe-como-blanco.md`.
 
 ## Cerrados
 
