@@ -24,8 +24,8 @@ cerrar se borran del árbol: git conserva la historia.
 | Estado | N |
 |---|---:|
 | abierto | 0 |
-| arreglado | 1 |
-| cerrado | 22 |
+| arreglado | 0 |
+| cerrado | 23 |
 | descartado | 0 |
 | **total** | 23 |
 
@@ -38,7 +38,6 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | sev | prueba |
 |---|---|---|
-| I-23 | P2 | tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento |
 
 <!-- generado:fin -->
 
@@ -46,24 +45,11 @@ cerrar se borran del árbol: git conserva la historia.
 
 ## En verificación
 
-## I-23 · Una violación axe deja el flujo en ADVERTENCIA sin ser un blanco reparable
-sev: P2
-estado: arreglado
-fecha: 2026-12-14
-esperaba: que un flujo que queda en ADVERTENCIA después de una reparación tenga ese motivo medido entre los blancos que el reparador puede cerrar, o que el flujo cierre en OK.
-paso: reparo el fixture `scroll-overflow` desde el panel: el parche arreglaba el overflow (probe 1149px → 0px) y la corrida quedaba `partial` con el flujo todavía en ADVERTENCIA por 2 violaciones axe `scrollable-region-focusable`, sin ningún blanco pendiente que el panel ofreciera.
-repro: mapear `scroll-overflow` y reparar desde el panel con `auto`: ahora ofrece la violación axe como blanco; la corrida aplica `style.css` + `index.html` (+`tabindex="0"`) y el flujo sale de ADVERTENCIA (corrida 92 en `:3300`: `verified`, 2 turnos, 4.394 tok, `gpt-oss-120b`, axe 0).
-evidencia: 2026-12-14-axe-sin-blanco.md
-test: tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento
-sha: 65315d7
-aceptado: —
-
-`remainingTargets` suma ahora los blancos axe (`axeTargets` en `src/lib/axe-targets.ts`): un blanco por regla+elemento, con archivo y línea resueltos por los selectores extraídos del mapeo (coincidencia exacta, o por valor del selector si es única; con dos candidatos el blanco queda sin archivo). El payload lleva regla, impacto, arreglo y fragmento, y `a11y` se clasifica como lógica. Spec: `docs/specs/axe-como-blanco.md`.
-
 ## Cerrados
 
 | # | fecha | sha | test | aceptado |
 |---|---|---|---|---|
+| I-23 | 2026-12-14 | 65315d7 | tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento | 2026-12-14 "quedo bien." |
 | I-1 | 2026-12-01 | 8de15cd | tests/flow-actions.test.ts#assert_visual | 2026-12-01 "ok" |
 | I-2 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ya lo corri y dice esto: Mapa actualizado y verificado (0 tokens IA)" |
 | I-3 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ok" |

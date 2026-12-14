@@ -127,6 +127,26 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   el heurístico devuelve todo verde por construcción.
 - Windows: `rmSync` de un archivo recién escrito puede dar `EPERM`; usá
   `maxRetries` o el rojo cae sobre un test que pasó.
+- Un ledger de cuota que cobra los tokens cacheados hace esperar por cuota que
+  el proveedor no cobra. Y recortar el **medio** de la conversación invalida la
+  caché de prefijo justo cuando más rinde: el historial va append-only y el
+  recorte, por la cola. Medí `usage`: si no trae `prompt_tokens_details.cached_tokens`,
+  no hay ahorro de caché que reclamar.
+- `gpt-oss` razona antes de cada tool call y su esfuerzo por defecto (`medium`)
+  puede llenar `max_tokens` sin emitir la llamada: mandá `reasoning_effort: "low"`
+  (solo a Groq; Gemini no documenta el campo).
+- Un bloque de parche que el modelo escribe con LF no coincide con un checkout
+  Windows CRLF: se compara tolerando el final de línea y se aplica con el EOL
+  del archivo (`src/lib/patch-match.ts`).
+- En `node --test` con type stripping, un módulo que un test importa no puede
+  tener imports de runtime con alias `@/`: el relativo con extensión `.ts`
+  (`allowImportingTsExtensions` está prendido) es el puente.
+- Una violación axe trae regla, selector y arreglo pero no el archivo: se
+  resuelve por los selectores extraídos del mapeo (mismo valor: `#x`,
+  `[id="x"]`, `[data-testid="x"]`) y solo si un archivo lo reclama.
+- El límite gratuito de Groq es por organización y por modelo; el TPM combinado
+  es por organización. Y el tier gratuito de Gemini entrena con el contenido que
+  recibe: clave sola no alcanza, hace falta opt-in explícito.
 
 ## Ramas del Proyecto
 
