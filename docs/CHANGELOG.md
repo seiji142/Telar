@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 2: imágenes rotas en la auditoría móvil y el umbral real de tap targets
+
+- **Cambió:** `measureGeometry` detecta `img` con `complete && naturalWidth === 0` (ignora `data:` y las que no terminaron de cargar) y guarda hasta 3 offenders con selector y `src`; la auditoría móvil suma el check `broken-images` y `deriveFlowStatus` pasa el flujo a ADVERTENCIA cuando hay alguna (campo opcional `brokenImages`); la auditoría sintética de `mapper-engine` deja de etiquetar 44×44 y dice 24×24 (WCAG 2.5.8), el mismo umbral que mide el runner.
+- **Por qué:** el ítem de fase 2 del roadmap pedía detectar "imágenes rotas" (nunca implementado) y declaraba tap targets ≥44px mientras el runner mide 24px desde `MEASURED_MIN_TARGET_PX`.
+- **Medido:** 289 tests (288 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; el ítem de fase 2 del roadmap cierra con las notas de umbral y CLS inline (`PerformanceObserver`, sin librería `web-vitals`).
+- **REPLAN:** pendiente opcional: preset tablet 768×1024 como tercer viewport (nota del roadmap). Deuda: la caché de prefijo de Groq sin `cached_tokens` en `usage`. Roadmap pendiente: fase 3 (indexador AST + CDP CSS + `eslint-plugin-jsx-a11y`).
+
 ### 2026-12-14 — axe reporta cada nodo y una clase resuelve su archivo (color-contrast)
 
 - **Cambió:** `runAxe` emite una entrada por nodo que falla (hasta 5 por violación) en vez de quedarse con `nodes[0]`; `axeTargets` resuelve selectores de clase/id que no están en el índice del mapeo buscando el texto en los archivos — primero la regla CSS (`.price`), luego el atributo (`"price"` en `class=`/`id=`) — y entre los aciertos gana la hoja de estilos cuando es única. `fileSelectors` lleva el contenido del archivo para esa búsqueda.

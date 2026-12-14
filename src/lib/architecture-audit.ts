@@ -435,14 +435,15 @@ export const DEFAULT_AUDIT_TASKS = [
     phase: 2,
     phaseTitle: "Fase 2 · Auditor UI/UX (0 tokens) + Capturas PNG",
     layer: "capa-1",
-    title: "Chequeo geométrico móvil + `web-vitals` (CLS, overflow, tap targets ≥44px)",
+    title: "Chequeo geométrico móvil (CLS, overflow, imágenes rotas, tap targets)",
     description:
-      "Detectar `scrollWidth > clientWidth`, inputs `< 16px` (auto-zoom iOS), botones `< 44×44px`, imágenes rotas y saltos CLS sin consumir tokens.",
+      "Detectar `scrollWidth > clientWidth`, inputs `< 16px` (auto-zoom iOS), botones `< 24×24px` (WCAG 2.5.8 AA), imágenes rotas y saltos CLS sin consumir tokens.",
     modulePath: "packages/ui-auditor/mobile-viewport-audit.ts",
     priority: "alta",
     effort: "2 días",
-    completed: false,
-    notes: "Añadir preset tablet 768×1024 como tercer viewport opcional.",
+    completed: true,
+    notes:
+      "CLS medido inline con PerformanceObserver (sin dependencia web-vitals). Tap targets en 24px (AA 2.5.8), no 44px (AAA 2.5.5). Pendiente opcional: preset tablet 768×1024 como tercer viewport.",
   },
   {
     phase: 3,

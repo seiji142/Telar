@@ -162,6 +162,9 @@ interface ViewportRun {
   tapTargetViolations: number;
   /** The elements behind the count, so a repair has something to aim at. */
   tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
+  /** Images that finished loading with zero natural width: a broken asset. */
+  brokenImages: number;
+  brokenImageOffenders: Array<{ selector: string; src: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -659,6 +662,8 @@ async function runViewport(
     offender: geometry.offender,
     tapTargetViolations: geometry.tapTargetViolations,
     tapTargetOffenders: geometry.tapTargetOffenders,
+    brokenImages: geometry.brokenImages,
+    brokenImageOffenders: geometry.brokenImageOffenders,
     minInputFontPx: geometry.minInputFontPx,
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
@@ -795,6 +800,8 @@ interface GeometryReport {
   metaViewportOk: boolean;
   elementCount: number;
   visibleTextLength: number;
+  brokenImages: number;
+  brokenImageOffenders: Array<{ selector: string; src: string }>;
 }
 
 /**
@@ -896,6 +903,21 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       );
     }
 
+    let brokenImages = 0;
+    const brokenImageOffenders: Array<{ selector: string; src: string }> = [];
+    for (const image of Array.from(document.querySelectorAll<HTMLImageElement>("img"))) {
+      const src = image.getAttribute("src") ?? "";
+      // A data URI never fails to load, and an image that has not finished
+      // loading is not broken: only `complete` with zero natural width is.
+      if (!src || src.startsWith("data:")) continue;
+      if (image.complete && image.naturalWidth === 0) {
+        brokenImages += 1;
+        if (brokenImageOffenders.length < 3) {
+          brokenImageOffenders.push({ selector: describe(image, image.getBoundingClientRect().width).selector, src: src.slice(0, 200) });
+        }
+      }
+    }
+
     const viewportMeta = document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "";
 
     return {
@@ -908,6 +930,8 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       metaViewportOk: /width\s*=\s*device-width/i.test(viewportMeta),
       elementCount: document.querySelectorAll("body *").length,
       visibleTextLength: (document.body.innerText ?? "").trim().length,
+      brokenImages,
+      brokenImageOffenders,
     };
     },
     { expectedWidth: deviceWidth, minTapTarget: MIN_TAP_TARGET_PX }
@@ -986,6 +1010,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     seriousAxeCount,
     contrastOnly,
     tapTargetViolations: mobile.tapTargetViolations,
+    brokenImages: desktop.brokenImages + mobile.brokenImages,
     blankPage: desktop.blankPage || mobile.blankPage,
   });
   // Etapa 2 measures do not change the arithmetic above, but they are findings:
@@ -1052,6 +1077,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     status:
       mobile.overflowPx > 0 ||
       mobile.tapTargetViolations > 0 ||
+      mobile.brokenImages > 0 ||
       mobile.minInputFontPx < 16 ||
       mobile.clsScore > 0.1 ||
       !mobile.metaViewportOk
@@ -1059,6 +1085,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
         : "OK",
     overflowPx: mobile.overflowPx,
     tapTargetViolations: mobile.tapTargetViolations,
+    brokenImages: mobile.brokenImages,
+    brokenImageOffenders: mobile.brokenImageOffenders,
     minInputFontPx: mobile.minInputFontPx,
     metaViewportOk: mobile.metaViewportOk,
     clsScore: Number(mobile.clsScore.toFixed(3)),
@@ -1222,6 +1250,14 @@ function buildMobileChecks(run: ViewportRun): MobileCheckItem[] {
       pass: run.minInputFontPx >= 16,
       measured: `${run.minInputFontPx}px`,
       expected: "≥ 16px",
+      library: "playwright-geometry",
+    },
+    {
+      id: "broken-images",
+      label: "Imágenes cargadas",
+      pass: run.brokenImages === 0,
+      measured: run.brokenImages === 0 ? "0 imágenes rotas" : `${run.brokenImages} imagen(es) rota(s)`,
+      expected: "0 imágenes rotas",
       library: "playwright-geometry",
     },
     {

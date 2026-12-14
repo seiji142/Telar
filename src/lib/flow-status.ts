@@ -21,6 +21,8 @@ export interface FlowStatusSignals {
   /** True when every serious axe rule is `color-contrast`. */
   contrastOnly: boolean;
   tapTargetViolations: number;
+  /** Optional so older callers and tests need not carry it; absent means none. */
+  brokenImages?: number;
   /** The page rendered but it is not the app: a stub, an error notice, a blank body. */
   blankPage: boolean;
 }
@@ -157,7 +159,7 @@ export function deriveFlowStatus(signals: FlowStatusSignals): {
     };
   }
 
-  if (signals.tapTargetViolations > 0 || signals.consoleErrorCount > 0) {
+  if (signals.tapTargetViolations > 0 || signals.consoleErrorCount > 0 || (signals.brokenImages ?? 0) > 0) {
     return { status: "ADVERTENCIA", errorType: "none" };
   }
 

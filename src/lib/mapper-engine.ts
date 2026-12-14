@@ -202,7 +202,7 @@ function buildHealthyMobileAudit(override?: Partial<MobileAuditResult>): MobileA
     override?.status ??
     (overflowPx > 0 || !metaViewportOk
       ? "ADVERTENCIA"
-      : tapTargetViolations > 0 || minInputFontPx < 16 || clsScore > 0.1
+      : tapTargetViolations > 0 || (override?.brokenImages ?? 0) > 0 || minInputFontPx < 16 || clsScore > 0.1
         ? "ADVERTENCIA"
         : "OK");
 
@@ -212,6 +212,7 @@ function buildHealthyMobileAudit(override?: Partial<MobileAuditResult>): MobileA
     status,
     overflowPx,
     tapTargetViolations,
+    brokenImages: override?.brokenImages ?? 0,
     minInputFontPx,
     metaViewportOk,
     clsScore,
@@ -226,11 +227,11 @@ function buildHealthyMobileAudit(override?: Partial<MobileAuditResult>): MobileA
       },
       {
         id: "target-size",
-        label: "Tap targets táctiles ≥ 44×44px",
+        label: "Tap targets táctiles ≥ 24×24px",
         pass: tapTargetViolations === 0,
-        measured: tapTargetViolations === 0 ? "48×48px OK" : `${tapTargetViolations} elementos < 44px`,
-        expected: "≥ 44×44px (WCAG 2.5.8)",
-        library: "@axe-core/playwright",
+        measured: tapTargetViolations === 0 ? "todos ≥ 24px" : `${tapTargetViolations} elementos < 24px`,
+        expected: "≥ 24×24px (WCAG 2.5.8)",
+        library: "playwright-geometry",
       },
       {
         id: "input-font",

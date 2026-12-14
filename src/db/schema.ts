@@ -222,6 +222,9 @@ export interface MobileAuditResult {
   status: "OK" | "ADVERTENCIA" | "FALLIDO";
   overflowPx: number;
   tapTargetViolations: number;
+  /** Set by the real runner; absent on the synthetic healthy audit. */
+  brokenImages?: number;
+  brokenImageOffenders?: Array<{ selector: string; src: string }>;
   minInputFontPx: number;
   metaViewportOk: boolean;
   clsScore: number;
