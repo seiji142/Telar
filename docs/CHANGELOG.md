@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 3, slice 1: el índice de selectores tolera JSX real y se cachea por SHA-256
+
+- **Cambió:** `extractStableSelectors` y `getHeuristicFill` se mudan a `src/lib/selector-index.ts`; el regex `<(tag)([^>]*)>` se reemplaza por `scanTags`, que recorre la etiqueta con estado (comillas, `` ` ``, llaves `{ }`) hasta el `>` en profundidad 0 e ignora comentarios HTML; el índice se cachea por `sha256(contenido):ruta` (tope 200, se devuelve una copia por llamada). `mapper-engine` re-exporta ambos para no romper a sus consumidores.
+- **Por qué:** el regex cortaba en el `>` de una arrow function (`onClick={() => …}`) o de un string con `>`, así que un `<button>` con `data-testid` después de eso perdía selector y línea; y cada mapeo re-escaneaba archivos sin cambios (fase 3 del roadmap: índice estático con caché SHA-256).
+- **Medido:** 299 tests (298 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; un botón con `onClick={() => setOpen(true)}` antes de `data-testid` ahora entra con su línea, una etiqueta multilínea reporta la línea de apertura y un tag comentado no es elemento.
+- **REPLAN:** slice 1 de fase 3; el ítem del roadmap sigue abierto con lo que falta: **CDP CSS** (origen real de la regla para overflow), `eslint-plugin-jsx-a11y` y **Source Maps** para chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
 ### 2026-12-14 — Fase 2: imágenes rotas en la auditoría móvil y el umbral real de tap targets
 
 - **Cambió:** `measureGeometry` detecta `img` con `complete && naturalWidth === 0` (ignora `data:` y las que no terminaron de cargar) y guarda hasta 3 offenders con selector y `src`; la auditoría móvil suma el check `broken-images` y `deriveFlowStatus` pasa el flujo a ADVERTENCIA cuando hay alguna (campo opcional `brokenImages`); la auditoría sintética de `mapper-engine` deja de etiquetar 44×44 y dice 24×24 (WCAG 2.5.8), el mismo umbral que mide el runner.
