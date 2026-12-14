@@ -11,10 +11,34 @@
 export const GROQ_TPM_LIMIT = 8000;
 export const GROQ_WINDOW_MS = 60_000;
 
+/**
+ * Measured token ceiling for one repair run. The roadmap promised a per-flow cap
+ * and the provider charges every resent turn, so the default is one minute of
+ * the per-minute window: a run that fits it never has to wait for one.
+ * Overridable per environment with `REPAIR_RUN_TOKEN_BUDGET`.
+ */
+export function repairRunTokenBudget(env: Record<string, string | undefined> = process.env): number {
+  const configured = Number(env.REPAIR_RUN_TOKEN_BUDGET ?? "");
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
+  return GROQ_TPM_LIMIT;
+}
+
 export interface LedgerEntry {
   /** Epoch milliseconds when the request finished. */
   at: number;
   tokens: number;
+  /** Model that spent the tokens: Groq keeps a separate ceiling per model. */
+  model?: string;
+  /** Prompt tokens the provider served from its cache; they do not count. */
+  cached?: number;
+}
+
+/** Requests per day left for this organization, learned from its own headers. */
+export interface DailyQuota {
+  limit: number;
+  remaining: number;
+  /** Epoch milliseconds when the daily counter resets, when advertised. */
+  resetAt?: number;
 }
 
 export interface GroqAccount {
@@ -24,13 +48,37 @@ export interface GroqAccount {
   blockedUntil?: number;
   /** Groq applies limits per organization, not per API key. */
   organization?: string;
+  /** Published by `x-ratelimit-*-requests`; absent when the provider omits it. */
+  quota?: DailyQuota;
 }
 
-/** Tokens still inside the rolling window, ignoring what already aged out. */
-export function spentInWindow(entries: LedgerEntry[], now: number, windowMs = GROQ_WINDOW_MS): number {
+/**
+ * Tokens this entry actually charges against a limit. Groq documents that
+ * cached prompt tokens do not count towards rate limits, so billing the raw
+ * total made turns wait for room that was already there.
+ */
+export function chargedTokens(entry: LedgerEntry): number {
+  return Math.max(0, entry.tokens - (entry.cached ?? 0));
+}
+
+/**
+ * Tokens still inside the rolling window, ignoring what already aged out.
+ * With `model`, only that model's spend counts: the per-minute ceiling is per
+ * model, so two models of one organization do not compete for the same room.
+ * Entries without a model (older runs) stay charged to every model, which is
+ * conservative on purpose.
+ */
+export function spentInWindow(
+  entries: LedgerEntry[],
+  now: number,
+  windowMs = GROQ_WINDOW_MS,
+  model?: string
+): number {
   let spent = 0;
   for (const entry of entries) {
-    if (now - entry.at < windowMs) spent += entry.tokens;
+    if (now - entry.at >= windowMs) continue;
+    if (model !== undefined && entry.model !== undefined && entry.model !== model) continue;
+    spent += chargedTokens(entry);
   }
   return spent;
 }
@@ -43,20 +91,22 @@ export function waitForAccount(
   entries: LedgerEntry[],
   cost: number,
   now: number,
-  limit = GROQ_TPM_LIMIT
+  limit = GROQ_TPM_LIMIT,
+  model?: string
 ): number {
   if (cost > limit) return -1;
-  if (spentInWindow(entries, now) + cost <= limit) return 0;
+  if (spentInWindow(entries, now, GROQ_WINDOW_MS, model) + cost <= limit) return 0;
 
   const ordered = [...entries]
     .filter((entry) => now - entry.at < GROQ_WINDOW_MS)
+    .filter((entry) => model === undefined || entry.model === undefined || entry.model === model)
     .sort((a, b) => a.at - b.at);
 
-  let spent = spentInWindow(entries, now);
+  let spent = spentInWindow(entries, now, GROQ_WINDOW_MS, model);
   let readyAt = now;
   for (const entry of ordered) {
     if (spent + cost <= limit) break;
-    spent -= entry.tokens;
+    spent -= chargedTokens(entry);
     readyAt = Math.max(readyAt, entry.at + GROQ_WINDOW_MS);
   }
   return spent + cost <= limit ? readyAt - now : -1;
@@ -70,14 +120,29 @@ export interface TurnPlan {
 }
 
 /**
+ * Whether this organization can still take a request today. An announced
+ * `remaining` of zero blocks it until the advertised reset; a reset already in
+ * the past frees it again without waiting for a new header.
+ */
+export function quotaAvailable(account: GroqAccount, now: number): boolean {
+  const quota = account.quota;
+  if (!quota) return true;
+  if (quota.remaining > 0) return true;
+  return quota.resetAt !== undefined && quota.resetAt <= now;
+}
+
+/**
  * Picks the account that can run this turn soonest, preferring one that needs no
  * wait at all. Ties go to the first account so a run stays predictable.
+ * An account that ran out of daily requests reports its reset as the wait, so
+ * the caller's bounded budget decides whether to wait or give up.
  */
 export function chooseAccount(
   accounts: GroqAccount[],
   cost: number,
   now: number,
-  limit = GROQ_TPM_LIMIT
+  limit = GROQ_TPM_LIMIT,
+  model?: string
 ): TurnPlan {
   if (accounts.length === 0) return { accountIndex: null, waitMs: -1 };
 
@@ -85,9 +150,12 @@ export function chooseAccount(
   let bestWait = Number.POSITIVE_INFINITY;
 
   for (const [index, account] of accounts.entries()) {
-    const usageWait = waitForAccount(account.entries, cost, now, limit);
+    const usageWait = waitForAccount(account.entries, cost, now, limit, model);
     const blockedWait = Math.max(0, (account.blockedUntil ?? 0) - now);
-    const wait = usageWait < 0 ? -1 : Math.max(usageWait, blockedWait);
+    const quotaWait = quotaAvailable(account, now)
+      ? 0
+      : Math.max(0, (account.quota?.resetAt ?? 0) - now);
+    const wait = usageWait < 0 ? -1 : Math.max(usageWait, blockedWait, quotaWait);
     if (wait === 0) return { accountIndex: index, waitMs: 0 };
     if (wait > 0 && wait < bestWait) {
       bestWait = wait;
@@ -99,10 +167,63 @@ export function chooseAccount(
   return { accountIndex: bestIndex, waitMs: bestWait };
 }
 
-/** Records a finished request against the account that ran it. */
-export function recordUsage(account: GroqAccount, tokens: number, now: number): void {
-  account.entries.push({ at: now, tokens });
+/**
+ * Records a finished request against the account that ran it. `cached` is what
+ * the provider served from its prompt cache: it is stored so the window can
+ * charge only the difference.
+ */
+export function recordUsage(
+  account: GroqAccount,
+  tokens: number,
+  now: number,
+  details: { model?: string; cached?: number } = {}
+): void {
+  account.entries.push({
+    at: now,
+    tokens,
+    model: details.model,
+    cached: details.cached && details.cached > 0 ? details.cached : undefined,
+  });
   account.entries = account.entries.filter((entry) => now - entry.at < GROQ_WINDOW_MS).slice(-40);
+}
+
+/** Parses durations such as `7.66s` or `1m2.5s` into milliseconds. */
+export function parseDurationMs(value: string | null | undefined): number | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/);
+  if (!match || (match[1] === undefined && match[2] === undefined)) return null;
+  const minutes = Number(match[1] ?? 0);
+  const seconds = Number(match[2] ?? 0);
+  return Math.ceil(minutes * 60_000 + seconds * 1000);
+}
+
+/**
+ * Daily request quota as the response headers report it. Groq documents that
+ * `x-ratelimit-*-requests` always refers to requests per day, so the real
+ * ceiling arrives with the answer instead of being guessed locally.
+ */
+export function dailyQuotaFromHeaders(headers: Pick<Headers, "get">, now = Date.now()): DailyQuota | null {
+  const limitRaw = headers.get("x-ratelimit-limit-requests")?.trim();
+  const remainingRaw = headers.get("x-ratelimit-remaining-requests")?.trim();
+  if (!limitRaw || !remainingRaw) return null;
+
+  const limit = Number(limitRaw);
+  const remaining = Number(remainingRaw);
+  if (!Number.isFinite(limit) || !Number.isFinite(remaining)) return null;
+
+  const resetMs = parseDurationMs(headers.get("x-ratelimit-reset-requests"));
+  return {
+    limit,
+    remaining,
+    resetAt: resetMs === null ? undefined : now + resetMs,
+  };
+}
+
+/** Applies the quota headers of a finished request to its account. */
+export function applyQuotaHeaders(account: GroqAccount, headers: Pick<Headers, "get">, now = Date.now()): void {
+  const quota = dailyQuotaFromHeaders(headers, now);
+  if (quota) account.quota = quota;
 }
 
 /** The organization a failure belongs to, so two keys of one account are detected. */
@@ -120,13 +241,7 @@ export function groqRetryDelayMs(headers: Pick<Headers, "get">): number | null {
     const seconds = Number(retryAfter);
     if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
   }
-
-  const reset = headers.get("x-ratelimit-reset-tokens")?.trim();
-  const match = reset?.match(/^(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/);
-  if (!match || (match[1] === undefined && match[2] === undefined)) return null;
-  const minutes = Number(match[1] ?? 0);
-  const seconds = Number(match[2] ?? 0);
-  return Math.ceil(minutes * 60_000 + seconds * 1000);
+  return parseDurationMs(headers.get("x-ratelimit-reset-tokens"));
 }
 
 export interface GroqExecutionOptions {
@@ -169,6 +284,8 @@ export async function executeGroqRequest(options: GroqExecutionOptions): Promise
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const response = await request(accounts[accountIndex].key);
+    // The response is the only source of truth about the daily ceiling.
+    applyQuotaHeaders(accounts[accountIndex], response.headers, now());
     if (response.ok) return { response, accountIndex, waitedMs, attempts: attempt };
 
     const body = await response.text();

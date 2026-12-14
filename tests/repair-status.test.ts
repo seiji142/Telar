@@ -41,6 +41,20 @@ test("si nada mejoró, el parche no alcanzó", () => {
   assert.equal(repairStatusFor({ ...base, failingChecksBefore: 2, failingChecksAfter: 2 }), "failed");
 });
 
+test("una corrida cortada por presupuesto es parcial, no un fallo del agente", () => {
+  // Aplicó algo y no pudo terminar: el veredicto es sobre el parche, no sobre
+  // cuánto se pudo gastar.
+  assert.equal(repairStatusFor({ ...base, budgetExhausted: true }), "partial");
+});
+
+test("un flujo en OK sigue siendo verificado aunque el presupuesto se haya agotado", () => {
+  assert.equal(repairStatusFor({ ...base, flowStatus: "OK", budgetExhausted: true }), "verified");
+});
+
+test("sin parche, el presupuesto agotado no convierte un fallo en parcial", () => {
+  assert.equal(repairStatusFor({ ...base, patches: 0, targetsAtStart: 2, budgetExhausted: true }), "failed");
+});
+
 test("una auditoría ausente no inventa mejoras ni fallos", () => {
   assert.equal(failingChecks(undefined), 0);
   assert.equal(failingChecks(null), 0);

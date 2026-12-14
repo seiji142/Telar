@@ -9,6 +9,7 @@
     "db:push": "drizzle-kit push",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "measure:router": "node scripts/qa-router-measure.mjs",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"tests/**/*.test.ts\""
   },
   "dependencies": {

@@ -3,10 +3,16 @@ import assert from "node:assert/strict";
 
 import {
   chooseAccount,
+  chargedTokens,
+  dailyQuotaFromHeaders,
   executeGroqRequest,
   groqRetryDelayMs,
+  GROQ_TPM_LIMIT,
+  GROQ_WINDOW_MS,
   organizationFromError,
+  quotaAvailable,
   recordUsage,
+  repairRunTokenBudget,
   spentInWindow,
   waitForAccount,
   type GroqAccount,
@@ -205,4 +211,83 @@ test("un error que no es 429 no se reintenta", async () => {
 
   assert.equal(calls, 1);
   assert.equal(result.error?.status, 400);
+});
+
+test("dos modelos de una organización no se descuentan entre sí", () => {
+  const entries = [
+    { at: T0, tokens: 8000, model: "openai/gpt-oss-120b" },
+    { at: T0 + 1000, tokens: 0, model: "openai/gpt-oss-20b" },
+  ];
+
+  assert.equal(spentInWindow(entries, T0 + 2000, GROQ_WINDOW_MS, "openai/gpt-oss-120b"), 8000);
+  assert.equal(spentInWindow(entries, T0 + 2000, GROQ_WINDOW_MS, "openai/gpt-oss-20b"), 0);
+  assert.equal(waitForAccount(entries, 5600, T0 + 2000, GROQ_TPM_LIMIT, "openai/gpt-oss-20b"), 0);
+});
+
+test("los tokens cacheados no cuentan contra la ventana", () => {
+  const entries = [{ at: T0, tokens: 6000, cached: 5800 }];
+
+  assert.equal(chargedTokens(entries[0]), 200);
+  assert.equal(spentInWindow(entries, T0 + 1000), 200);
+  assert.equal(waitForAccount(entries, 5600, T0 + 1000), 0);
+});
+
+test("el ledger guarda el modelo de cada turno y lo que salió de caché", () => {
+  const a = account("a");
+  recordUsage(a, 6000, T0, { model: "openai/gpt-oss-20b", cached: 5000 });
+
+  assert.deepEqual(a.entries, [{ at: T0, tokens: 6000, model: "openai/gpt-oss-20b", cached: 5000 }]);
+  assert.equal(spentInWindow(a.entries, T0, GROQ_WINDOW_MS), 1000);
+});
+
+test("una organización sin requests del día espera el reinicio en vez de fallar", () => {
+  const spent = account("groq");
+  spent.quota = { limit: 1000, remaining: 0, resetAt: T0 + 30_000 };
+  const free = account("gemini");
+
+  assert.equal(quotaAvailable(spent, T0), false);
+  assert.deepEqual(chooseAccount([spent], 1000, T0), { accountIndex: 0, waitMs: 30_000 });
+  assert.deepEqual(chooseAccount([spent, free], 1000, T0), { accountIndex: 1, waitMs: 0 });
+  assert.equal(quotaAvailable(spent, T0 + 30_000), true);
+});
+
+test("la cuota diaria se lee de los headers del proveedor", () => {
+  const headers = new Headers({
+    "x-ratelimit-limit-requests": "1000",
+    "x-ratelimit-remaining-requests": "0",
+    "x-ratelimit-reset-requests": "2m59.56s",
+  });
+
+  assert.deepEqual(dailyQuotaFromHeaders(headers, T0), { limit: 1000, remaining: 0, resetAt: T0 + 179_560 });
+  assert.equal(dailyQuotaFromHeaders(new Headers(), T0), null);
+});
+
+test("el presupuesto de la corrida arranca en la ventana del proveedor y se puede acotar", () => {
+  // Por defecto: una corrida que entra en un minuto no espera nunca.
+  assert.equal(repairRunTokenBudget({}), GROQ_TPM_LIMIT);
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "3000" }), 3000);
+  // Un valor inválido no puede dejar el presupuesto en cero ni en NaN.
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "no-es-un-numero" }), GROQ_TPM_LIMIT);
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "-5" }), GROQ_TPM_LIMIT);
+});
+
+test("un turno exitoso actualiza la cuota del día de esa organización", async () => {
+  const a = account("a");
+  const result = await executeGroqRequest({
+    accounts: [a],
+    initialAccountIndex: 0,
+    estimatedCost: 1000,
+    request: async () =>
+      new Response("{}", {
+        status: 200,
+        headers: {
+          "x-ratelimit-limit-requests": "20",
+          "x-ratelimit-remaining-requests": "19",
+        },
+      }),
+  });
+
+  assert.equal(result.response?.status, 200);
+  assert.equal(a.quota?.limit, 20);
+  assert.equal(a.quota?.remaining, 19);
 });
