@@ -621,11 +621,21 @@ async function runViewport(
 
   const geometry = await measureGeometry(page, viewport.width);
   // The matched CSS rule is better evidence than a text search: ask the
-  // browser which rules actually apply to the overflowing element.
-  const cssOrigin =
-    geometry.overflowPx > 0 && geometry.offender
-      ? await locateCssOrigin(context, page, geometry.offender.selector, input.files)
-      : null;
+  // browser which rules actually apply to the overflowing element. The closing
+  // state is queried first; when the overflow only exists during a step, the
+  // step's offender is queried at closing (if it is still there).
+  let cssOrigin: CssRuleOrigin | null = null;
+  if (geometry.overflowPx > 0 && geometry.offender) {
+    cssOrigin = await locateCssOrigin(context, page, geometry.offender.selector, input.files);
+  }
+  if (!cssOrigin) {
+    const steppedOffender = steps
+      .filter((step) => step.measurement && step.measurement.overflowPx > 0 && step.measurement.offenderSelector)
+      .sort((a, b) => (b.measurement!.overflowPx ?? 0) - (a.measurement!.overflowPx ?? 0))[0]?.measurement?.offenderSelector;
+    if (steppedOffender) {
+      cssOrigin = await locateCssOrigin(context, page, steppedOffender, input.files);
+    }
+  }
 
   let axe: AxeViolation[] = [];
   try {
@@ -1119,15 +1129,12 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       : null);
 
   // The browser's matched rule (CDP) wins over the text search when it resolves
-  // to a project file and was measured on the same element the overflow points
-  // at; the heuristic stays as the fallback for compiled chunks or a different
-  // offender.
-  const cdpOrigin =
-    offender === null
-      ? null
-      : [mobile, desktop]
-          .filter((run) => run.cssOrigin && run.offender && run.offender.selector === offender.selector)
-          .map((run) => run.cssOrigin)[0] ?? null;
+  // to a project file; the heuristic stays as fallback for compiled chunks or a
+  // state CDP could not resolve. The viewport that owned the overflow decides
+  // which run's origin applies, since the two viewports report different
+  // selector spellings for the same element.
+  const sourceRun = stepIsSource && worstStep?.measurement?.viewport === "desktop" ? desktop : mobile;
+  const cdpOrigin = sourceRun.cssOrigin;
   const layoutRoot = cdpOrigin ?? findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
 
