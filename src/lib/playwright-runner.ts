@@ -1119,8 +1119,15 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       : null);
 
   // The browser's matched rule (CDP) wins over the text search when it resolves
-  // to a project file; the heuristic stays as the fallback for compiled chunks.
-  const cdpOrigin = stepIsSource ? null : mobile.cssOrigin ?? desktop.cssOrigin;
+  // to a project file and was measured on the same element the overflow points
+  // at; the heuristic stays as the fallback for compiled chunks or a different
+  // offender.
+  const cdpOrigin =
+    offender === null
+      ? null
+      : [mobile, desktop]
+          .filter((run) => run.cssOrigin && run.offender && run.offender.selector === offender.selector)
+          .map((run) => run.cssOrigin)[0] ?? null;
   const layoutRoot = cdpOrigin ?? findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
 
