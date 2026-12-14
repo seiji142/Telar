@@ -93,6 +93,15 @@ export function externalProviderEnabled(env: Record<string, string | undefined> 
 }
 
 /**
+ * A provider refusing the model's own output is a model failure, not the end of
+ * the run. Measured on `openai/gpt-oss-20b`: HTTP 400 "Failed to parse tool
+ * call arguments as JSON". The next model in the chain gets the same turn.
+ */
+export function isModelOutputRejection(status: number, body: string): boolean {
+  return status === 400 && /tool call/i.test(body);
+}
+
+/**
  * Next route after a rejection, or undefined when the chain is exhausted and the
  * caller should report what the last model could not close.
  */

@@ -6,6 +6,7 @@ import {
   classifyTarget,
   escalate,
   externalProviderEnabled,
+  isModelOutputRejection,
   routeChain,
   type ModelRoute,
 } from "../src/lib/repair-routing.ts";
@@ -76,6 +77,15 @@ test("escalar avanza al siguiente de la cadena y se detiene al final", () => {
 test("escalar un modelo que no está en la cadena vuelve al primero", () => {
   const chain = routeChain("geometry");
   assert.deepEqual(escalate(chain, { provider: "groq", model: "otro/modelo" }), SMALL);
+});
+
+test("el proveedor que rechaza la salida del modelo es falla del modelo, no fin de la corrida", () => {
+  // Medido en el entorno de test: gpt-oss-20b devolvió argumentos de tool call
+  // que no son JSON y Groq respondió 400. Corresponde escalar, no abortar.
+  assert.equal(isModelOutputRejection(400, '{"error":{"message":"Failed to parse tool call arguments as JSON"}}'), true);
+  assert.equal(isModelOutputRejection(400, '{"error":{"message":"Invalid API key"}}'), false);
+  assert.equal(isModelOutputRejection(429, '{"error":{"message":"tool call rate limit"}}'), false);
+  assert.equal(isModelOutputRejection(500, "Failed to parse tool call arguments"), false);
 });
 
 test("el código no sale de la máquina sin clave y opt-in explícito", () => {

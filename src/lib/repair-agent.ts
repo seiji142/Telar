@@ -25,7 +25,7 @@ import {
   repairRunTokenBudget,
   type GroqAccount,
 } from "@/lib/groq-window";
-import { classifyBatch, escalate, externalProviderEnabled, routeChain } from "@/lib/repair-routing";
+import { classifyBatch, escalate, externalProviderEnabled, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 import type { TargetOrigin } from "@/lib/repair-routing";
 
@@ -490,6 +490,8 @@ export async function runSurgicalRepair(params: {
   // happened and what already reached disk.
   let promptTokens = 0;
   let completionTokens = 0;
+  // Which model was actually answering when a run failed before producing work.
+  let attemptedModel = model === "auto" ? "sin-respuesta" : model;
   const toolCalls: RepairToolCall[] = [];
   const patches: RepairPatch[] = [];
   const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
@@ -561,9 +563,16 @@ export async function runSurgicalRepair(params: {
       let previousCompletionTokens = 0;
       let cachedTokens = 0;
       let budgetExhausted = false;
+      let providerFailures = 0;
       const MAX_TOTAL_WAIT_MS = 180_000;
 
-      for (let turn = 0; turn < MAX_TURNS; turn++) {
+      // The turn counter advances only when a request actually produced work: a
+      // provider that rejects the model's own output (a malformed tool-call
+      // payload, measured on gpt-oss-20b) escalates to the next model without
+      // spending the run's patch turn.
+      let turn = 0;
+      while (turn < MAX_TURNS) {
+        attemptedModel = route.model;
         // Measured spend, not an estimate: the provider already told us.
         if (promptTokens + completionTokens >= runBudget) {
           budgetExhausted = true;
@@ -626,6 +635,16 @@ export async function runSurgicalRepair(params: {
         totalWaitedMs += outcome.waitedMs;
         turnWaitedMs += outcome.waitedMs;
         if (outcome.error) {
+          // The provider refused the model's own output (measured on
+          // gpt-oss-20b: "Failed to parse tool call arguments as JSON"). That
+          // is a model failure, not the end of the run: the next model in the
+          // chain gets the turn, and the patch budget stays intact.
+          const nextRoute = escalate(chain, route);
+          if (isModelOutputRejection(outcome.error.status, outcome.error.body) && nextRoute) {
+            providerFailures += 1;
+            route = nextRoute;
+            continue;
+          }
           throw new Error(describeGroqError(outcome.error.status, outcome.error.body));
         }
         if (!outcome.response) throw new Error("El proveedor no devolvió una respuesta utilizable.");
@@ -876,6 +895,8 @@ export async function runSurgicalRepair(params: {
           finalSummary = String(msg.content || "").trim();
           break;
         }
+
+        turn += 1;
       }
 
       // Always verify at the end: real browser when wired, static table otherwise.
@@ -970,7 +991,7 @@ export async function runSurgicalRepair(params: {
       return {
         success: false,
         provider: "groq-api-live",
-        model: model === "auto" ? "sin-respuesta" : model,
+        model: attemptedModel,
         promptTokens,
         completionTokens,
         totalTokens: total,
