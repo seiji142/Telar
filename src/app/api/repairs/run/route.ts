@@ -16,6 +16,7 @@ import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
+import { fileSelectors } from "@/lib/axe-targets";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -174,7 +175,11 @@ export async function POST(request: Request) {
       groqApiKey,
       // What the flow offered before the run, so the router classifies the batch
       // on where each target was measured instead of guessing from a label.
-      targetsAtStart: remainingTargets({ steps: flow.steps, diagnostics: flow.diagnostics }),
+      targetsAtStart: remainingTargets({
+        steps: flow.steps,
+        diagnostics: flow.diagnostics,
+        files: fileSelectors(files),
+      }),
       hooks: {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).
@@ -266,7 +271,11 @@ export async function POST(request: Request) {
             engine: verification.engine,
             summary: verification.diagnostics.summary,
             durationMs: verification.durationMs,
-            pending: remainingTargets(verification),
+            pending: remainingTargets({
+              steps: verification.steps,
+              diagnostics: verification.diagnostics,
+              files: fileSelectors(workingFiles),
+            }),
           };
         },
         // The verification persisted the flow again, but the route reads the
@@ -396,7 +405,11 @@ export async function POST(request: Request) {
     const resolvedTargets = findingEvidence.filter((item) => item.resolved).length;
     // What the flow offered before the run: with zero targets the agent cannot
     // patch anything, and calling that "failed" blames it for not working.
-    const targetsAtStart = remainingTargets({ steps: flow.steps, diagnostics: flow.diagnostics }).length;
+    const targetsAtStart = remainingTargets({
+      steps: flow.steps,
+      diagnostics: flow.diagnostics,
+      files: fileSelectors(files),
+    }).length;
     const repairStatus = repairStatusFor({
       flowStatus: verified.status,
       patches: patches.length,

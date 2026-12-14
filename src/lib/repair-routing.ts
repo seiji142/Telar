@@ -16,7 +16,16 @@
 export type TargetKind = "geometry" | "logic";
 
 /** Where the target was measured; the origin, not the file name, classifies it. */
-export type TargetOrigin = "tap-target" | "hover" | "scroll" | "click" | "tab" | "focus" | "text" | "step";
+export type TargetOrigin =
+  | "tap-target"
+  | "hover"
+  | "scroll"
+  | "click"
+  | "tab"
+  | "focus"
+  | "text"
+  | "step"
+  | "a11y";
 
 export interface ModelRoute {
   provider: "groq" | "gemini";
