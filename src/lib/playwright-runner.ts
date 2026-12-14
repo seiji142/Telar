@@ -115,18 +115,40 @@ async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);
 }
 
+const MAX_AXE_NODES_PER_VIOLATION = 5;
+
 async function runAxe(page: Page, viewport: "desktop" | "mobile"): Promise<AxeViolation[]> {
   const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-  return analysis.violations.map((violation) => ({
-    ruleId: violation.id,
-    impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
-    wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
-    selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
-    viewport,
-    description: violation.help,
-    failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
-    helpUrl: violation.helpUrl,
-  }));
+  const entries: AxeViolation[] = [];
+  for (const violation of analysis.violations) {
+    const base = {
+      ruleId: violation.id,
+      impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
+      wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
+      viewport,
+      description: violation.help,
+      helpUrl: violation.helpUrl,
+    };
+    // One entry per failing node, not just the first: a rule like contrast or
+    // tap-target rules fails on several elements, and each one is its own fix.
+    const nodes = (violation.nodes ?? []).slice(0, MAX_AXE_NODES_PER_VIOLATION);
+    if (nodes.length === 0) {
+      entries.push({
+        ...base,
+        selector: violation.id,
+        failureSummary: violation.description.slice(0, 400),
+      });
+      continue;
+    }
+    for (const node of nodes) {
+      entries.push({
+        ...base,
+        selector: (node.target ?? [violation.id]).join(" "),
+        failureSummary: (node.failureSummary ?? violation.description).slice(0, 400),
+      });
+    }
+  }
+  return entries;
 }
 
 interface ViewportRun {

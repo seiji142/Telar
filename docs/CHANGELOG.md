@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — axe reporta cada nodo y una clase resuelve su archivo (color-contrast)
+
+- **Cambió:** `runAxe` emite una entrada por nodo que falla (hasta 5 por violación) en vez de quedarse con `nodes[0]`; `axeTargets` resuelve selectores de clase/id que no están en el índice del mapeo buscando el texto en los archivos — primero la regla CSS (`.price`), luego el atributo (`"price"` en `class=`/`id=`) — y entre los aciertos gana la hoja de estilos cuando es única. `fileSelectors` lleva el contenido del archivo para esa búsqueda.
+- **Por qué:** deuda declarada: una regla axe sobre varios elementos solo mostraba el primero, y una regla fuera del markup (`color-contrast`) no tenía archivo al cual apuntar el parche.
+- **Medido:** 288 tests (287 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; una clase presente en hoja y markup resuelve a la hoja, una en dos hojas no elige archivo.
+- **REPLAN:** queda como deuda: la caché de prefijo de Groq sin `cached_tokens` en `usage` (depende del proveedor). Roadmap: fase 2 (`web-vitals`/CLS) y fase 3 (indexador AST).
+
 ### 2026-12-14 — Un error de consola real es un blanco reparable
 
 - **Cambió:** `pageerror` guarda el primer frame del stack (antes descartaba el stack y ponía la ruta del flujo con línea 0); `consoleTargets` resuelve la URL o el path del bundle a un archivo del proyecto (`http://…/src/…`, `webpack-internal:///…./src/…`, `app.js`) y crea un blanco `console` por archivo:línea (tope 2, solo `error`, nunca chunks `_next/` ni `node_modules`); el payload `consola` lleva archivo y fragmento; el prompt explica que se cierra la causa y no con un `try/catch` vacío.

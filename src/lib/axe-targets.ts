@@ -28,11 +28,17 @@ export interface AxeViolationLike {
 export interface FileSelectors {
   filePath: string;
   selectors: Array<{ selector: string; line: number }>;
+  /** Optional source text: a class selector is not in the mapper's index, so it is searched as text. */
+  content?: string;
 }
 
 /** Shapes project files (with their extracted selectors) for the resolver. */
 export function fileSelectors(
-  files: Array<{ filePath: string; extractedSelectors?: Array<{ selector: string; line: number }> }>
+  files: Array<{
+    filePath: string;
+    extractedSelectors?: Array<{ selector: string; line: number }>;
+    content?: string;
+  }>
 ): FileSelectors[] {
   return files.map((file) => ({
     filePath: file.filePath,
@@ -40,6 +46,7 @@ export function fileSelectors(
       selector: selector.selector,
       line: selector.line,
     })),
+    content: file.content,
   }));
 }
 
@@ -72,13 +79,58 @@ function resolveFile(selector: string, files: FileSelectors[]): { filePath: stri
   if (exact.length > 1) return null;
 
   const value = selectorValue(selector);
-  if (!value) return null;
-  const byValue = files.flatMap((file) =>
-    file.selectors
-      .filter((candidate) => selectorValue(candidate.selector) === value)
-      .map((candidate) => ({ filePath: file.filePath, line: candidate.line }))
-  );
-  return byValue.length === 1 ? byValue[0] : null;
+  if (value) {
+    const byValue = files.flatMap((file) =>
+      file.selectors
+        .filter((candidate) => selectorValue(candidate.selector) === value)
+        .map((candidate) => ({ filePath: file.filePath, line: candidate.line }))
+    );
+    if (byValue.length === 1) return byValue[0];
+    if (byValue.length > 1) return null;
+  }
+
+  // A class selector (`.price`, or a descendant chain ending in one) is not in
+  // the mapper's extracted index — it lives in CSS or in a className. Searching
+  // the source text resolves it when exactly one file contains the token; the
+  // CSS rule that sets a color is found this way, which is what `color-contrast`
+  // needs to become repairable.
+  for (const needle of searchNeedles(selector)) {
+    const hits: Array<{ filePath: string; line: number }> = [];
+    for (const file of files) {
+      if (!file.content) continue;
+      const lines = file.content.split("\n");
+      const index = lines.findIndex((line) => line.includes(needle));
+      if (index >= 0) hits.push({ filePath: file.filePath, line: index + 1 });
+    }
+    if (hits.length === 0) continue;
+    // A class appears both in the rule and in the markup that uses it; the
+    // stylesheet is where its color is decided, so it wins when it is unique.
+    const stylesheets = hits.filter((hit) => isStylesheet(hit.filePath));
+    if (stylesheets.length === 1) return stylesheets[0];
+    if (stylesheets.length > 1) return null;
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  return null;
+}
+
+function isStylesheet(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return lower.endsWith(".css") || lower.endsWith(".scss") || lower.endsWith(".sass") || lower.endsWith(".less");
+}
+
+/**
+ * Literal text to look for, most specific first: the CSS rule (`.price`), then
+ * the same token as an attribute value (`class="price"`, `id="list"`).
+ */
+function searchNeedles(selector: string): string[] {
+  const tokens = selector.match(/[.#][A-Za-z_][A-Za-z0-9_-]*/g) ?? [];
+  const needles: string[] = [];
+  for (const token of [...new Set(tokens)].reverse()) {
+    const value = token.slice(1);
+    needles.push(token, `"${value}"`, `'${value}'`);
+  }
+  return needles;
 }
 
 /**
