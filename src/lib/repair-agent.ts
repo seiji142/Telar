@@ -25,6 +25,7 @@ import {
   type GroqAccount,
 } from "@/lib/groq-window";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
+import type { TargetOrigin } from "@/lib/repair-routing";
 
 export interface SurgicalRepairResult {
   success: boolean;
@@ -72,6 +73,8 @@ export interface RepairTarget {
   selector: string;
   filePath?: string;
   line?: number;
+  /** Origin of the measurement; the router classifies on it, not on the label. */
+  kind?: TargetOrigin;
 }
 
 /**

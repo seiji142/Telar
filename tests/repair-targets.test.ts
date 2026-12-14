@@ -47,7 +47,7 @@ test("un hallazgo pendiente lleva su archivo y línea", () => {
   });
 
   assert.deepEqual(targets, [
-    { label: "Control tapado: #buy", selector: "#buy", filePath: "style.css", line: 24 },
+    { label: "Control tapado: #buy", selector: "#buy", filePath: "style.css", line: 24, kind: "focus" },
   ]);
 });
 
@@ -65,6 +65,7 @@ test("el tap target viaja con el elemento que falla, no solo con el conteo", () 
   assert.equal(targets[0].selector, "#safe");
   assert.match(targets[0].label, /83×21px/);
   assert.equal(targets[0].line, 31);
+  assert.equal(targets[0].kind, "tap-target");
 });
 
 test("el mismo selector en desktop y mobile es un solo blanco", () => {
@@ -84,5 +85,5 @@ test("un paso fallido sin reporte también es blanco", () => {
     diagnostics: {},
   });
 
-  assert.deepEqual(targets, [{ label: "Guardar", selector: ".save" }]);
+  assert.deepEqual(targets, [{ label: "Guardar", selector: ".save", kind: "step" }]);
 });

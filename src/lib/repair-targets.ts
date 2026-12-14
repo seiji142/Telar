@@ -33,6 +33,7 @@ export function remainingTargets(result: {
       selector: item.selector,
       filePath: item.filePath ?? undefined,
       line: item.line ?? undefined,
+      kind: item.kind,
     });
   }
 
@@ -42,6 +43,7 @@ export function remainingTargets(result: {
       selector: tap.selector,
       filePath: tap.filePath,
       line: tap.line,
+      kind: "tap-target",
     });
   }
 
@@ -49,7 +51,7 @@ export function remainingTargets(result: {
   // with no `stepId`) is still a target; dedupe keeps the richer item entry.
   for (const step of result.steps ?? []) {
     if (step.status !== "ADVERTENCIA" && step.status !== "FALLIDO") continue;
-    push({ label: step.label, selector: step.selector });
+    push({ label: step.label, selector: step.selector, kind: "step" });
   }
 
   return targets;
