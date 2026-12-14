@@ -211,6 +211,19 @@ pantalla en vez de FAILED.
 - Fix aplicado **[LOCAL]**: el tipo `ProcessEnv` de Next exige `NODE_ENV`, así
   que una función que recibe entorno para testearse toma
   `Record<string, string | undefined>`.
+- Fix aplicado **[GENERAL]**: un bloque de parche que el modelo escribe con LF
+  no coincide con un checkout Windows CRLF — fallaba con "sin coincidencia
+  exacta" sobre las líneas correctas. `locatePatchBlock` tolera el final de
+  línea que el modelo no ve y aplica el reemplazo con el EOL del archivo.
+- Fix aplicado **[LOCAL]**: `gpt-oss` razona antes de cada tool call y el
+  esfuerzo por defecto (`medium`) llenó el tope de completion: el turno se
+  truncó sin emitir tool call. `reasoning_effort: "low"` lo mantiene dentro.
+- Medido **[GENERAL]**: la caché de prefijo **no se materializó** en esta
+  cuenta: `usage` no trae `prompt_tokens_details.cached_tokens` en ninguna
+  respuesta (ni del 20B ni del 120B), tampoco en una prueba controlada con
+  prefijos idénticos de 1.300 y 2.600 tokens. El historial append-only no
+  cuesta nada y es correcto, pero no se puede reclamar ahorro por caché hasta
+  verlo en `usage`.
 - Qué sección de este spec cambia por el fix: §5 D6 (interruptor por entorno en
   vez de por proyecto, con opt-in explícito).
 - Test anti-regresión que lo cubre: `tests/groq-window.test.ts` (caché y cuota),
@@ -231,7 +244,21 @@ pantalla en vez de FAILED.
 - **L4 (implementación):** cuatro unidades de trabajo — ledger por modelo con
   caché y cuota diaria; router por origen del blanco con escalado; lazo de 1-2
   turnos con historial append-only y cierre por presupuesto; panel con `auto`,
-  modelo por parche y caché visible. **Medido:** 239/239 tests, `tsc` sin
-  errores, lint 0 errores (6 warnings previos), build OK. **Pendiente de
-  medir:** la corrida real en el entorno de test (`:3300`) con `usage` de
-  Groq — es el paso de aceptación del humano en el panel.
+  modelo por parche y caché visible. **Medido:** 241/241 tests, `tsc` sin
+  errores, lint 0 errores (6 warnings previos), build OK.
+- **L5 (corrida medida en `:3300`, 2026-12-14):** cinco corridas reales sobre
+  los fixtures, cada una destapando un defecto y su fix (escalado por rechazo
+  del payload del modelo; lectura bloqueada; `reasoning_effort` bajo; parche
+  CRLF; presupuesto en 0 → `partial`). Medido con `usage` real de Groq:
+  - `scroll-overflow` (geometría): **1 turno, 1.710 tok** (1.451 prompt + 259
+    completion), modelo `openai/gpt-oss-20b`, parche aplicado, `partial`
+    (resolvió el hallazgo; quedó una violación axe `scrollable-region-focusable`),
+    13,6 s.
+  - `huecos` (lógica): **2 turnos, 3.940 tok** (3.459 + 481), `openai/gpt-oss-120b`,
+    parche aplicado en el turno 2 (el turno 1 intentó leer y quedó bloqueado),
+    `partial`, 13,3 s.
+  - Antes del cambio: ~21.000 tok y hasta 14 turnos por la misma reparación.
+  - **Caché:** `cached_tokens` ausente en todas las respuestas (probado también
+    a mano con prefijos idénticos). No se reclama ahorro por caché.
+  - **Pendiente:** el interruptor por proyecto (necesita columna), la corrida
+    de los flujos de teclado (`teclado-tapado`) y el ok del humano en el panel.
