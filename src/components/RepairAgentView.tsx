@@ -101,6 +101,12 @@ export function RepairAgentView({
 
   const displayedRepair =
     repairs.find((r) => r.id === activeRepairId) ?? repairs[0] ?? null;
+  // Cached prompt tokens do not count against the provider's rate limit, so the
+  // panel shows them apart from the spend instead of folding them in.
+  const cachedTokens = (displayedRepair?.toolCalls ?? []).reduce(
+    (sum, call) => sum + (call.cachedTokens ?? 0),
+    0
+  );
   // The recheck is persisted with the flow, so it is here after a refresh too.
   const displayedFlow = flows.find((flow) => flow.id === displayedRepair?.flowId) ?? null;
   const probeRecheck = displayedFlow?.diagnostics.probeRecheck ?? null;
@@ -561,6 +567,11 @@ export function RepairAgentView({
                     <span className="rounded bg-[#182030] px-2 py-0.5 font-mono text-[10px] text-slate-400">
                       {displayedRepair.model}
                     </span>
+                    {cachedTokens > 0 && (
+                      <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                        caché {cachedTokens.toLocaleString("es-ES")} tok
+                      </span>
+                    )}
                     <span className="font-mono text-[10px] text-slate-500">
                       {displayedRepair.verifiedBefore} → {displayedRepair.verifiedAfter}
                     </span>
@@ -721,6 +732,7 @@ export function RepairAgentView({
                       explanation={patch.explanation}
                       gate={patch.gate}
                       isolation={patch.isolation}
+                      model={patch.model}
                     />
                   ))}
                 </div>

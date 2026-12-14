@@ -6,10 +6,15 @@
 
 import type { FlowDiagnostics, FlowStep } from "@/db/schema";
 import type { RepairTarget } from "@/lib/repair-agent";
+// Relative with extension on purpose: `node --test` loads this module directly
+// and cannot resolve the `@/` alias (see the lesson in .ai/context.md).
+import { axeTargets, type FileSelectors } from "./axe-targets.ts";
 
 export function remainingTargets(result: {
   steps?: FlowStep[];
-  diagnostics?: Pick<FlowDiagnostics, "discovery" | "tapTargetOffenders">;
+  diagnostics?: Pick<FlowDiagnostics, "discovery" | "tapTargetOffenders" | "axeViolations">;
+  /** Files with their extracted selectors: axe violations name an element, not a file. */
+  files?: FileSelectors[];
 }): RepairTarget[] {
   const targets: RepairTarget[] = [];
   const seen = new Set<string>();
@@ -33,6 +38,7 @@ export function remainingTargets(result: {
       selector: item.selector,
       filePath: item.filePath ?? undefined,
       line: item.line ?? undefined,
+      kind: item.kind,
     });
   }
 
@@ -42,14 +48,22 @@ export function remainingTargets(result: {
       selector: tap.selector,
       filePath: tap.filePath,
       line: tap.line,
+      kind: "tap-target",
     });
+  }
+
+  // An axe violation is a measured defect with no other owner: without this the
+  // flow keeps warning with zero targets and the panel says there is nothing
+  // to repair.
+  for (const target of axeTargets(result.diagnostics?.axeViolations ?? [], result.files ?? [])) {
+    push(target);
   }
 
   // A failing step without a discovery item (a declared step, or a legacy row
   // with no `stepId`) is still a target; dedupe keeps the richer item entry.
   for (const step of result.steps ?? []) {
     if (step.status !== "ADVERTENCIA" && step.status !== "FALLIDO") continue;
-    push({ label: step.label, selector: step.selector });
+    push({ label: step.label, selector: step.selector, kind: "step" });
   }
 
   return targets;

@@ -62,7 +62,7 @@ export function WorkbenchClient({
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
   const [customGroqKey, setCustomGroqKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState<GroqModelId>("openai/gpt-oss-120b");
+  const [selectedModel, setSelectedModel] = useState<GroqModelId>("auto");
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "ai" | "err" } | null>(null);
 
   const notify = useCallback((text: string, tone: "ok" | "ai" | "err" = "ok") => {

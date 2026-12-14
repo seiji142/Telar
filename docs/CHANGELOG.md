@@ -32,8 +32,27 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-12 | Una evidencia servida desde un archivo vivo deja de ser evidencia: la próxima corrida lo pisa. Si el panel dice "esto pasó en esta corrida", la imagen se congela al cerrarla. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | El ruido del servidor de desarrollo (socket de HMR) no es evidencia sobre la app auditada: si entra al veredicto, deja flujos en alerta perpetua. Filtrar por endpoint y contarlo. | GENERAL | `.ai/context.md` |
 | 2026-12-12 | "No hay nada que hacer" necesita su propio estado (`no_changes`), no `failed`: culpar al agente por una tarea imposible quema tokens. | GENERAL | `.ai/context.md` |
+| 2026-12-14 | Un ledger que cobra los tokens cacheados hace esperar por cuota que el proveedor no cobra; y recortar el medio del historial invalida la caché de prefijo justo cuando más rinde. Se recorta por la cola y se mide `usage`: si no trae `cached_tokens`, no hay ahorro que reclamar. | GENERAL | `.ai/context.md` |
+| 2026-12-14 | `gpt-oss` razona antes de cada tool call y su esfuerzo por defecto llena el tope de completion sin emitir la llamada: `reasoning_effort: "low"`. | GENERAL | `.ai/context.md` |
+| 2026-12-14 | Un bloque de parche escrito con LF no coincide con un checkout Windows CRLF: se compara tolerando el final de línea y se aplica con el EOL del archivo. | GENERAL | `.ai/context.md` |
+| 2026-12-14 | En `node --test` con type stripping, un módulo que un test importa no puede tener imports de runtime con alias `@/`: el relativo con extensión `.ts` es el puente. | GENERAL | `.ai/context.md` |
+| 2026-12-14 | Una regla axe es un blanco reparable con archivo y línea si el selector del elemento se resuelve contra los extraídos del mapeo; sin coincidencia única, sin archivo. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-14 — El reparador cierra en 1-2 turnos con router de modelos y presupuesto medido
+
+- **Cambió:** el router elige modelo por el origen del blanco (geometría → `gpt-oss-20b`, lógica/axe → `gpt-oss-120b`, reserva qwen, Gemini solo con clave y opt-in explícito) y escala al siguiente modelo cuando un parche se rechaza o el proveedor rechaza la salida del modelo. El lazo pide todos los parches en un turno; el turno 2 existe solo si hubo rechazo o la verificación gratuita mide algo pendiente. El presupuesto se controla con `usage` real (`REPAIR_RUN_TOKEN_BUDGET`, por defecto la ventana del proveedor) y al agotarse la corrida cierra `partial` con motivo conservando los parches. El ledger cobra por `(proveedor, organización, modelo)` y descuenta los tokens cacheados; la cuota diaria se lee de los headers. El panel muestra modelo por parche y `cached_tokens`.
+- **Por qué:** una corrida gastaba ~21.000 tokens y hasta 14 turnos para parches de ~300 tokens (96% reenvío); el lazo de 14 turnos con reenvío completo y la poda que reescribía el medio del historial hacían el costo cuadrático. El lema del roadmap (`maxTurns = 4`) seguía pagando 3 reenvíos de más.
+- **Medido:** en `:3300` con `usage` de Groq: `scroll-overflow` 1 turno / 1.710 tok / `gpt-oss-20b` / `partial` (hallazgo resuelto, axe pendiente); `huecos` 2 turnos / 3.940 tok / `gpt-oss-120b` / `partial`; la corrida del humano: 1 turno / 1.600 tok. Cinco defectos destapados solo corriendo: 400 por tool-call JSON inválido (escala), `reasoning_effort` por defecto llenando el tope de completion, turno gastado en leer, parche LF contra archivo CRLF, corte por presupuesto convertido en `partial`. Suite 246/246 al cierre del router.
+- **REPLAN:** spec `docs/specs/router-modelos-presupuesto.md` implementado. **La caché de prefijo no se materializó**: `usage` no trae `prompt_tokens_details.cached_tokens` en esta cuenta (ni en prefijos idénticos de 1.300/2.600 tok); el historial append-only queda como diseño correcto pero sin ahorro medido. Pendiente: interruptor por proyecto del proveedor externo (necesita columna); `store`/`prompt tokens details` a revisar si Groq los publica.
+
+### 2026-12-14 — Una violación axe es un blanco reparable (I-23)
+
+- **Cambió:** `axeTargets` (`src/lib/axe-targets.ts`) convierte cada regla+elemento de `diagnostics.axeViolations` en un blanco del reparador (`kind: "a11y"`, lógica), con archivo y línea resueltos por los selectores extraídos del mapeo — coincidencia exacta o por valor del selector si es única, y sin archivo si hay dos candidatos. El payload lleva regla, impacto, arreglo y fragmento; `remainingTargets` deduplica por selector contra discovery y pasos.
+- **Por qué:** I-23. Un flujo cuya única alerta era axe quedaba con 0 blancos: el botón decía "sin fallos por reparar" sobre un flujo en ADVERTENCIA y el agente no podía cerrarlo.
+- **Medido:** `scroll-overflow` en `:3300`: el panel ofreció la violación, la corrida parcheó `style.css` (ancho) e `index.html` (`tabindex="0"`), `ADVERTENCIA → OK`, `verified` en 2 turnos / 4.394 tok con `gpt-oss-120b`, axe 0. Suite 256/256. Cierre del humano: "quedo bien."
+- **REPLAN:** spec `docs/specs/axe-como-blanco.md` implementado. I-23 cerrado. Queda fuera: capturar más de `nodes[0]` por violación y las reglas que no se cierran en el markup del elemento (p. ej. `color-contrast`).
 
 ### 2026-12-12 — Un flujo sin nada que reparar no se repara ni se reporta como fallo
 

@@ -92,6 +92,7 @@ export function UnifiedDiffViewer({
   explanation,
   gate,
   isolation,
+  model,
 }: {
   filePath: string;
   beforeContent: string;
@@ -99,6 +100,11 @@ export function UnifiedDiffViewer({
   linesAdded: number;
   linesRemoved: number;
   explanation?: string;
+  /**
+   * Model that produced this patch. It matters when the run escalated: the
+   * panel must not attribute a fix to a model that never answered.
+   */
+  model?: string;
   /**
    * Compile gate verdict for this patch. `skipped` means the project could not
    * be compiled (no tsconfig, no local TypeScript); `preexisting` means it did
@@ -137,6 +143,9 @@ export function UnifiedDiffViewer({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E2433] bg-[#10141D] px-3.5 py-2">
         <span className="font-mono text-xs text-slate-200">{filePath}</span>
         <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+          {model && (
+            <span className="rounded bg-[#182030] px-1.5 py-0.5 text-[10px] text-slate-400">{model}</span>
+          )}
           <span className="text-emerald-400">+{linesAdded}</span>
           <span className="text-red-400">-{linesRemoved}</span>
         </div>

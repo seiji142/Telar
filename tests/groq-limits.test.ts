@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   describeGroqError,
   estimateMessageTokens,
-  pruneToolOutputs,
+  fitHistoryToBudget,
 } from "../src/lib/groq-limits.ts";
 
 const bigContent = "x".repeat(10_000); // ~2.700 tokens
@@ -27,37 +27,42 @@ test("estima tokens por caracteres", () => {
 
 test("una conversación que ya entra no se toca", () => {
   const messages = conversation(1);
-  const result = pruneToolOutputs(messages, 5000);
-  assert.equal(result.prunedCount, 0);
+  const result = fitHistoryToBudget(messages, 5000);
+  assert.equal(result.shrunk, 0);
+  assert.equal(result.exceeded, false);
   assert.equal(result.messages, messages);
 });
 
-test("poda los resultados de tools más viejos hasta entrar en el presupuesto", () => {
+test("recorta los resultados más nuevos y deja el prefijo byte a byte", () => {
   const messages = conversation(3);
-  const result = pruneToolOutputs(messages, 4000);
-  assert.ok(result.prunedCount >= 1, "debería haber podado al menos uno");
+  const result = fitHistoryToBudget(messages, 4000);
+
+  assert.ok(result.shrunk >= 1, "debería haber recortado al menos uno");
   assert.ok(estimateMessageTokens(result.messages) <= 4000);
-});
-
-test("el mensaje más nuevo de la tool sobrevive a la poda", () => {
-  const messages = conversation(3);
-  const result = pruneToolOutputs(messages, 4000);
+  // El prefijo es lo que el proveedor cachea: el primer tool output no se toca.
   const tools = result.messages.filter((m) => m.role === "tool");
-  assert.equal(tools[tools.length - 1].content, bigContent);
+  assert.equal(tools[0].content, bigContent);
+  assert.notEqual(tools[tools.length - 1].content, bigContent);
 });
 
-test("el system prompt y el diagnóstico nunca se podan", () => {
+test("el system prompt y el diagnóstico nunca se recortan", () => {
   const messages = conversation(3);
-  const result = pruneToolOutputs(messages, 100);
+  const result = fitHistoryToBudget(messages, 100);
   assert.equal(result.messages[0].content, "sistema");
   assert.equal(result.messages[1].content, "diagnostico");
 });
 
-test("podar dos veces no rompe ni cuenta de nuevo", () => {
+test("si no entra ni vaciando las tools lo dice en vez de mentir", () => {
+  const messages = conversation(1);
+  const result = fitHistoryToBudget(messages, 1);
+  assert.equal(result.exceeded, true);
+});
+
+test("recortar dos veces no vuelve a contar", () => {
   const messages = conversation(3);
-  const once = pruneToolOutputs(messages, 4000);
-  const twice = pruneToolOutputs(once.messages, 4000);
-  assert.equal(twice.prunedCount, 0);
+  const once = fitHistoryToBudget(messages, 4000);
+  const twice = fitHistoryToBudget(once.messages, 4000);
+  assert.equal(twice.shrunk, 0);
 });
 
 test("describe el error sin volcar el cuerpo entero", () => {

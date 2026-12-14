@@ -1,6 +1,6 @@
 ---
 titulo: Router de modelos y presupuesto medido por corrida del reparador
-estado: aprobado
+estado: implementado
 entradas:
   - Un flujo mapeado con blancos reparables (hallazgos + pasos fallidos + tap targets)
   - GROQ_API_KEY en el entorno (GROQ_API_KEY_2 opcional, como hoy)
@@ -148,12 +148,16 @@ desperdician:
   caro solo cuando la apuesta falló; el operador puede fijar modelo (`pin`) y
   desactivar la clasificación entera. *Descartado:* router por tamaño de
   archivo — mide tokens, no dificultad.
-- **D6 · Gemini entra como proveedor, con interruptor por proyecto.** Se usa
-  por su endpoint compatible con OpenAI (mismo body) y se apaga por proyecto
-  cuando el código auditado no puede salir: el tier gratuito entrena con el
-  contenido enviado. `GEMINI_API_KEY` vacía o el flag apagado dejan el router
-  solo con Groq, sin fallar. *Descartado:* sumarlo sin condición — manda
-  código de un cliente a un tercero.
+- **D6 · Gemini entra como proveedor, con interruptor.** Se usa por su endpoint
+  compatible con OpenAI (mismo body) y solo se habilita con **dos** condiciones:
+  `GEMINI_API_KEY` presente **y** `REPAIR_ALLOW_EXTERNAL_PROVIDER=true`. El
+  tier gratuito entrena con el contenido enviado, así que la decisión tiene que
+  ser deliberada y no puede depender de que alguien haya dejado una variable
+  puesta. Sin claves o sin opt-in, el router se queda en los proveedores
+  locales y no falla. *Descartado:* sumarlo con solo tener la clave — manda
+  código de un cliente a un tercero sin que nadie lo haya decidido.
+  *Pendiente:* el interruptor por proyecto del borrador necesita una columna
+  nueva, fuera del alcance de §2; hoy la decisión es de entorno.
 - **D7 · Cuota diaria como límite de primera clase.** Gemini mide RPD y reinicia
   a medianoche del Pacífico; Groq también publica RPD. Un límite de ventana de
   60 s no alcanza para decidir si una corrida entra hoy. *Descartado:* seguir
@@ -193,8 +197,39 @@ pantalla en vez de FAILED.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-Pendiente: se completa al implementar, con `[LOCAL]` o `[GENERAL]` según
-corresponda y su test anti-regresión.
+- Fix aplicado **[GENERAL]**: un ledger que cobra lo que el proveedor no cobra
+  (tokens cacheados) hace esperar turnos por cuota que ya estaba libre.
+- Fix aplicado **[GENERAL]**: recortar el **medio** de la conversación invalida
+  la caché de prefijo del proveedor justo cuando la corrida creció, que es
+  cuando más rinde. El recorte va por la cola.
+- Fix aplicado **[GENERAL]**: con `node --test` y type stripping, un módulo que
+  un test importa no puede tener imports de runtime con alias (`@/…`): los
+  helpers puros van en un módulo sin alias. `repairRunTokenBudget` se movió a
+  `groq-window` por eso.
+- Fix aplicado **[LOCAL]**: verificar dentro del lazo cuesta 0 tokens, así que
+  decidir si vale un segundo request se mide, no se adivina.
+- Fix aplicado **[LOCAL]**: el tipo `ProcessEnv` de Next exige `NODE_ENV`, así
+  que una función que recibe entorno para testearse toma
+  `Record<string, string | undefined>`.
+- Fix aplicado **[GENERAL]**: un bloque de parche que el modelo escribe con LF
+  no coincide con un checkout Windows CRLF — fallaba con "sin coincidencia
+  exacta" sobre las líneas correctas. `locatePatchBlock` tolera el final de
+  línea que el modelo no ve y aplica el reemplazo con el EOL del archivo.
+- Fix aplicado **[LOCAL]**: `gpt-oss` razona antes de cada tool call y el
+  esfuerzo por defecto (`medium`) llenó el tope de completion: el turno se
+  truncó sin emitir tool call. `reasoning_effort: "low"` lo mantiene dentro.
+- Medido **[GENERAL]**: la caché de prefijo **no se materializó** en esta
+  cuenta: `usage` no trae `prompt_tokens_details.cached_tokens` en ninguna
+  respuesta (ni del 20B ni del 120B), tampoco en una prueba controlada con
+  prefijos idénticos de 1.300 y 2.600 tokens. El historial append-only no
+  cuesta nada y es correcto, pero no se puede reclamar ahorro por caché hasta
+  verlo en `usage`.
+- Qué sección de este spec cambia por el fix: §5 D6 (interruptor por entorno en
+  vez de por proyecto, con opt-in explícito).
+- Test anti-regresión que lo cubre: `tests/groq-window.test.ts` (caché y cuota),
+  `tests/groq-limits.test.ts` (recorte por cola), `tests/repair-routing.test.ts`
+  (clasificación, escalado y opt-in del proveedor externo),
+  `tests/repair-status.test.ts` (corte por presupuesto = parcial).
 
 ## 9. Log del cambio
 
@@ -206,3 +241,24 @@ corresponda y su test anti-regresión.
 - **L3:** el humano propuso sumar cuotas (dos Groq + Gemini). Se acepta como
   capacidad (§5 D6/D7), no como paralelismo de turnos (§5 D2), porque el turno
   N+1 depende del resultado del N.
+- **L4 (implementación):** cuatro unidades de trabajo — ledger por modelo con
+  caché y cuota diaria; router por origen del blanco con escalado; lazo de 1-2
+  turnos con historial append-only y cierre por presupuesto; panel con `auto`,
+  modelo por parche y caché visible. **Medido:** 241/241 tests, `tsc` sin
+  errores, lint 0 errores (6 warnings previos), build OK.
+- **L5 (corrida medida en `:3300`, 2026-12-14):** cinco corridas reales sobre
+  los fixtures, cada una destapando un defecto y su fix (escalado por rechazo
+  del payload del modelo; lectura bloqueada; `reasoning_effort` bajo; parche
+  CRLF; presupuesto en 0 → `partial`). Medido con `usage` real de Groq:
+  - `scroll-overflow` (geometría): **1 turno, 1.710 tok** (1.451 prompt + 259
+    completion), modelo `openai/gpt-oss-20b`, parche aplicado, `partial`
+    (resolvió el hallazgo; quedó una violación axe `scrollable-region-focusable`),
+    13,6 s.
+  - `huecos` (lógica): **2 turnos, 3.940 tok** (3.459 + 481), `openai/gpt-oss-120b`,
+    parche aplicado en el turno 2 (el turno 1 intentó leer y quedó bloqueado),
+    `partial`, 13,3 s.
+  - Antes del cambio: ~21.000 tok y hasta 14 turnos por la misma reparación.
+  - **Caché:** `cached_tokens` ausente en todas las respuestas (probado también
+    a mano con prefijos idénticos). No se reclama ahorro por caché.
+  - **Pendiente:** el interruptor por proyecto (necesita columna), la corrida
+    de los flujos de teclado (`teclado-tapado`) y el ok del humano en el panel.

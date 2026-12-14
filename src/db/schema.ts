@@ -344,6 +344,11 @@ export interface RepairToolCall {
   estimatedPromptTokens?: number;
   promptTokens?: number;
   completionTokens?: number;
+  /**
+   * Prompt tokens this turn got from the provider's cache. They do not count
+   * against its rate limit, so the panel shows them apart from the spend.
+   */
+  cachedTokens?: number;
   /** Zero-based configured account, wall-clock waits requested, and HTTP attempts. */
   accountIndex?: number;
   waitedMs?: number;
@@ -384,6 +389,8 @@ export interface RepairPatch {
   explanation: string;
   gate?: PatchGate;
   isolation?: PatchIsolation;
+  /** Model that produced this patch: the router can send different ones per turn. */
+  model?: string;
 }
 
 export const projects = pgTable("projects", {

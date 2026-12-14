@@ -25,9 +25,9 @@ cerrar se borran del árbol: git conserva la historia.
 |---|---:|
 | abierto | 0 |
 | arreglado | 0 |
-| cerrado | 22 |
+| cerrado | 23 |
 | descartado | 0 |
-| **total** | 22 |
+| **total** | 23 |
 
 ### Abiertos
 
@@ -49,6 +49,7 @@ cerrar se borran del árbol: git conserva la historia.
 
 | # | fecha | sha | test | aceptado |
 |---|---|---|---|---|
+| I-23 | 2026-12-14 | 65315d7 | tests/axe-targets.test.ts#una violación axe se resuelve al archivo y la línea del elemento | 2026-12-14 "quedo bien." |
 | I-1 | 2026-12-01 | 8de15cd | tests/flow-actions.test.ts#assert_visual | 2026-12-01 "ok" |
 | I-2 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ya lo corri y dice esto: Mapa actualizado y verificado (0 tokens IA)" |
 | I-3 | 2026-12-10 | 094c520 | tests/flow-actions.test.ts#chooseEvidenceViewport | 2026-12-10 "ok" |

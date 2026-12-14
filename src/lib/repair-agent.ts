@@ -15,16 +15,21 @@ import { describeGateFailure, gatePatchOnDisk, type PatchGateHooks } from "@/lib
 import {
   GROQ_REQUEST_TOKEN_BUDGET,
   describeGroqError,
-  pruneToolOutputs,
+  fitHistoryToBudget,
 } from "@/lib/groq-limits";
 import {
   GROQ_TPM_LIMIT,
   chooseAccount,
   executeGroqRequest,
   recordUsage,
+  repairRunTokenBudget,
   type GroqAccount,
 } from "@/lib/groq-window";
+import { classifyBatch, escalate, externalProviderEnabled, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
+import { locatePatchBlock } from "@/lib/patch-match";
+import { axeTargets, fileSelectors } from "@/lib/axe-targets";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
+import type { TargetOrigin } from "@/lib/repair-routing";
 
 export interface SurgicalRepairResult {
   success: boolean;
@@ -50,6 +55,14 @@ export interface SurgicalRepairResult {
   pixelDiffPercent?: number | null;
   changedPixels?: number | null;
   fallbackNote?: string;
+  /** Prompt tokens the provider served from its cache during this run. */
+  cachedTokens?: number;
+  /**
+   * True when the run stopped on its measured token budget instead of finishing:
+   * the panel needs the reason, and calling that a failure blames the agent for
+   * a task the budget made impossible.
+   */
+  budgetExhausted?: boolean;
 }
 
 export type VerificationEngine = "playwright" | "heuristic";
@@ -72,6 +85,8 @@ export interface RepairTarget {
   selector: string;
   filePath?: string;
   line?: number;
+  /** Origin of the measurement; the router classifies on it, not on the label. */
+  kind?: TargetOrigin;
 }
 
 /**
@@ -160,8 +175,20 @@ const GROQ_TOOLS = [
   },
 ];
 
-function groqFetch(key: string, body: string): Promise<Response> {
-  return fetch("https://api.groq.com/openai/v1/chat/completions", {
+/**
+ * Chat-completions endpoints. Both providers expose the same OpenAI-compatible
+ * body (messages + tools + tool_choice) and answer with
+ * `choices[0].message.tool_calls`, so one request builder serves both.
+ */
+const PROVIDER_ENDPOINTS = {
+  groq: "https://api.groq.com/openai/v1/chat/completions",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+} as const;
+
+type ProviderId = keyof typeof PROVIDER_ENDPOINTS;
+
+function providerFetch(provider: ProviderId, key: string, body: string): Promise<Response> {
+  return fetch(PROVIDER_ENDPOINTS[provider], {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body,
@@ -244,6 +271,20 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
     linea: target.line ?? undefined,
     fragmento: sourceFragment(files, target.filePath, target.line),
   }));
+  // An axe violation names an element, not a file. The mapper's extracted
+  // selectors resolve it, so the agent gets the same fragment a finding gets
+  // instead of a rule it can only describe.
+  const accesibilidad = axeTargets(flow.diagnostics.axeViolations ?? [], fileSelectors(files))
+    .slice(0, 4)
+    .map((target) => ({
+      regla: target.ruleId,
+      impacto: target.impact,
+      selector: target.selector,
+      comoSeArregla: target.fix,
+      archivo: target.filePath,
+      linea: target.line,
+      fragmento: sourceFragment(files, target.filePath, target.line),
+    }));
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -259,6 +300,7 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
       visual: flow.diagnostics.visualIssue || undefined,
       hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
       auditoria: auditoria.length > 0 ? auditoria : undefined,
+      accesibilidad: accesibilidad.length > 0 ? accesibilidad : undefined,
     },
   };
   return JSON.stringify(payload, null, 2);
@@ -435,15 +477,21 @@ export async function runSurgicalRepair(params: {
   project: ProjectRecord;
   flow: QaFlowRecord;
   files: ProjectFileRecord[];
+  /** A concrete model pins it; `auto` lets the router classify the targets. */
   model: string;
   groqApiKey?: string;
   groqApiKeySecondary?: string;
+  /** What the flow offered before the run: the router classifies on it. */
+  targetsAtStart?: RepairTarget[];
   hooks?: RepairHooks;
 }): Promise<SurgicalRepairResult> {
   const start = Date.now();
   const { project, flow, files, model, hooks } = params;
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
   const secondaryKey = (params.groqApiKeySecondary || process.env.GROQ_API_KEY_2 || "").trim();
+  // Sending the audited project's source to a free tier also sends it to the
+  // provider's training data, so both the key and an explicit opt-in are needed.
+  const geminiKey = externalProviderEnabled() ? (process.env.GEMINI_API_KEY || "").trim() : "";
   const verifiedBefore = (flow.status as "OK" | "ADVERTENCIA" | "FALLIDO") || "FALLIDO";
 
   // Work on mutable copy of files map, scoped strictly to flow.involvedFiles.
@@ -459,22 +507,25 @@ export async function runSurgicalRepair(params: {
   // happened and what already reached disk.
   let promptTokens = 0;
   let completionTokens = 0;
+  // Which model was actually answering when a run failed before producing work.
+  let attemptedModel = model === "auto" ? "sin-respuesta" : model;
   const toolCalls: RepairToolCall[] = [];
   const patches: RepairPatch[] = [];
   const updatedMap = new Map<number, { fileId: number; filePath: string; newContent: string }>();
   let latestStatus: "OK" | "ADVERTENCIA" | "FALLIDO" = verifiedBefore;
   let latestPending: RepairTarget[] = [];
-  let nudgedToPatch = false;
-  // The payload already carries a fragment per target. The first runs spent
-  // most turns re-reading the same files and never reached the last finding.
+  // The payload already carries a fragment per target, so a read is not an
+  // exception anymore: with a two-turn run it spends the only patching turn.
+  // Measured on the first real run: the geometry model read style.css and left
+  // the run with zero patches.
   let readCalls = 0;
-  const MAX_READ_CALLS = 6;
+  const MAX_READ_CALLS = 0;
 
   // Attempt live Groq API tool-calling when key is supplied
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Trabaja hallazgo por hallazgo y pasá al siguiente. Cuando hayas cubierto el checklist, corré `run_deterministic_mapper` para verificar en un navegador real. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Aplicá TODOS los parches que los fragmentos permitan en la misma respuesta —varios `apply_surgical_patch` en un solo turno—: la verificación corre después, sola y sin gastar tokens, y no hay un turno extra para reintentar uno por uno. Solo si un `search` no coincide o el parche no compila tenés una segunda oportunidad, así que corregí ese bloque en la misma respuesta siguiente. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector; y una violación de `accesibilidad` (axe) se cierra en el elemento que axe nombra: `scrollable-region-focusable` pide que la región scrolleable sea enfocable (`tabindex=\"0\"` en el HTML o JSX del contenedor), no un cambio de CSS. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";
@@ -503,34 +554,74 @@ export async function runSurgicalRepair(params: {
       // Local safety margin for real completion usage and the request envelope,
       // not a `max_tokens` reservation charged by Groq.
       const promptBudget = GROQ_REQUEST_TOKEN_BUDGET - MAX_COMPLETION_TOKENS;
+      // Measured ceiling for the whole run. A repair that needs more than this
+      // is not going to end well by insisting: it closes and says why.
+      const runBudget = repairRunTokenBudget();
+      // One turn carries every patch the payload allows, and the second one
+      // exists only to fix what came back rejected. Reading and re-asking used
+      // to burn fourteen turns resending the same history.
+      const MAX_TURNS = 2;
 
       // One rolling window per account. Turns are stateless, so each one goes to
       // whichever organization has room instead of waiting for the first to drain.
-      const accounts: GroqAccount[] = [{ key: apiKey, entries: [] }];
-      if (secondaryKey) accounts.push({ key: secondaryKey, entries: [] });
+      const accounts: Record<ProviderId, GroqAccount[]> = {
+        groq: [{ key: apiKey, entries: [] }],
+        gemini: [],
+      };
+      if (secondaryKey) accounts.groq.push({ key: secondaryKey, entries: [] });
+      if (geminiKey) accounts.gemini.push({ key: geminiKey, entries: [] });
+
+      const pinnedRoute = model && model !== "auto" ? { provider: "groq" as const, model } : undefined;
+      const chain = routeChain(classifyBatch(params.targetsAtStart ?? []), {
+        pinned: pinnedRoute,
+        geminiEnabled: accounts.gemini.length > 0,
+      });
+      let route = chain[0] ?? { provider: "groq" as const, model: model || "openai/gpt-oss-120b" };
+      const modelsUsed = new Set<string>();
       let totalWaitedMs = 0;
       let previousCompletionTokens = 0;
+      let cachedTokens = 0;
+      let budgetExhausted = false;
+      let providerFailures = 0;
       const MAX_TOTAL_WAIT_MS = 180_000;
 
-      for (let turn = 0; turn < 14; turn++) {
-        const pruned = pruneToolOutputs(messages, promptBudget);
-        if (pruned.prunedCount > 0) {
-          messages.splice(0, messages.length, ...pruned.messages);
+      // The turn counter advances only when a request actually produced work: a
+      // provider that rejects the model's own output (a malformed tool-call
+      // payload, measured on gpt-oss-20b) escalates to the next model without
+      // spending the run's patch turn.
+      let turn = 0;
+      while (turn < MAX_TURNS) {
+        attemptedModel = route.model;
+        // Measured spend, not an estimate: the provider already told us.
+        if (promptTokens + completionTokens >= runBudget) {
+          budgetExhausted = true;
+          break;
+        }
+
+        const fitted = fitHistoryToBudget(messages, promptBudget);
+        if (fitted.shrunk > 0) messages.splice(0, messages.length, ...fitted.messages);
+        if (fitted.exceeded) {
+          budgetExhausted = true;
+          break;
         }
 
         const requestBody = JSON.stringify({
-          model,
+          model: route.model,
           messages,
           tools: GROQ_TOOLS,
           tool_choice: "auto",
           temperature: 0.1,
           max_tokens: MAX_COMPLETION_TOKENS,
+          // gpt-oss reasons before every tool call and its default effort filled
+          // the completion cap: the measured turn was truncated and answered
+          // nothing. Low effort keeps the call inside the cap. The external
+          // provider does not document this field, so it only goes to Groq.
+          ...(route.provider === "groq" ? { reasoning_effort: "low" } : {}),
         });
         const estimatedPromptTokens = estimateTokens(requestBody);
         if (estimatedPromptTokens > GROQ_REQUEST_TOKEN_BUDGET) {
-          throw new Error(
-            `El request de este turno (~${estimatedPromptTokens} tok) supera el presupuesto local de ${GROQ_REQUEST_TOKEN_BUDGET} tok, incluso después de podar lecturas viejas.`
-          );
+          budgetExhausted = true;
+          break;
         }
 
         // Include the complete serialized request, not only message contents.
@@ -541,52 +632,71 @@ export async function runSurgicalRepair(params: {
           estimatedPromptTokens + previousCompletionTokens
         );
         let turnWaitedMs = 0;
-        let plan = chooseAccount(accounts, estimatedCost, Date.now());
+        const providerAccounts = accounts[route.provider];
+        let plan = chooseAccount(providerAccounts, estimatedCost, Date.now(), GROQ_TPM_LIMIT, route.model);
 
-        if (plan.waitMs > 0) {
-          if (totalWaitedMs + plan.waitMs > MAX_TOTAL_WAIT_MS) {
-            throw new Error(
-              `El turno ${turn + 1} necesita esperar ${Math.round(plan.waitMs / 1000)}s más y la espera acumulada supera ${MAX_TOTAL_WAIT_MS / 1000}s (límite de ${GROQ_TPM_LIMIT} tok/min por organización).`
-            );
-          }
+        if (plan.waitMs > 0 && totalWaitedMs + plan.waitMs <= MAX_TOTAL_WAIT_MS) {
           await new Promise((resolve) => setTimeout(resolve, plan.waitMs));
           totalWaitedMs += plan.waitMs;
           turnWaitedMs += plan.waitMs;
-          plan = chooseAccount(accounts, estimatedCost, Date.now());
+          plan = chooseAccount(providerAccounts, estimatedCost, Date.now(), GROQ_TPM_LIMIT, route.model);
         }
 
+        // No room anywhere: the run closes with what it already applied instead
+        // of killing a result whose patches are on disk.
         if (plan.accountIndex === null || plan.waitMs > 0) {
-          throw new Error(
-            `El turno ${turn + 1} necesita ~${estimatedCost} tok y no entra en el límite de ${GROQ_TPM_LIMIT} tok/min de ninguna organización.`
-          );
+          budgetExhausted = true;
+          break;
         }
 
         const outcome = await executeGroqRequest({
-          accounts,
+          accounts: providerAccounts,
           initialAccountIndex: plan.accountIndex,
           estimatedCost,
-          request: (key) => groqFetch(key, requestBody),
+          request: (key) => providerFetch(route.provider, key, requestBody),
           maxWaitMs: MAX_TOTAL_WAIT_MS - totalWaitedMs,
         });
         totalWaitedMs += outcome.waitedMs;
         turnWaitedMs += outcome.waitedMs;
         if (outcome.error) {
+          // The provider refused the model's own output (measured on
+          // gpt-oss-20b: "Failed to parse tool call arguments as JSON"). That
+          // is a model failure, not the end of the run: the next model in the
+          // chain gets the turn, and the patch budget stays intact.
+          const nextRoute = escalate(chain, route);
+          if (isModelOutputRejection(outcome.error.status, outcome.error.body) && nextRoute) {
+            providerFailures += 1;
+            route = nextRoute;
+            continue;
+          }
           throw new Error(describeGroqError(outcome.error.status, outcome.error.body));
         }
-        if (!outcome.response) throw new Error("Groq no devolvió una respuesta utilizable.");
+        if (!outcome.response) throw new Error("El proveedor no devolvió una respuesta utilizable.");
 
-        const account = accounts[outcome.accountIndex];
+        const account = providerAccounts[outcome.accountIndex];
         const data = await outcome.response.json();
         const turnPrompt = Number(data?.usage?.prompt_tokens ?? 0);
         const turnCompletion = Number(data?.usage?.completion_tokens ?? 0);
+        // Prompt tokens the provider served from its cache do not count against
+        // its rate limit, so the ledger charges only the difference.
+        const turnCached = Number(data?.usage?.prompt_tokens_details?.cached_tokens ?? 0);
         promptTokens += turnPrompt;
         completionTokens += turnCompletion;
+        cachedTokens += turnCached;
         previousCompletionTokens = turnCompletion;
+        modelsUsed.add(route.model);
         // Only successful responses expose real usage and enter the ledger.
-        recordUsage(account, turnPrompt + turnCompletion, Date.now());
+        recordUsage(account, turnPrompt + turnCompletion, Date.now(), {
+          model: route.model,
+          cached: turnCached,
+        });
 
         const msg = data?.choices?.[0]?.message;
         if (!msg) break;
+
+        // A rejected patch costs the turn: the next one escalates the model
+        // instead of asking the same one to try again.
+        let rejected = 0;
 
         if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
           messages.push({
@@ -675,15 +785,19 @@ export async function runSurgicalRepair(params: {
               const replace = String(args.replace || "");
               const explanation = String(args.explanation || "Parche quirúrgico aplicado por Groq.");
               const found = workingFiles.find((f) => f.filePath === fp && allowedSet.has(f.filePath));
+              const match = found ? locatePatchBlock(found.content, search, replace) : null;
               if (!found) {
+                rejected += 1;
                 toolOutput = JSON.stringify({ ok: false, error: "Archivo no permitido." });
                 resultSummary = `Error: ${fp} no está en archivos involucrados`;
-              } else if (!search || !found.content.includes(search)) {
+              } else if (!match) {
+                rejected += 1;
                 toolOutput = JSON.stringify({ ok: false, error: "El bloque search no coincide exactamente." });
                 resultSummary = `Sin coincidencia exacta en ${fp}`;
               } else {
                 const before = found.content;
-                const after = before.replace(search, replace);
+                const after =
+                  before.slice(0, match.index) + match.replacement + before.slice(match.index + match.length);
                 const diff = computeSimpleDiff(before, after);
 
                 // Write first: the browser verifies the real file, so a patch
@@ -703,9 +817,11 @@ export async function runSurgicalRepair(params: {
                 const gateFailure = gated.failure ?? null;
 
                 if (writeError) {
+                  rejected += 1;
                   toolOutput = JSON.stringify({ ok: false, error: `No se pudo escribir en disco: ${writeError}` });
                   resultSummary = `Error de escritura en ${fp}`;
                 } else if (gateFailure) {
+                  rejected += 1;
                   toolOutput = JSON.stringify({
                     ok: false,
                     error:
@@ -731,6 +847,7 @@ export async function runSurgicalRepair(params: {
                     linesRemoved: diff.removed,
                     explanation,
                     gate,
+                    model: route.model,
                   });
                   toolOutput = JSON.stringify({ ok: true, linesAdded: diff.added, linesRemoved: diff.removed });
                   resultSummary = `Parche aplicado en ${fp} (+${diff.added} / -${diff.removed} líneas)`;
@@ -762,6 +879,7 @@ export async function runSurgicalRepair(params: {
               estimatedPromptTokens,
               promptTokens: turnPrompt,
               completionTokens: turnCompletion,
+              cachedTokens: turnCached,
               accountIndex: outcome.accountIndex,
               waitedMs: turnWaitedMs,
               attempts: outcome.attempts,
@@ -776,32 +894,35 @@ export async function runSurgicalRepair(params: {
             });
           }
 
-          // A check that still measures findings cannot be the end of the work:
-          // the list comes from the verification, not from the model's summary.
-          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
+          // A rejection costs the turn, so the next one goes to the next model
+          // in the chain instead of asking the same one to try again. The open
+          // list goes back with it: the model that answers now needs to know
+          // what is still pending, and the verification runs outside the loop
+          // with zero tokens instead of paying another request for it.
+          if (rejected > 0) {
+            route = escalate(chain, route) ?? route;
+            if (turn + 1 < MAX_TURNS) {
+              const open = latestPending.length > 0 ? latestPending : params.targetsAtStart ?? [];
+              if (open.length > 0) {
+                messages.push({ role: "user", content: pendingPrompt(open, workingFiles) });
+              }
+            }
+          } else if (turn + 1 < MAX_TURNS) {
+            // Verifying costs zero tokens, so the decision to spend a second
+            // request is measured instead of guessed: nothing open, nothing to
+            // pay for.
+            const midCheck = await verifyWithHooks(hooks, flow, workingFiles);
+            latestStatus = midCheck.status;
+            latestPending = midCheck.pending ?? [];
+            if (latestStatus === "OK" || latestPending.length === 0) break;
             messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
-          }
-
-          // Reading forever is a failure mode of its own: the first run spent
-          // all eight turns on read_file and applied nothing.
-          if (!nudgedToPatch && patches.length === 0 && turn >= 2) {
-            messages.push({
-              role: "user",
-              content:
-                "Ya leíste suficiente. Aplicá ahora el primer `apply_surgical_patch` con el bloque exacto que ya viste; si no coincide, pedí solo las líneas exactas que faltan.",
-            });
-            nudgedToPatch = true;
           }
         } else {
-          // The model may want to stop after two patches; if targets are still
-          // open, hand the list back and give it another turn.
-          if (latestPending.length > 0 && latestStatus !== "OK" && turn < 13) {
-            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
-            continue;
-          }
           finalSummary = String(msg.content || "").trim();
           break;
         }
+
+        turn += 1;
       }
 
       // Always verify at the end: real browser when wired, static table otherwise.
@@ -858,7 +979,7 @@ export async function runSurgicalRepair(params: {
       return {
         success: patches.length > 0 && latestStatus === "OK",
         provider: "groq-api-live",
-        model,
+        model: [...modelsUsed][0] ?? route.model,
         promptTokens,
         completionTokens,
         totalTokens,
@@ -867,9 +988,12 @@ export async function runSurgicalRepair(params: {
         savingsPercent,
         durationMs: Math.max(180, Date.now() - start),
         summary:
-          finalSummary ||
-          patches.map((p) => p.explanation).join(" ") ||
-          "Sesión Groq completada.",
+          (budgetExhausted
+            ? `La corrida se detuvo al agotar el presupuesto de ${runBudget} tok medidos. `
+            : "") +
+          (finalSummary ||
+            patches.map((p) => p.explanation).join(" ") ||
+            "Sesión Groq completada."),
         toolCalls,
         patches,
         updatedFiles: Array.from(updatedMap.values()),
@@ -880,6 +1004,8 @@ export async function runSurgicalRepair(params: {
         afterSnapshotUrl: afterUrl,
         pixelDiffPercent,
         changedPixels,
+        cachedTokens,
+        budgetExhausted,
       };
     } catch (err) {
       // A live call that failed is reported, never simulated. Falling back to
@@ -891,7 +1017,7 @@ export async function runSurgicalRepair(params: {
       return {
         success: false,
         provider: "groq-api-live",
-        model,
+        model: attemptedModel,
         promptTokens,
         completionTokens,
         totalTokens: total,
