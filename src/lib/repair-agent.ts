@@ -22,23 +22,12 @@ import {
   chooseAccount,
   executeGroqRequest,
   recordUsage,
+  repairRunTokenBudget,
   type GroqAccount,
 } from "@/lib/groq-window";
 import { classifyBatch, escalate, routeChain } from "@/lib/repair-routing";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 import type { TargetOrigin } from "@/lib/repair-routing";
-
-/**
- * Measured token ceiling for one repair run. The roadmap promised a per-flow cap
- * and the free tier charges every resent turn, so the default is one minute of
- * the provider's window: a run that fits it never has to wait for one.
- * Overridable per environment with `REPAIR_RUN_TOKEN_BUDGET`.
- */
-export function repairRunTokenBudget(env: NodeJS.ProcessEnv = process.env): number {
-  const configured = Number(env.REPAIR_RUN_TOKEN_BUDGET ?? "");
-  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
-  return GROQ_TPM_LIMIT;
-}
 
 export interface SurgicalRepairResult {
   success: boolean;
@@ -845,6 +834,7 @@ export async function runSurgicalRepair(params: {
               estimatedPromptTokens,
               promptTokens: turnPrompt,
               completionTokens: turnCompletion,
+              cachedTokens: turnCached,
               accountIndex: outcome.accountIndex,
               waitedMs: turnWaitedMs,
               attempts: outcome.attempts,
@@ -872,6 +862,15 @@ export async function runSurgicalRepair(params: {
                 messages.push({ role: "user", content: pendingPrompt(open, workingFiles) });
               }
             }
+          } else if (turn + 1 < MAX_TURNS) {
+            // Verifying costs zero tokens, so the decision to spend a second
+            // request is measured instead of guessed: nothing open, nothing to
+            // pay for.
+            const midCheck = await verifyWithHooks(hooks, flow, workingFiles);
+            latestStatus = midCheck.status;
+            latestPending = midCheck.pending ?? [];
+            if (latestStatus === "OK" || latestPending.length === 0) break;
+            messages.push({ role: "user", content: pendingPrompt(latestPending, workingFiles) });
           }
         } else {
           finalSummary = String(msg.content || "").trim();

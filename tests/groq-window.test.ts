@@ -12,6 +12,7 @@ import {
   organizationFromError,
   quotaAvailable,
   recordUsage,
+  repairRunTokenBudget,
   spentInWindow,
   waitForAccount,
   type GroqAccount,
@@ -259,6 +260,15 @@ test("la cuota diaria se lee de los headers del proveedor", () => {
 
   assert.deepEqual(dailyQuotaFromHeaders(headers, T0), { limit: 1000, remaining: 0, resetAt: T0 + 179_560 });
   assert.equal(dailyQuotaFromHeaders(new Headers(), T0), null);
+});
+
+test("el presupuesto de la corrida arranca en la ventana del proveedor y se puede acotar", () => {
+  // Por defecto: una corrida que entra en un minuto no espera nunca.
+  assert.equal(repairRunTokenBudget({}), GROQ_TPM_LIMIT);
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "3000" }), 3000);
+  // Un valor inválido no puede dejar el presupuesto en cero ni en NaN.
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "no-es-un-numero" }), GROQ_TPM_LIMIT);
+  assert.equal(repairRunTokenBudget({ REPAIR_RUN_TOKEN_BUDGET: "-5" }), GROQ_TPM_LIMIT);
 });
 
 test("un turno exitoso actualiza la cuota del día de esa organización", async () => {

@@ -83,6 +83,11 @@ export type ActiveTab = "mapper" | "repair" | "improvements" | "contract" | "aud
 
 export const GROQ_MODELS = [
   {
+    id: "auto",
+    label: "Automático",
+    tier: "Router · geometría al chico, lógica al grande",
+  },
+  {
     id: "openai/gpt-oss-120b",
     label: "GPT-OSS 120B",
     tier: "Lógica TS/JS · Mejoras",

@@ -2,8 +2,8 @@
  * Conservative local budget for a repair request, below the model's 8K TPM
  * ceiling. It leaves headroom for the request envelope and real completion
  * usage; Groq does not document a `max_tokens` reservation as measured usage.
- * Old tool outputs are pruned because every turn resends the conversation.
  */
+
 export const GROQ_REQUEST_TOKEN_BUDGET = 7000;
 
 /** Same divisor the rest of the app uses; no tokenizer needed for a guard. */

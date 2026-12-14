@@ -14,11 +14,18 @@ export const dynamic = "force-dynamic";
 
 const bodySchema = z.object({
   scope: z.enum(["both", "ui_ux", "code"]).default("both"),
+  // `auto` comes from the shared selector; the advisor has no router, so it
+  // answers with the large model (see `advisorModel`).
   model: z
-    .enum(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
-    .default("openai/gpt-oss-120b"),
+    .enum(["auto", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
+    .default("auto"),
   groqApiKey: z.string().max(200).optional(),
 });
+
+/** The advisor is one pass over a compact summary: no routing needed. */
+function advisorModel(requested: string): string {
+  return requested === "auto" ? "openai/gpt-oss-120b" : requested;
+}
 
 export async function POST(
   request: Request,
@@ -54,7 +61,7 @@ export async function POST(
       files,
       flows,
       scope: parsed.data.scope,
-      model: parsed.data.model,
+      model: advisorModel(parsed.data.model),
       groqApiKey: parsed.data.groqApiKey,
       existingTitles,
     });

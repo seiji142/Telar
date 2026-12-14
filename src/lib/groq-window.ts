@@ -11,6 +11,18 @@
 export const GROQ_TPM_LIMIT = 8000;
 export const GROQ_WINDOW_MS = 60_000;
 
+/**
+ * Measured token ceiling for one repair run. The roadmap promised a per-flow cap
+ * and the provider charges every resent turn, so the default is one minute of
+ * the per-minute window: a run that fits it never has to wait for one.
+ * Overridable per environment with `REPAIR_RUN_TOKEN_BUDGET`.
+ */
+export function repairRunTokenBudget(env: Record<string, string | undefined> = process.env): number {
+  const configured = Number(env.REPAIR_RUN_TOKEN_BUDGET ?? "");
+  if (Number.isFinite(configured) && configured > 0) return Math.floor(configured);
+  return GROQ_TPM_LIMIT;
+}
+
 export interface LedgerEntry {
   /** Epoch milliseconds when the request finished. */
   at: number;
