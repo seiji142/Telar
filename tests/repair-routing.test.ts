@@ -24,7 +24,7 @@ test("hover y scroll son geometría", () => {
   assert.equal(classifyTarget({ kind: "scroll" }), "geometry");
 });
 
-test("click, tab, focus, text, paso y axe son lógica", () => {
+test("click, tab, focus, text, paso, axe y consola son lógica", () => {
   assert.equal(classifyTarget({ kind: "click" }), "logic");
   assert.equal(classifyTarget({ kind: "tab" }), "logic");
   assert.equal(classifyTarget({ kind: "focus" }), "logic");
@@ -32,6 +32,8 @@ test("click, tab, focus, text, paso y axe son lógica", () => {
   assert.equal(classifyTarget({ kind: "step", filePath: "src/app/globals.css" }), "logic");
   // Una violación axe se cierra en el markup del elemento, no en una regla.
   assert.equal(classifyTarget({ kind: "a11y", filePath: "src/app/globals.css" }), "logic");
+  // Un error de consola es la causa en JS/TS, no una regla de estilo.
+  assert.equal(classifyTarget({ kind: "console", filePath: "src/app/globals.css" }), "logic");
 });
 
 test("sin origen manda la extensión del archivo", () => {

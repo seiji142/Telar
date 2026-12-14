@@ -28,6 +28,7 @@ import {
 import { classifyBatch, escalate, externalProviderForProject, isModelOutputRejection, routeChain } from "@/lib/repair-routing";
 import { locatePatchBlock } from "@/lib/patch-match";
 import { axeTargets, fileSelectors } from "@/lib/axe-targets";
+import { resolveSourceFile } from "@/lib/console-targets";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 import type { TargetOrigin } from "@/lib/repair-routing";
 
@@ -285,6 +286,16 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
       linea: target.line,
       fragmento: sourceFragment(files, target.filePath, target.line),
     }));
+  // A console error is text until its stack frame resolves to a project file;
+  // then it carries the same file:line and fragment every other finding gets.
+  const consola = (flow.diagnostics.consoleErrors ?? []).slice(0, 8).map((event) => {
+    const filePath = resolveSourceFile(event.source, files);
+    return {
+      ...event,
+      archivo: filePath ?? undefined,
+      fragmento: filePath ? sourceFragment(files, filePath, event.line > 0 ? event.line : undefined) : undefined,
+    };
+  });
   const payload = {
     flujo: { codigo: flow.code, nombre: flow.name, ruta: flow.route, estado: flow.status },
     reglaNegocioHumana: flow.businessRule || undefined,
@@ -295,7 +306,7 @@ function buildCompactDiagnosticPayload(flow: QaFlowRecord, files: ProjectFileRec
       archivoRaiz: flow.diagnostics.rootFile,
       linea: flow.diagnostics.errorLine,
       fragmento: flow.diagnostics.errorSnippet,
-      consola: flow.diagnostics.consoleErrors,
+      consola,
       red: flow.diagnostics.networkEvents.filter((e) => e.status >= 400 || e.payloadPreview),
       visual: flow.diagnostics.visualIssue || undefined,
       hallazgos: hallazgos.length > 0 ? hallazgos : undefined,
@@ -532,7 +543,7 @@ export async function runSurgicalRepair(params: {
   if (apiKey) {
     try {
       const systemPrompt =
-        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Aplicá TODOS los parches que los fragmentos permitan en la misma respuesta —varios `apply_surgical_patch` en un solo turno—: la verificación corre después, sola y sin gastar tokens, y no hay un turno extra para reintentar uno por uno. Solo si un `search` no coincide o el parche no compila tenés una segunda oportunidad, así que corregí ese bloque en la misma respuesta siguiente. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector; y una violación de `accesibilidad` (axe) se cierra en el elemento que axe nombra: `scrollable-region-focusable` pide que la región scrolleable sea enfocable (`tabindex=\"0\"` en el HTML o JSX del contenedor), no un cambio de CSS. Responde al final con un resumen conciso en español.";
+        "Eres un agente de reparación quirúrgica de código en la Capa 3 de Telar. Recibes el diagnóstico de un flujo y los archivos involucrados. `diagnostico.hallazgos` es tu checklist: cada ítem trae selector, offender, archivo:línea y `fragmento` con las líneas alrededor del defecto. `diagnostico.auditoria` trae los controles por debajo del mínimo táctil, también con selector, archivo:línea y fragmento. `diagnostico.archivoRaiz` puede estar vacío cuando el defecto se midió sobre un elemento: en ese caso guiate por el archivo:línea de cada hallazgo. Si el bloque exacto está en el fragmento, aplicá `apply_surgical_patch` sin leer; usá `read_file` solo si el fragmento no alcanza, y pedí únicamente el tramo que falta. El bloque `search` de cada parche tiene que incluir el selector del hallazgo que estás cerrando; si el arreglo va en una regla compartida, ese selector tiene que estar dentro del bloque. Aplicá TODOS los parches que los fragmentos permitan en la misma respuesta —varios `apply_surgical_patch` en un solo turno—: la verificación corre después, sola y sin gastar tokens, y no hay un turno extra para reintentar uno por uno. Solo si un `search` no coincide o el parche no compila tenés una segunda oportunidad, así que corregí ese bloque en la misma respuesta siguiente. No cierres el trabajo mientras quede un hallazgo pendiente: cada uno tiene que terminar resuelto por un parche o con una razón explícita de por qué no se puede tocar. Cómo se cierra cada tipo: un control tapado necesita que la capa que lo cubre deje pasar el puntero; un control inalcanzable necesita `tabindex` no negativo; un texto recortado necesita que el texto entre en su caja (envolver con `white-space: normal` o truncar con `text-overflow: ellipsis`; `overflow: visible` solo lo deja desbordar y no lo resuelve); un tap target chico necesita altura o ancho mínimos en la regla de ese selector; una violación de `accesibilidad` (axe) se cierra en el elemento que axe nombra: `scrollable-region-focusable` pide que la región scrolleable sea enfocable (`tabindex=\"0\"` en el HTML o JSX del contenedor), no un cambio de CSS; y un `error de consola` se cierra en el archivo:línea del stack corrigiendo la causa (un acceso a null, un `.toFixed` sobre un valor que puede faltar), no silenciando el error con un `try/catch` vacío. Responde al final con un resumen conciso en español.";
 
       type ChatMsg = {
         role: "system" | "user" | "assistant" | "tool";

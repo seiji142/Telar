@@ -25,7 +25,8 @@ export type TargetOrigin =
   | "focus"
   | "text"
   | "step"
-  | "a11y";
+  | "a11y"
+  | "console";
 
 export interface ModelRoute {
   provider: "groq" | "gemini";

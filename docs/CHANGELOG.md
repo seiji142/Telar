@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Un error de consola real es un blanco reparable
+
+- **Cambió:** `pageerror` guarda el primer frame del stack (antes descartaba el stack y ponía la ruta del flujo con línea 0); `consoleTargets` resuelve la URL o el path del bundle a un archivo del proyecto (`http://…/src/…`, `webpack-internal:///…./src/…`, `app.js`) y crea un blanco `console` por archivo:línea (tope 2, solo `error`, nunca chunks `_next/` ni `node_modules`); el payload `consola` lleva archivo y fragmento; el prompt explica que se cierra la causa y no con un `try/catch` vacío.
+- **Por qué:** deuda declarada: un error de consola real no traía archivo:línea y no era un blanco reparable; se mostraba y nada más.
+- **Medido:** 284 tests (283 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Probado con `chrome-headless-shell` real: un `TypeError` en un script servido da `at boom (http://127.0.0.1:3320/app.js:1:44)` → frame `{source, line: 1}`; un frame `<anonymous>` se ignora.
+- **REPLAN:** queda como deuda: axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), y la caché de prefijo de Groq sin `cached_tokens` en `usage`. Roadmap: fase 2 (`web-vitals`/CLS) y fase 3 (indexador AST).
+
 ### 2026-12-14 — Interruptor por proyecto para el proveedor externo
 
 - **Cambió:** `projects` gana `allow_external_provider` (booleano, apagado por defecto); `PATCH /api/projects/[id]` acepta `{ allowExternalProvider: boolean }`; el detalle del proyecto expone `externalProviderConfigured` (switch de máquina); el reparador usa `externalProviderForProject` (proyecto **y** máquina, nunca uno solo); el panel muestra el interruptor y lo deshabilita si la máquina no está habilitada.

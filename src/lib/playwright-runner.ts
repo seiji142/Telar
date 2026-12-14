@@ -47,6 +47,7 @@ import {
   type EvidenceTarget,
 } from "@/lib/discovery/evidence";
 import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
+import { firstStackFrame } from "@/lib/console-targets";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -229,11 +230,14 @@ async function runViewport(
 
   page.on("pageerror", (error) => {
     uncaughtErrors.push(`${error.name}: ${error.message}`.slice(0, 500));
+    // The first stack frame is what makes the error repairable: without it the
+    // event carries no file, and the panel can only show the text.
+    const frame = firstStackFrame(error.stack);
     consoleErrors.push({
       level: "error",
       message: `${error.name}: ${error.message}`.slice(0, 500),
-      source: input.flow.route,
-      line: 0,
+      source: frame?.source ?? input.flow.route,
+      line: frame?.line ?? 0,
     });
   });
 
