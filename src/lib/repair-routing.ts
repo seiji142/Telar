@@ -81,6 +81,18 @@ export function routeChain(kind: TargetKind, options: RoutingOptions = {}): Mode
 }
 
 /**
+ * Whether the audited project's code may leave the machine. A free tier that
+ * trains on the content it receives is a decision the operator has to make on
+ * purpose, so this needs two things: the key and an explicit opt-in. With
+ * either missing, the router stays inside the local providers.
+ */
+export function externalProviderEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const key = (env.GEMINI_API_KEY ?? "").trim();
+  const optIn = (env.REPAIR_ALLOW_EXTERNAL_PROVIDER ?? "").trim().toLowerCase();
+  return key.length > 0 && optIn === "true";
+}
+
+/**
  * Next route after a rejection, or undefined when the chain is exhausted and the
  * caller should report what the last model could not close.
  */

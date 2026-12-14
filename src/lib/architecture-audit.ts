@@ -494,8 +494,9 @@ export const DEFAULT_AUDIT_TASKS = [
     modulePath: "packages/repair-agent/repair/groq-repair-loop.ts",
     priority: "critica",
     effort: "3 días",
-    completed: false,
-    notes: "Ahorro medido 93–97% vs enviar el repositorio entero.",
+    completed: true,
+    notes:
+      "Router por origen del blanco con escalado (20B geometría · 120B lógica), 1-2 turnos con todos los parches, historial append-only para la caché de prefijo y corte por presupuesto medido (reemplaza el `maxTurns = 4` original).",
   },
   {
     phase: 5,

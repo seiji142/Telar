@@ -5,6 +5,7 @@ import {
   classifyBatch,
   classifyTarget,
   escalate,
+  externalProviderEnabled,
   routeChain,
   type ModelRoute,
 } from "../src/lib/repair-routing.ts";
@@ -75,4 +76,16 @@ test("escalar avanza al siguiente de la cadena y se detiene al final", () => {
 test("escalar un modelo que no está en la cadena vuelve al primero", () => {
   const chain = routeChain("geometry");
   assert.deepEqual(escalate(chain, { provider: "groq", model: "otro/modelo" }), SMALL);
+});
+
+test("el código no sale de la máquina sin clave y opt-in explícito", () => {
+  // Una clave sola no alcanza: el tier gratuito entrena con el contenido que
+  // recibe, así que la decisión tiene que ser deliberada y por duplicado.
+  assert.equal(externalProviderEnabled({}), false);
+  assert.equal(externalProviderEnabled({ GEMINI_API_KEY: "clave" }), false);
+  assert.equal(externalProviderEnabled({ REPAIR_ALLOW_EXTERNAL_PROVIDER: "true" }), false);
+  assert.equal(externalProviderEnabled({ GEMINI_API_KEY: "  " , REPAIR_ALLOW_EXTERNAL_PROVIDER: "true" }), false);
+  assert.equal(externalProviderEnabled({ GEMINI_API_KEY: "clave", REPAIR_ALLOW_EXTERNAL_PROVIDER: "false" }), false);
+  assert.equal(externalProviderEnabled({ GEMINI_API_KEY: "clave", REPAIR_ALLOW_EXTERNAL_PROVIDER: "true" }), true);
+  assert.equal(externalProviderEnabled({ GEMINI_API_KEY: "clave", REPAIR_ALLOW_EXTERNAL_PROVIDER: "TRUE" }), true);
 });

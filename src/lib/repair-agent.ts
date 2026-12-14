@@ -25,7 +25,7 @@ import {
   repairRunTokenBudget,
   type GroqAccount,
 } from "@/lib/groq-window";
-import { classifyBatch, escalate, routeChain } from "@/lib/repair-routing";
+import { classifyBatch, escalate, externalProviderEnabled, routeChain } from "@/lib/repair-routing";
 import { computeSnapshotPixelDiff, resolveSceneMeta } from "@/lib/snapshot-renderer";
 import type { TargetOrigin } from "@/lib/repair-routing";
 
@@ -473,8 +473,8 @@ export async function runSurgicalRepair(params: {
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
   const secondaryKey = (params.groqApiKeySecondary || process.env.GROQ_API_KEY_2 || "").trim();
   // Sending the audited project's source to a free tier also sends it to the
-  // provider's training data, so this key only exists when the operator set it.
-  const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
+  // provider's training data, so both the key and an explicit opt-in are needed.
+  const geminiKey = externalProviderEnabled() ? (process.env.GEMINI_API_KEY || "").trim() : "";
   const verifiedBefore = (flow.status as "OK" | "ADVERTENCIA" | "FALLIDO") || "FALLIDO";
 
   // Work on mutable copy of files map, scoped strictly to flow.involvedFiles.
