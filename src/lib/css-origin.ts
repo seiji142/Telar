@@ -61,6 +61,26 @@ function declaresLayout(rule: MatchedCssRule): boolean {
   return rule.properties.some((property) => LAYOUT_PROPERTIES.has(property));
 }
 
+/**
+ * Rough specificity of a selector: a class/id/attribute rule beats a bare tag
+ * rule, and a universal rule (`* { box-sizing: … }`) is the weakest of all.
+ * Without this a reset rule matched every element and won because it declares
+ * a layout property.
+ */
+function specificity(selectorText: string): number {
+  let best = 0;
+  for (const part of selectorText.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === "*") continue;
+    let score = 0;
+    if (/#[\w-]+/.test(trimmed)) score += 3;
+    if (/\.[\w-]+|\[[^\]]+\]/.test(trimmed)) score += 2;
+    if (/^[a-z][\w-]*/i.test(trimmed) || /\s[a-z][\w-]*/i.test(trimmed)) score += 1;
+    best = Math.max(best, score);
+  }
+  return best;
+}
+
 function originOf(
   rule: MatchedCssRule,
   sheets: Record<string, string>,
@@ -83,16 +103,25 @@ function originOf(
 
 /**
  * Picks the matched rule that explains the overflow: a rule declaring a layout
- * property first, then any other resolvable rule. Rules whose stylesheet is a
- * compiled chunk or inline `<style>` are skipped, never guessed.
+ * property first, the most specific selector before the rest, then any other
+ * resolvable rule. Rules whose stylesheet is a compiled chunk or inline
+ * `<style>` are skipped, never guessed.
  */
 export function pickCssOrigin(
   rules: MatchedCssRule[],
   sheets: Record<string, string>,
   files: Array<{ filePath: string; content: string }>
 ): CssRuleOrigin | null {
-  const ordered = [...rules.filter(declaresLayout), ...rules.filter((rule) => !declaresLayout(rule))];
-  for (const rule of ordered) {
+  const ranked = rules
+    .map((rule, index) => ({
+      rule,
+      index,
+      layout: declaresLayout(rule) ? 1 : 0,
+      weight: specificity(rule.selectorText),
+    }))
+    .sort((a, b) => b.layout - a.layout || b.weight - a.weight || a.index - b.index);
+
+  for (const { rule } of ranked) {
     const origin = originOf(rule, sheets, files);
     if (origin) return origin;
   }

@@ -67,3 +67,19 @@ test("una línea fuera de rango se recorta al archivo", () => {
   assert.ok(origin);
   assert.equal(origin.line, 6);
 });
+
+test("una regla universal no le gana a la clase que declara el ancho", () => {
+  // Medido en :3300: `* { box-sizing: border-box }` ganaba por declarar una
+  // propiedad de layout; la clase real del elemento es la culpable.
+  const origin = pickCssOrigin(
+    [
+      rule({ selectorText: "*", properties: ["box-sizing"], startLine: 1 }),
+      rule({ selectorText: ".late", properties: ["width"], startLine: 3 }),
+    ],
+    sheets,
+    files
+  );
+  assert.ok(origin);
+  assert.equal(origin.line, 4);
+  assert.equal(origin.snippet, ".late {");
+});
