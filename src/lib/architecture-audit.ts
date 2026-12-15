@@ -455,9 +455,9 @@ export const DEFAULT_AUDIT_TASKS = [
     modulePath: "packages/source-indexer/ast-selector-index.ts",
     priority: "critica",
     effort: "4 días",
-    completed: false,
+    completed: true,
     notes:
-      "Slices 1-3 hechos (2026-12-14): escáner de etiquetas tolerante a llaves/comillas/flechas + índice de selectores con caché SHA-256 (`src/lib/selector-index.ts`), CDP CSS: la regla que coincide con el elemento del overflow resuelve su `archivo:línea` real (`src/lib/css-origin.ts`), y `eslint-plugin-jsx-a11y` en proceso: los hallazgos estáticos entran como blancos y dejan el flujo en ADVERTENCIA (`src/lib/jsx-a11y-lint.ts`). Pendiente: Source Maps para stack frames de chunks compilados.",
+      "Hecho en 4 slices (2026-12-14): escáner de etiquetas con llaves/comillas/flechas + índice de selectores con caché SHA-256 (`src/lib/selector-index.ts`); CDP CSS: la regla que coincide con el elemento del overflow resuelve su `archivo:línea` real (`src/lib/css-origin.ts`); `eslint-plugin-jsx-a11y` en proceso con hallazgos como blancos y advertencia (`src/lib/jsx-a11y-lint.ts`); Source Maps v3 (VLQ) para errores de consola en chunks compilados (`src/lib/source-map.ts`).",
   },
   {
     phase: 3,

@@ -47,8 +47,9 @@ import {
   type EvidenceTarget,
 } from "@/lib/discovery/evidence";
 import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
-import { firstStackFrame } from "@/lib/console-targets";
+import { firstStackFrame, resolveSourceFile } from "@/lib/console-targets";
 import { pickCssOrigin, type CssRuleOrigin, type MatchedCssRule } from "@/lib/css-origin";
+import { mapSourceToProjectPath, originalPositionFor, resolveConsoleErrorsViaSourceMaps } from "@/lib/source-map";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -252,7 +253,10 @@ async function runViewport(
       level: "error",
       message: text.slice(0, 500),
       source: message.location().url || input.flow.route,
-      line: message.location().lineNumber ?? 0,
+      // Playwright reports 0-based positions; the rest of the app counts lines
+      // from 1 (a source map lookup needs the same convention).
+      line: (message.location().lineNumber ?? 0) + 1,
+      column: (message.location().columnNumber ?? 0) + 1,
     });
   });
 
@@ -266,6 +270,7 @@ async function runViewport(
       message: `${error.name}: ${error.message}`.slice(0, 500),
       source: frame?.source ?? input.flow.route,
       line: frame?.line ?? 0,
+      column: frame?.column,
     });
   });
 
@@ -674,6 +679,10 @@ async function runViewport(
     console.error("No se pudieron capturar las evidencias por hallazgo:", error);
   }
 
+  // A console error from a production chunk names the bundle, not the source:
+  // the map turns it into the project file the repairer can open.
+  await applySourceMapsToConsoleErrors(context, consoleErrors, input.files, base);
+
   await context.close();
 
   return {
@@ -977,6 +986,25 @@ interface CdpMatchedRule {
 }
 
 /**
+ * Resolves console errors that point into compiled chunks through their source
+ * maps. Only same-origin scripts are fetched, each chunk and map once, and an
+ * error whose chunk has no usable map keeps its original frame.
+ */
+async function applySourceMapsToConsoleErrors(
+  context: BrowserContext,
+  errors: ConsoleEvent[],
+  files: Array<{ filePath: string; content: string }>,
+  base: string
+): Promise<void> {
+  await resolveConsoleErrorsViaSourceMaps({
+    errors,
+    files,
+    fetch: (url) => context.request.get(url),
+    accept: (url) => isSameOriginRequest(base, url),
+  });
+}
+
+/**
  * Asks the browser which CSS rules matched the overflowing element and resolves
  * their stylesheets to the audited project. Returns null when nothing maps to a
  * project file (a compiled chunk names no source); the heuristic lookup stays
@@ -987,8 +1015,7 @@ async function locateCssOrigin(
   page: Page,
   selector: string,
   files: Array<{ filePath: string; content: string }>
-): Promise<CssRuleOrigin | null> {
-  if (!selector) return null;
+): Promise<CssRuleOrigin | null> {  if (!selector) return null;
   let session: Awaited<ReturnType<BrowserContext["newCDPSession"]>> | null = null;
   try {
     session = await context.newCDPSession(page);

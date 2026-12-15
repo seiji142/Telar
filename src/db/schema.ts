@@ -185,6 +185,8 @@ export interface ConsoleEvent {
   message: string;
   source: string;
   line: number;
+  /** 1-based column when the browser reported one; lets a source map pick the segment. */
+  column?: number;
 }
 
 export interface VisualIssue {

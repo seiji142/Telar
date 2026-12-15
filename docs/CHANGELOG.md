@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 3, slice 4: Source Maps para errores de consola en chunks compilados
+
+- **Cambió:** `src/lib/source-map.ts` decodifica `mappings` VLQ de un Source Map v3 y resuelve `(línea, columna)` generadas a su fuente original; `resolveConsoleErrorsViaSourceMaps` reescribe los frames de consola que apuntan a un chunk del mismo origen (mapa inline base64 o `sourceMappingURL` externo relativo al chunk), una sola descarga por chunk y mapa, y convierte el `source` de un esquema de bundler (`webpack://_N_E/./src/…`, `turbopack://…`) al archivo del proyecto. `ConsoleEvent` gana `column?` y `firstStackFrame` devuelve la columna; las posiciones de `message.location()` pasan a base 1. El runner aplica la resolución antes de cerrar el contexto.
+- **Por qué:** en producción (o con chunks) un stack apunta a `/_next/static/chunks/foo.js:1:2345`, que no es un archivo del proyecto; sin el mapa el error de consola no podía volverse un blanco reparable.
+- **Medido:** 319 tests (318 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Con `chrome-headless-shell` real: un `TypeError` en un chunk servido con mapa inline base64 (`AAUA`) dio el frame `http://…/probe/app.js:1:19` y `resolveConsoleErrorsViaSourceMaps` lo reescribió a `src/components/Foo.tsx` (1 frame resuelto).
+- **REPLAN:** ítem de fase 3 del roadmap cerrado (4 slices). Deuda: caché de prefijo de Groq sin `cached_tokens` en `usage`; opcional preset tablet 768×1024.
+
 ### 2026-12-14 — Fase 3, slice 3: `eslint-plugin-jsx-a11y` en proceso (hallazgos estáticos reparables)
 
 - **Cambió:** `src/lib/jsx-a11y-lint.ts` lintea los `.tsx/.jsx` del flujo con las reglas recomendadas de `eslint-plugin-jsx-a11y` en un `Linter` flat con parser de TypeScript y configuración fija (no lee config de ESLint del proyecto), acotado a 12 archivos y cacheado por hash de contenido. `verifyFlow` adjunta `staticA11y` a los diagnósticos en corridas reales y heurísticas; un flujo limpio con un hallazgo pasa a **ADVERTENCIA**; `remainingTargets` crea un blanco `a11y` por hallazgo (`archivo:línea`), el payload lleva regla, mensaje y fragmento, y el panel los lista. `eslint`, `eslint-plugin-jsx-a11y` y `@typescript-eslint/parser` pasan a `dependencies` y a `serverExternalPackages`.

@@ -31,6 +31,7 @@ test("el primer frame del stack da la fuente y la línea", () => {
   assert.deepEqual(firstStackFrame(stack), {
     source: "http://127.0.0.1:3301/src/components/Cart.tsx",
     line: 42,
+    column: 13,
   });
 });
 
@@ -45,7 +46,7 @@ test("un frame de script inline no cuenta como archivo", () => {
     "    at boom (<anonymous>:2:46)",
     "    at run (http://127.0.0.1:3320/app.js:2:18)",
   ].join("\n");
-  assert.deepEqual(firstStackFrame(stack), { source: "http://127.0.0.1:3320/app.js", line: 2 });
+  assert.deepEqual(firstStackFrame(stack), { source: "http://127.0.0.1:3320/app.js", line: 2, column: 18 });
 });
 
 test("una URL de dev resuelve al archivo del proyecto", () => {

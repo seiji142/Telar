@@ -34,6 +34,7 @@ export interface ConsoleTarget {
 export interface StackFrame {
   source: string;
   line: number;
+  column?: number;
 }
 
 /** The first frame of a browser stack trace that names a URL and a line. */
@@ -49,8 +50,9 @@ export function firstStackFrame(stack: string | undefined): StackFrame | null {
     // An inline script or eval frame names no file: `<anonymous>`, `eval code`.
     if (source.startsWith("<") || source === "eval") continue;
     const line = Number(match[2]);
+    const column = Number(match[3]);
     if (!Number.isFinite(line) || line <= 0) continue;
-    return { source, line };
+    return { source, line, column: Number.isFinite(column) ? column : undefined };
   }
   return null;
 }
