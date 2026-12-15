@@ -131,7 +131,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   el proveedor no cobra. Y recortar el **medio** de la conversación invalida la
   caché de prefijo justo cuando más rinde: el historial va append-only y el
   recorte, por la cola. Medí `usage`: si no trae `prompt_tokens_details.cached_tokens`,
-  no hay ahorro de caché que reclamar.
+  no hay ahorro de caché que reclamar (en la cuenta free de Groq con `gpt-oss`
+  la clave no aparece aunque la doc diga que está soportada; la caché es
+  automática y best-effort, no hay nada que activar ni programar de nuestro lado).
 - `gpt-oss` razona antes de cada tool call y su esfuerzo por defecto (`medium`)
   puede llenar `max_tokens` sin emitir la llamada: mandá `reasoning_effort: "low"`
   (solo a Groq; Gemini no documenta el campo).
