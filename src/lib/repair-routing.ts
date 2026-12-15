@@ -25,7 +25,8 @@ export type TargetOrigin =
   | "focus"
   | "text"
   | "step"
-  | "a11y";
+  | "a11y"
+  | "console";
 
 export interface ModelRoute {
   provider: "groq" | "gemini";
@@ -99,6 +100,18 @@ export function externalProviderEnabled(env: Record<string, string | undefined> 
   const key = (env.GEMINI_API_KEY ?? "").trim();
   const optIn = (env.REPAIR_ALLOW_EXTERNAL_PROVIDER ?? "").trim().toLowerCase();
   return key.length > 0 && optIn === "true";
+}
+
+/**
+ * The per-project switch on top of the machine switch: the operator opts the
+ * machine in once, and each project decides whether its code may go out. Both
+ * are required; the project flag alone never enables anything.
+ */
+export function externalProviderForProject(input: {
+  projectAllows: boolean;
+  env?: Record<string, string | undefined>;
+}): boolean {
+  return input.projectAllows === true && externalProviderEnabled(input.env);
 }
 
 /**

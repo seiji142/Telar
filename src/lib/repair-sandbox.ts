@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -59,6 +59,45 @@ const DEFAULT_INSTALL_TIMEOUT_MS = 240_000;
 /** Absolute path of the sandbox for one project, under our storage folder. */
 export function sandboxPathFor(worktreesRoot: string, projectId: number): string {
   return path.join(path.resolve(worktreesRoot), String(projectId));
+}
+
+/** Where the sandboxes live, relative to the app's working folder. */
+export function defaultWorktreesRoot(): string {
+  return path.join(process.cwd(), "storage", "worktrees");
+}
+
+/**
+ * Drops the sandbox of a deleted project. The folder is a git worktree of the
+ * audited repo, so the registration is removed with git first and the folder
+ * with retries: Windows keeps a handle busy for a moment after a child exits.
+ * Every failure is the caller's to swallow: the project row is already gone,
+ * and a leftover folder must not turn that into a 500.
+ */
+export async function removeSandbox(input: {
+  sandboxRoot: string;
+  projectRoot?: string;
+  runner?: SandboxRunner;
+}): Promise<void> {
+  const sandbox = path.resolve(input.sandboxRoot);
+  const runner = input.runner ?? defaultRunner;
+  const projectRoot = input.projectRoot ? path.resolve(input.projectRoot) : null;
+
+  if (projectRoot && (await isGitRoot(projectRoot))) {
+    await runner({
+      program: "git",
+      args: ["-C", projectRoot, "worktree", "remove", "--force", sandbox],
+      cwd: projectRoot,
+      timeoutMs: 60_000,
+    }).catch(() => undefined);
+    await runner({
+      program: "git",
+      args: ["-C", projectRoot, "worktree", "prune"],
+      cwd: projectRoot,
+      timeoutMs: 60_000,
+    }).catch(() => undefined);
+  }
+
+  await rm(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
 }
 
 /**

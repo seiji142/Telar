@@ -10,6 +10,7 @@ import {
   endRepair,
   ensureSandbox,
   isolationActive,
+  removeSandbox,
   sandboxPathFor,
   seedSandbox,
   writeInSandbox,
@@ -349,6 +350,74 @@ test("un symlink dentro del sandbox no deja escribir afuera", async () => {
     await rm(root, { recursive: true, force: true });
     await rm(out, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("borrar el proyecto desregistra el worktree y borra su carpeta", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "telar-sbx-"));
+  const calls: SandboxCommand[] = [];
+  const runner = async (command: SandboxCommand) => {
+    calls.push(command);
+    return { code: 0, stdout: "", stderr: "", timedOut: false };
+  };
+  try {
+    await mkdir(path.join(root, "repo", ".git"), { recursive: true });
+    const sandboxRoot = sandboxPathFor(path.join(root, "worktrees"), 7);
+    await mkdir(sandboxRoot, { recursive: true });
+    await writeFile(path.join(sandboxRoot, "demasiado.ts"), "x", "utf8");
+
+    await removeSandbox({ sandboxRoot, projectRoot: path.join(root, "repo"), runner });
+
+    assert.equal(await stat(sandboxRoot).then(() => true).catch(() => false), false, "la carpeta se borra");
+    assert.ok(
+      calls.some((call) => call.args.includes("remove") && call.args.includes("--force") && call.args.includes(sandboxRoot)),
+      "pide a git desregistrar el worktree"
+    );
+    assert.ok(calls.some((call) => call.args.includes("prune")), "poda registros huérfanos");
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("sin proyecto git el sandbox igual se borra", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "telar-sbx-"));
+  const calls: SandboxCommand[] = [];
+  try {
+    const sandboxRoot = sandboxPathFor(path.join(root, "worktrees"), 8);
+    await mkdir(sandboxRoot, { recursive: true });
+    await writeFile(path.join(sandboxRoot, "a.ts"), "x", "utf8");
+
+    await removeSandbox({
+      sandboxRoot,
+      runner: async (command) => {
+        calls.push(command);
+        return { code: 0, stdout: "", stderr: "", timedOut: false };
+      },
+    });
+
+    assert.equal(calls.length, 0, "sin repo no llama a git");
+    assert.equal(await stat(sandboxRoot).then(() => true).catch(() => false), false);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test("si git falla la carpeta se borra igual", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "telar-sbx-"));
+  try {
+    await mkdir(path.join(root, "repo", ".git"), { recursive: true });
+    const sandboxRoot = sandboxPathFor(path.join(root, "worktrees"), 9);
+    await mkdir(sandboxRoot, { recursive: true });
+
+    await removeSandbox({
+      sandboxRoot,
+      projectRoot: path.join(root, "repo"),
+      runner: async () => ({ code: 128, stdout: "", stderr: "fatal", timedOut: false }),
+    });
+
+    assert.equal(await stat(sandboxRoot).then(() => true).catch(() => false), false);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 

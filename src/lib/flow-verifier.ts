@@ -7,6 +7,7 @@ import type {
 import { isBrowserAvailable } from "@/lib/browser";
 import { evaluateFlowDeterministically } from "@/lib/mapper-engine";
 import type { EvidenceTarget } from "@/lib/discovery/evidence";
+import { lintProjectFiles } from "@/lib/jsx-a11y-lint";
 import { runFlowWithPlaywright } from "@/lib/playwright-runner";
 
 export type VerificationEngine = "playwright" | "heuristic";
@@ -67,26 +68,51 @@ export async function verifyFlow(params: VerifyFlowParams): Promise<Verification
     }),
   });
 
+  let result: VerificationResult;
   if (!isBrowserAvailable()) {
-    return heuristic("No hay binario de Chromium disponible (QA_BROWSER_PATH o PATH).");
+    result = heuristic("No hay binario de Chromium disponible (QA_BROWSER_PATH o PATH).");
+  } else if (!(await isReachable(params.baseUrl))) {
+    result = heuristic(`La app no responde en ${params.baseUrl}.`);
+  } else {
+    try {
+      const run = await runFlowWithPlaywright({
+        flow: params.flow,
+        projectId: params.projectId,
+        baseUrl: params.baseUrl,
+        files: params.files,
+        evidenceTargets: params.evidenceTargets,
+      });
+      result = { engine: "playwright", ...run };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Playwright run failed for ${params.flow.code}:`, message);
+      result = heuristic(`Falló la ejecución real: ${message}`);
+    }
   }
 
-  if (!(await isReachable(params.baseUrl))) {
-    return heuristic(`La app no responde en ${params.baseUrl}.`);
-  }
+  return withStaticA11y(result, params);
+}
 
-  try {
-    const result = await runFlowWithPlaywright({
-      flow: params.flow,
-      projectId: params.projectId,
-      baseUrl: params.baseUrl,
-      files: params.files,
-      evidenceTargets: params.evidenceTargets,
-    });
-    return { engine: "playwright", ...result };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`Playwright run failed for ${params.flow.code}:`, message);
-    return heuristic(`Falló la ejecución real: ${message}`);
-  }
+/**
+ * Static jsx-a11y findings belong to the flow's own files and are attached to
+ * every verification, browser or heuristic. A clean flow with an `<img>`
+ * missing its alt is not clean: it turns ADVERTENCIA and the summary says why.
+ */
+function withStaticA11y(result: VerificationResult, params: VerifyFlowParams): VerificationResult {
+  const findings = lintProjectFiles(params.files, params.flow.involvedFiles);
+  if (findings.length === 0) return result;
+
+  const rules = [...new Set(findings.map((finding) => finding.ruleId.replace(/^jsx-a11y\//, "")))].join(", ");
+  return {
+    ...result,
+    status: result.status === "OK" ? "ADVERTENCIA" : result.status,
+    diagnostics: {
+      ...result.diagnostics,
+      staticA11y: findings,
+      summary:
+        result.status === "OK"
+          ? `${result.diagnostics.summary} ${findings.length} hallazgo(s) estáticos de accesibilidad (${rules}).`
+          : result.diagnostics.summary,
+    },
+  };
 }

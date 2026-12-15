@@ -101,6 +101,12 @@ test("tap targets chicos son ADVERTENCIA", () => {
   assert.equal(result.status, "ADVERTENCIA");
 });
 
+test("una imagen rota es ADVERTENCIA y no se confunde con un flujo limpio", () => {
+  assert.equal(deriveFlowStatus(clean).status, "OK");
+  assert.equal(deriveFlowStatus({ ...clean, brokenImages: 1 }).status, "ADVERTENCIA");
+  assert.equal(deriveFlowStatus({ ...clean, brokenImages: 0 }).status, "OK");
+});
+
 test("una respuesta 200 no cuenta como falla", () => {
   const result = deriveFlowStatus({
     ...clean,

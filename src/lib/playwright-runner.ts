@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import type {
   AxeViolation,
   ConsoleEvent,
@@ -41,11 +41,15 @@ import { findLayoutRoot } from "@/lib/layout-diagnosis";
 import { estimateTokens } from "@/lib/mapper-engine";
 import { joinRouteUrl } from "@/lib/route-url";
 import {
+  evidenceTargetsFromAudit,
   evidenceTargetsFromSteps,
   mergeEvidenceTargets,
   type EvidenceTarget,
 } from "@/lib/discovery/evidence";
 import { findingsDirectory, findingFileName, screenFileName, screensDirectory } from "@/lib/screens";
+import { firstStackFrame, resolveSourceFile } from "@/lib/console-targets";
+import { pickCssOrigin, type CssRuleOrigin, type MatchedCssRule } from "@/lib/css-origin";
+import { mapSourceToProjectPath, originalPositionFor, resolveConsoleErrorsViaSourceMaps } from "@/lib/source-map";
 import { diffCapturedPngs } from "@/lib/snapshot-renderer";
 
 export { screenFileName, screensDirectory } from "@/lib/screens";
@@ -113,18 +117,40 @@ async function settle(page: Page): Promise<void> {
   await page.waitForTimeout(SETTLE_MS);
 }
 
+const MAX_AXE_NODES_PER_VIOLATION = 5;
+
 async function runAxe(page: Page, viewport: "desktop" | "mobile"): Promise<AxeViolation[]> {
   const analysis = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-  return analysis.violations.map((violation) => ({
-    ruleId: violation.id,
-    impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
-    wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
-    selector: (violation.nodes[0]?.target ?? [violation.id]).join(" "),
-    viewport,
-    description: violation.help,
-    failureSummary: (violation.nodes[0]?.failureSummary ?? violation.description).slice(0, 400),
-    helpUrl: violation.helpUrl,
-  }));
+  const entries: AxeViolation[] = [];
+  for (const violation of analysis.violations) {
+    const base = {
+      ruleId: violation.id,
+      impact: (violation.impact ?? "moderate") as AxeViolation["impact"],
+      wcagTags: violation.tags.filter((tag) => tag.startsWith("wcag") || tag.startsWith("section")),
+      viewport,
+      description: violation.help,
+      helpUrl: violation.helpUrl,
+    };
+    // One entry per failing node, not just the first: a rule like contrast or
+    // tap-target rules fails on several elements, and each one is its own fix.
+    const nodes = (violation.nodes ?? []).slice(0, MAX_AXE_NODES_PER_VIOLATION);
+    if (nodes.length === 0) {
+      entries.push({
+        ...base,
+        selector: violation.id,
+        failureSummary: violation.description.slice(0, 400),
+      });
+      continue;
+    }
+    for (const node of nodes) {
+      entries.push({
+        ...base,
+        selector: (node.target ?? [violation.id]).join(" "),
+        failureSummary: (node.failureSummary ?? violation.description).slice(0, 400),
+      });
+    }
+  }
+  return entries;
 }
 
 interface ViewportRun {
@@ -138,6 +164,11 @@ interface ViewportRun {
   tapTargetViolations: number;
   /** The elements behind the count, so a repair has something to aim at. */
   tapTargetOffenders: Array<{ selector: string; widthPx: number; heightPx: number; tag: string }>;
+  /** The matched CSS rule that explains a resting overflow, when CDP resolves it to a project file. */
+  cssOrigin: CssRuleOrigin | null;
+  /** Images that finished loading with zero natural width: a broken asset. */
+  brokenImages: number;
+  brokenImageOffenders: Array<{ selector: string; src: string }>;
   minInputFontPx: number;
   clsScore: number;
   metaViewportOk: boolean;
@@ -222,17 +253,24 @@ async function runViewport(
       level: "error",
       message: text.slice(0, 500),
       source: message.location().url || input.flow.route,
-      line: message.location().lineNumber ?? 0,
+      // Playwright reports 0-based positions; the rest of the app counts lines
+      // from 1 (a source map lookup needs the same convention).
+      line: (message.location().lineNumber ?? 0) + 1,
+      column: (message.location().columnNumber ?? 0) + 1,
     });
   });
 
   page.on("pageerror", (error) => {
     uncaughtErrors.push(`${error.name}: ${error.message}`.slice(0, 500));
+    // The first stack frame is what makes the error repairable: without it the
+    // event carries no file, and the panel can only show the text.
+    const frame = firstStackFrame(error.stack);
     consoleErrors.push({
       level: "error",
       message: `${error.name}: ${error.message}`.slice(0, 500),
-      source: input.flow.route,
-      line: 0,
+      source: frame?.source ?? input.flow.route,
+      line: frame?.line ?? 0,
+      column: frame?.column,
     });
   });
 
@@ -587,6 +625,27 @@ async function runViewport(
   afterPath = await capture(page, screens, input.flow.code, "fin", viewport.name);
 
   const geometry = await measureGeometry(page, viewport.width);
+  // The matched CSS rule is better evidence than a text search: ask the
+  // browser which rules actually apply to the overflowing element. When the
+  // overflow belongs to a step, that step's offender names the element better
+  // than the resting page does (the widest-container heuristic can blame an
+  // ancestor), so it is queried first; the heuristic stays as the fallback.
+  const stepped = steps
+    .filter((step) => step.measurement && step.measurement.overflowPx > 0 && step.measurement.offenderSelector)
+    .sort((a, b) => (b.measurement!.overflowPx ?? 0) - (a.measurement!.overflowPx ?? 0))[0];
+  const steppedSelector = stepped?.measurement?.offenderSelector ?? null;
+  const candidates: string[] = [];
+  if (steppedSelector && (stepped?.measurement?.overflowPx ?? 0) >= geometry.overflowPx) {
+    candidates.push(steppedSelector);
+  }
+  if (geometry.overflowPx > 0 && geometry.offender) candidates.push(geometry.offender.selector);
+  if (steppedSelector && !candidates.includes(steppedSelector)) candidates.push(steppedSelector);
+
+  let cssOrigin: CssRuleOrigin | null = null;
+  for (const selector of candidates) {
+    cssOrigin = await locateCssOrigin(context, page, selector, input.files);
+    if (cssOrigin) break;
+  }
 
   let axe: AxeViolation[] = [];
   try {
@@ -609,12 +668,20 @@ async function runViewport(
     // when a repair did not resolve it: one frame per step, not two.
     const targets = mergeEvidenceTargets(
       evidenceTargetsFromSteps(steps, viewport.name),
+      evidenceTargetsFromAudit({
+        tapTargetOffenders: geometry.tapTargetOffenders,
+        axeViolations: axe,
+      }),
       (input.evidenceTargets ?? []).filter((target) => target.viewport === viewport.name)
     );
     await captureFindingEvidence(page, input.projectId, input.flow.code, viewport.name, targets);
   } catch (error) {
     console.error("No se pudieron capturar las evidencias por hallazgo:", error);
   }
+
+  // A console error from a production chunk names the bundle, not the source:
+  // the map turns it into the project file the repairer can open.
+  await applySourceMapsToConsoleErrors(context, consoleErrors, input.files, base);
 
   await context.close();
 
@@ -628,6 +695,9 @@ async function runViewport(
     offender: geometry.offender,
     tapTargetViolations: geometry.tapTargetViolations,
     tapTargetOffenders: geometry.tapTargetOffenders,
+    cssOrigin,
+    brokenImages: geometry.brokenImages,
+    brokenImageOffenders: geometry.brokenImageOffenders,
     minInputFontPx: geometry.minInputFontPx,
     clsScore: geometry.clsScore,
     metaViewportOk: geometry.metaViewportOk,
@@ -764,6 +834,8 @@ interface GeometryReport {
   metaViewportOk: boolean;
   elementCount: number;
   visibleTextLength: number;
+  brokenImages: number;
+  brokenImageOffenders: Array<{ selector: string; src: string }>;
 }
 
 /**
@@ -865,6 +937,21 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       );
     }
 
+    let brokenImages = 0;
+    const brokenImageOffenders: Array<{ selector: string; src: string }> = [];
+    for (const image of Array.from(document.querySelectorAll<HTMLImageElement>("img"))) {
+      const src = image.getAttribute("src") ?? "";
+      // A data URI never fails to load, and an image that has not finished
+      // loading is not broken: only `complete` with zero natural width is.
+      if (!src || src.startsWith("data:")) continue;
+      if (image.complete && image.naturalWidth === 0) {
+        brokenImages += 1;
+        if (brokenImageOffenders.length < 3) {
+          brokenImageOffenders.push({ selector: describe(image, image.getBoundingClientRect().width).selector, src: src.slice(0, 200) });
+        }
+      }
+    }
+
     const viewportMeta = document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "";
 
     return {
@@ -877,10 +964,89 @@ async function measureGeometry(page: Page, deviceWidth: number): Promise<Geometr
       metaViewportOk: /width\s*=\s*device-width/i.test(viewportMeta),
       elementCount: document.querySelectorAll("body *").length,
       visibleTextLength: (document.body.innerText ?? "").trim().length,
+      brokenImages,
+      brokenImageOffenders,
     };
     },
     { expectedWidth: deviceWidth, minTapTarget: MIN_TAP_TARGET_PX }
   );
+}
+
+interface CdpStyleSheetHeader {
+  styleSheetId: string;
+  sourceURL?: string;
+}
+
+interface CdpMatchedRule {
+  rule?: {
+    selectorList?: { text?: string };
+    styleSheetId?: string;
+    style?: { range?: { startLine?: number }; cssProperties?: Array<{ name?: string }> };
+  };
+}
+
+/**
+ * Resolves console errors that point into compiled chunks through their source
+ * maps. Only same-origin scripts are fetched, each chunk and map once, and an
+ * error whose chunk has no usable map keeps its original frame.
+ */
+async function applySourceMapsToConsoleErrors(
+  context: BrowserContext,
+  errors: ConsoleEvent[],
+  files: Array<{ filePath: string; content: string }>,
+  base: string
+): Promise<void> {
+  await resolveConsoleErrorsViaSourceMaps({
+    errors,
+    files,
+    fetch: (url) => context.request.get(url),
+    accept: (url) => isSameOriginRequest(base, url),
+  });
+}
+
+/**
+ * Asks the browser which CSS rules matched the overflowing element and resolves
+ * their stylesheets to the audited project. Returns null when nothing maps to a
+ * project file (a compiled chunk names no source); the heuristic lookup stays
+ * as the fallback.
+ */
+async function locateCssOrigin(
+  context: BrowserContext,
+  page: Page,
+  selector: string,
+  files: Array<{ filePath: string; content: string }>
+): Promise<CssRuleOrigin | null> {  if (!selector) return null;
+  let session: Awaited<ReturnType<BrowserContext["newCDPSession"]>> | null = null;
+  try {
+    session = await context.newCDPSession(page);
+    const sheets: Record<string, string> = {};
+    session.on("CSS.styleSheetAdded", (event: { header?: CdpStyleSheetHeader }) => {
+      const header = event.header;
+      if (header?.styleSheetId) sheets[header.styleSheetId] = header.sourceURL ?? "";
+    });
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await session.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector,
+    });
+    if (!nodeId) return null;
+    const { matchedCSSRules } = await session.send("CSS.getMatchedStylesForNode", { nodeId });
+    const rules: MatchedCssRule[] = ((matchedCSSRules ?? []) as CdpMatchedRule[]).map((matched) => ({
+      selectorText: matched.rule?.selectorList?.text ?? "",
+      properties: (matched.rule?.style?.cssProperties ?? [])
+        .map((property) => String(property.name ?? "").toLowerCase())
+        .filter(Boolean),
+      styleSheetId: matched.rule?.styleSheetId,
+      startLine: matched.rule?.style?.range?.startLine,
+    }));
+    return pickCssOrigin(rules, sheets, files);
+  } catch {
+    return null;
+  } finally {
+    await session?.detach().catch(() => undefined);
+  }
 }
 
 export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<PlaywrightRunResult> {
@@ -955,6 +1121,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     seriousAxeCount,
     contrastOnly,
     tapTargetViolations: mobile.tapTargetViolations,
+    brokenImages: desktop.brokenImages + mobile.brokenImages,
     blankPage: desktop.blankPage || mobile.blankPage,
   });
   // Etapa 2 measures do not change the arithmetic above, but they are findings:
@@ -993,7 +1160,14 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
       ? { selector: mobile.offender.selector, tag: mobile.offender.tag, widthPx: mobile.offender.widthPx }
       : null);
 
-  const layoutRoot = findLayoutRoot(input.files, offender);
+  // The browser's matched rule (CDP) wins over the text search when it resolves
+  // to a project file; the heuristic stays as fallback for compiled chunks or a
+  // state CDP could not resolve. The viewport that owned the overflow decides
+  // which run's origin applies, since the two viewports report different
+  // selector spellings for the same element.
+  const sourceRun = stepIsSource && worstStep?.measurement?.viewport === "desktop" ? desktop : mobile;
+  const cdpOrigin = sourceRun.cssOrigin;
+  const layoutRoot = cdpOrigin ?? findLayoutRoot(input.files, offender);
   const failingFile = findFailingFileFromStep(firstFailure, input.files, input.flow.steps);
 
   const overflowViewportWidth =
@@ -1021,6 +1195,7 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
     status:
       mobile.overflowPx > 0 ||
       mobile.tapTargetViolations > 0 ||
+      mobile.brokenImages > 0 ||
       mobile.minInputFontPx < 16 ||
       mobile.clsScore > 0.1 ||
       !mobile.metaViewportOk
@@ -1028,6 +1203,8 @@ export async function runFlowWithPlaywright(input: PlaywrightRunInput): Promise<
         : "OK",
     overflowPx: mobile.overflowPx,
     tapTargetViolations: mobile.tapTargetViolations,
+    brokenImages: mobile.brokenImages,
+    brokenImageOffenders: mobile.brokenImageOffenders,
     minInputFontPx: mobile.minInputFontPx,
     metaViewportOk: mobile.metaViewportOk,
     clsScore: Number(mobile.clsScore.toFixed(3)),
@@ -1191,6 +1368,14 @@ function buildMobileChecks(run: ViewportRun): MobileCheckItem[] {
       pass: run.minInputFontPx >= 16,
       measured: `${run.minInputFontPx}px`,
       expected: "≥ 16px",
+      library: "playwright-geometry",
+    },
+    {
+      id: "broken-images",
+      label: "Imágenes cargadas",
+      pass: run.brokenImages === 0,
+      measured: run.brokenImages === 0 ? "0 imágenes rotas" : `${run.brokenImages} imagen(es) rota(s)`,
+      expected: "0 imágenes rotas",
       library: "playwright-geometry",
     },
     {

@@ -63,6 +63,8 @@ export interface ProjectDetailPayload {
   contract: Record<string, unknown>;
   groqEnvConfigured: boolean;
   groqSecondaryConfigured: boolean;
+  /** Machine switch for the external provider (key + explicit opt-in). */
+  externalProviderConfigured: boolean;
 }
 
 export interface AuditPayload {

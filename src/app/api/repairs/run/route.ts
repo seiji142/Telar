@@ -10,11 +10,27 @@ import { writeProjectFile } from "@/lib/project-writer";
 import { findingFileName, findingsDirectory, repairCaptureFileName, screenFileName, screensDirectory } from "@/lib/screens";
 import { runSurgicalRepair } from "@/lib/repair-agent";
 import { typecheckProject, diagnosticKey, introducedDiagnostics } from "@/lib/project-typecheck";
-import { beginRepair, endRepair, ensureSandbox, isolationActive, sandboxPathFor, seedSandbox, writeInSandbox } from "@/lib/repair-sandbox";
+import {
+  beginRepair,
+  defaultWorktreesRoot,
+  endRepair,
+  ensureSandbox,
+  isolationActive,
+  sandboxPathFor,
+  seedSandbox,
+  writeInSandbox,
+} from "@/lib/repair-sandbox";
 import { promotePatch } from "@/lib/repair-promote";
 import { failingChecks, repairStatusFor } from "@/lib/repair-status";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
-import { evidenceTargetsFromDiscovery, evidenceTargetsFromSteps, findingEvidenceFrom, mergeEvidenceTargets } from "@/lib/discovery/evidence";
+import {
+  auditEvidenceFrom,
+  evidenceTargetsFromAudit,
+  evidenceTargetsFromDiscovery,
+  evidenceTargetsFromSteps,
+  findingEvidenceFrom,
+  mergeEvidenceTargets,
+} from "@/lib/discovery/evidence";
 import { remainingTargets } from "@/lib/repair-targets";
 import { fileSelectors } from "@/lib/axe-targets";
 import { eq } from "drizzle-orm";
@@ -112,7 +128,10 @@ export async function POST(request: Request) {
     // discovery report keeps both viewports; the merged steps only keep one.
     const evidenceTargets = mergeEvidenceTargets(
       evidenceTargetsFromDiscovery(flow.diagnostics.discovery),
-      evidenceTargetsFromSteps(flow.steps)
+      evidenceTargetsFromSteps(flow.steps),
+      // Audit findings (tap targets, axe rules) had no frame of their own: the
+      // offender was only shown by the probe that happened to be nearby.
+      evidenceTargetsFromAudit(flow.diagnostics)
     );
     await copyFindingPhase(project.id, flow.code, "antes");
 
@@ -121,7 +140,7 @@ export async function POST(request: Request) {
     // verdict says so, instead of promising a guarantee it cannot keep.
     const sandbox = await ensureSandbox({
       projectRoot: project.rootPath,
-      sandboxRoot: sandboxPathFor(path.join(process.cwd(), "storage", "worktrees"), project.id),
+      sandboxRoot: sandboxPathFor(defaultWorktreesRoot(), project.id),
     });
     let isolated = isolationActive(sandbox);
     if (isolated) {
@@ -180,6 +199,7 @@ export async function POST(request: Request) {
         diagnostics: flow.diagnostics,
         files: fileSelectors(files),
       }),
+      allowExternalProvider: project.allowExternalProvider === true,
       hooks: {
         // The patch lands in the sandbox first; the project folder only sees it
         // after the compile gate approves it (see `gatePatch`).
@@ -369,14 +389,26 @@ export async function POST(request: Request) {
     // A resolved finding disappears from the steps, but its frame was asked for
     // explicitly: the pair is only claimed for the files that really exist.
     const afterFiles = await listFindingFiles(project.id, flow.code, "despues");
-    const findingEvidence = findingEvidenceFrom({
-      targets: evidenceTargets,
-      before: flow.steps,
-      after: verified.steps,
-      flowId: flow.id,
-      afterCaptured: (target) =>
-        afterFiles.has(findingFileName(flow.code, target.stepId, target.viewport, "despues")),
-    });
+    const capturedAfter = (target: { stepId: string; viewport: "desktop" | "mobile" }) =>
+      afterFiles.has(findingFileName(flow.code, target.stepId, target.viewport, "despues"));
+    const findingEvidence = [
+      ...findingEvidenceFrom({
+        targets: evidenceTargets,
+        before: flow.steps,
+        after: verified.steps,
+        flowId: flow.id,
+        afterCaptured: capturedAfter,
+      }),
+      // Audit findings never live in `steps`: they are paired against the
+      // measured audit lists instead, absent meaning resolved.
+      ...auditEvidenceFrom({
+        targets: evidenceTargets,
+        before: flow.diagnostics,
+        after: verified.diagnostics,
+        flowId: flow.id,
+        afterCaptured: capturedAfter,
+      }),
+    ];
 
     const [updatedFlow] = await db
       .update(qaFlows)

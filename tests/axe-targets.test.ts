@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { axeTargets, fileSelectors, selectorValue, type AxeViolationLike } from "../src/lib/axe-targets.ts";
+import { axeTargets, fileSelectors, selectorValue, type AxeViolationLike, type FileSelectors } from "../src/lib/axe-targets.ts";
 
 const violation = (overrides: Partial<AxeViolationLike> = {}): AxeViolationLike => ({
   ruleId: "scrollable-region-focusable",
@@ -75,11 +75,73 @@ test("un selector sin valor comparable queda sin archivo", () => {
 
 test("los archivos del proyecto se indexan por su selector extraído", () => {
   const indexed = fileSelectors([
-    { filePath: "index.html", extractedSelectors: [{ selector: "#list", line: 14, strategy: "id", element: "div" } as never] },
+    {
+      filePath: "index.html",
+      extractedSelectors: [{ selector: "#list", line: 14, strategy: "id", element: "div" } as never],
+      content: "<div id=\"list\"></div>",
+    },
     { filePath: "app.js" },
   ]);
   assert.deepEqual(indexed, [
-    { filePath: "index.html", selectors: [{ selector: "#list", line: 14 }] },
-    { filePath: "app.js", selectors: [] },
+    { filePath: "index.html", selectors: [{ selector: "#list", line: 14 }], content: "<div id=\"list\"></div>" },
+    { filePath: "app.js", selectors: [], content: undefined },
   ]);
+});
+
+test("una clase se resuelve por el texto del archivo y la hoja de estilos gana", () => {
+  const withContent: FileSelectors[] = [
+    { filePath: "style.css", selectors: [], content: ".price {\n  color: #999;\n  background: #fff;\n}" },
+    { filePath: "page.html", selectors: [], content: "<span class=\"price\">$10</span>" },
+  ];
+  // La clase está en la regla y en el markup; el color se decide en la hoja.
+  const [target] = axeTargets(
+    [
+      {
+        ruleId: "color-contrast",
+        selector: ".price",
+        description: "Elements must meet minimum color contrast ratio thresholds",
+        impact: "serious",
+        failureSummary: "Fix any of the following: Element has insufficient color contrast of 2.8",
+      },
+    ],
+    withContent
+  );
+  assert.equal(target.filePath, "style.css");
+  assert.equal(target.line, 1);
+  assert.equal(target.ruleId, "color-contrast");
+});
+
+test("una clase que solo vive en el markup resuelve a ese archivo", () => {
+  const files: FileSelectors[] = [
+    { filePath: "page.html", selectors: [], content: "<span class=\"price\">$10</span>" },
+  ];
+  const [target] = axeTargets(
+    [{ ruleId: "color-contrast", selector: ".price", description: "contrast" }],
+    files
+  );
+  assert.equal(target.filePath, "page.html");
+});
+
+test("una clase presente en dos archivos no elige ninguno", () => {
+  const files: FileSelectors[] = [
+    { filePath: "a.css", selectors: [], content: ".price { color: #999; }" },
+    { filePath: "b.css", selectors: [], content: ".price { color: #888; }" },
+  ];
+  const [target] = axeTargets(
+    [{ ruleId: "color-contrast", selector: ".price", description: "contrast" }],
+    files
+  );
+  assert.equal(target.filePath, undefined);
+});
+
+test("una cadena con descendencia busca el token de clase final", () => {
+  const files: FileSelectors[] = [
+    { filePath: "style.css", selectors: [], content: "main > p.price {\n  color: #aaa;\n}" },
+  ];
+  const [target] = axeTargets(
+    [{ ruleId: "color-contrast", selector: "main > p.price", description: "contrast" }],
+    files
+  );
+  assert.equal(target.filePath, "style.css");
+  assert.equal(target.line, 1);
 });

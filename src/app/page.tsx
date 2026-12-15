@@ -16,6 +16,7 @@ import {
   UI_UX_LIBRARIES,
 } from "@/lib/architecture-audit";
 import { buildProjectMapContract } from "@/lib/mapper-engine";
+import { externalProviderEnabled } from "@/lib/repair-routing";
 import { WorkbenchClient } from "@/components/WorkbenchClient";
 import type {
   AuditPayload,
@@ -94,6 +95,7 @@ export default async function HomePage() {
     contract: buildProjectMapContract(activeProject, files, flows, repairs, suggestions),
     groqEnvConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
     groqSecondaryConfigured: Boolean(process.env.GROQ_API_KEY_2?.trim()),
+    externalProviderConfigured: externalProviderEnabled(),
   };
 
   const initialAudit: AuditPayload = {

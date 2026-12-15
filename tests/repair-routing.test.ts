@@ -6,6 +6,7 @@ import {
   classifyTarget,
   escalate,
   externalProviderEnabled,
+  externalProviderForProject,
   isModelOutputRejection,
   routeChain,
   type ModelRoute,
@@ -23,7 +24,7 @@ test("hover y scroll son geometría", () => {
   assert.equal(classifyTarget({ kind: "scroll" }), "geometry");
 });
 
-test("click, tab, focus, text, paso y axe son lógica", () => {
+test("click, tab, focus, text, paso, axe y consola son lógica", () => {
   assert.equal(classifyTarget({ kind: "click" }), "logic");
   assert.equal(classifyTarget({ kind: "tab" }), "logic");
   assert.equal(classifyTarget({ kind: "focus" }), "logic");
@@ -31,6 +32,8 @@ test("click, tab, focus, text, paso y axe son lógica", () => {
   assert.equal(classifyTarget({ kind: "step", filePath: "src/app/globals.css" }), "logic");
   // Una violación axe se cierra en el markup del elemento, no en una regla.
   assert.equal(classifyTarget({ kind: "a11y", filePath: "src/app/globals.css" }), "logic");
+  // Un error de consola es la causa en JS/TS, no una regla de estilo.
+  assert.equal(classifyTarget({ kind: "console", filePath: "src/app/globals.css" }), "logic");
 });
 
 test("sin origen manda la extensión del archivo", () => {
@@ -88,6 +91,18 @@ test("el proveedor que rechaza la salida del modelo es falla del modelo, no fin 
   assert.equal(isModelOutputRejection(400, '{"error":{"message":"Invalid API key"}}'), false);
   assert.equal(isModelOutputRejection(429, '{"error":{"message":"tool call rate limit"}}'), false);
   assert.equal(isModelOutputRejection(500, "Failed to parse tool call arguments"), false);
+});
+
+test("el interruptor por proyecto no alcanza sin el opt-in de la máquina", () => {
+  const env = { GEMINI_API_KEY: "clave", REPAIR_ALLOW_EXTERNAL_PROVIDER: "true" };
+  assert.equal(externalProviderForProject({ projectAllows: true, env }), true);
+  assert.equal(externalProviderForProject({ projectAllows: false, env }), false);
+  // Sin opt-in de máquina, el flag del proyecto no hace nada.
+  assert.equal(
+    externalProviderForProject({ projectAllows: true, env: { GEMINI_API_KEY: "clave" } }),
+    false
+  );
+  assert.equal(externalProviderForProject({ projectAllows: true, env: {} }), false);
 });
 
 test("el código no sale de la máquina sin clave y opt-in explícito", () => {

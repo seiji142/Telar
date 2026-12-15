@@ -40,6 +40,76 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-14 — Fase 3, slice 4: Source Maps para errores de consola en chunks compilados
+
+- **Cambió:** `src/lib/source-map.ts` decodifica `mappings` VLQ de un Source Map v3 y resuelve `(línea, columna)` generadas a su fuente original; `resolveConsoleErrorsViaSourceMaps` reescribe los frames de consola que apuntan a un chunk del mismo origen (mapa inline base64 o `sourceMappingURL` externo relativo al chunk), una sola descarga por chunk y mapa, y convierte el `source` de un esquema de bundler (`webpack://_N_E/./src/…`, `turbopack://…`) al archivo del proyecto. `ConsoleEvent` gana `column?` y `firstStackFrame` devuelve la columna; las posiciones de `message.location()` pasan a base 1. El runner aplica la resolución antes de cerrar el contexto.
+- **Por qué:** en producción (o con chunks) un stack apunta a `/_next/static/chunks/foo.js:1:2345`, que no es un archivo del proyecto; sin el mapa el error de consola no podía volverse un blanco reparable.
+- **Medido:** 319 tests (318 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Con `chrome-headless-shell` real: un `TypeError` en un chunk servido con mapa inline base64 (`AAUA`) dio el frame `http://…/probe/app.js:1:19` y `resolveConsoleErrorsViaSourceMaps` lo reescribió a `src/components/Foo.tsx` (1 frame resuelto).
+- **REPLAN:** ítem de fase 3 del roadmap cerrado (4 slices). Deuda: caché de prefijo de Groq sin `cached_tokens` en `usage`; opcional preset tablet 768×1024.
+
+### 2026-12-14 — Fase 3, slice 3: `eslint-plugin-jsx-a11y` en proceso (hallazgos estáticos reparables)
+
+- **Cambió:** `src/lib/jsx-a11y-lint.ts` lintea los `.tsx/.jsx` del flujo con las reglas recomendadas de `eslint-plugin-jsx-a11y` en un `Linter` flat con parser de TypeScript y configuración fija (no lee config de ESLint del proyecto), acotado a 12 archivos y cacheado por hash de contenido. `verifyFlow` adjunta `staticA11y` a los diagnósticos en corridas reales y heurísticas; un flujo limpio con un hallazgo pasa a **ADVERTENCIA**; `remainingTargets` crea un blanco `a11y` por hallazgo (`archivo:línea`), el payload lleva regla, mensaje y fragmento, y el panel los lista. `eslint`, `eslint-plugin-jsx-a11y` y `@typescript-eslint/parser` pasan a `dependencies` y a `serverExternalPackages`.
+- **Por qué:** axe-core necesita navegador y algunos defectos de accesibilidad ya se ven en el fuente (`<img>` sin `alt`, `href="#"`); son la mitad estática que pedía el ítem de fase 3.
+- **Medido:** 310 tests (309 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. En `:3300`: inyectar `<img src="/logo-roto.png" />` en `src/app/page.tsx` del demo (línea 36) y re-mapear produjo `staticA11y: jsx-a11y/alt-text@src/app/page.tsx:36` con el flujo en ADVERTENCIA; restaurado el archivo y re-mapeado, el flujo vuelve a OK sin hallazgos estáticos. El demo shop sano no tiene ninguno de los 6 archivos TSX.
+- **REPLAN:** fase 3 sigue abierta solo por **Source Maps** para stack frames de chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
+### 2026-12-14 — Fase 3, slice 2: el origen de un overflow sale de la regla CSS que coincide (CDP)
+
+- **Cambió:** el runner abre una sesión CDP sobre el elemento que desborda (`DOM.querySelector` + `CSS.getMatchedStylesForNode`), junta los headers de hojas (`CSS.styleSheetAdded`) y `pickCssOrigin` (`src/lib/css-origin.ts`) elige la regla que declara una propiedad de layout, ordenando por especificidad del selector (una clase le gana a un reset `*`) y resolviendo la hoja a un archivo del proyecto (los chunks `/_next/` y estilos inline se ignoran). Cuando el overflow lo produce un paso, se consulta primero el offender del paso y después el del cierre; si CDP no resuelve nada, `findLayoutRoot` sigue de respaldo.
+- **Por qué:** el origen del overflow era una búsqueda de texto que devolvía la primera línea parecida a la regla; el navegador ya sabe qué reglas aplican al elemento.
+- **Medido:** 305 tests (304 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Prueba discriminante en `:3300`: con una regla señuelo `.late { opacity }` en la línea 1 y un reset `*` en la 3, el origen resolvió a `style.css:34` (la `.late` real con `width: 1500px`); tres corridas intermedias devolvieron línea 1, 3 (`*`) y 14 (`main`) y cada una destapó un arreglo (asociar por viewport y no por selector, ranking por especificidad, consultar primero al offender del paso). Restaurado el fixture, `.late` en `style.css:32`.
+- **REPLAN:** fase 3 sigue abierta: `eslint-plugin-jsx-a11y` y Source Maps para chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
+### 2026-12-14 — Fase 3, slice 1: el índice de selectores tolera JSX real y se cachea por SHA-256
+
+- **Cambió:** `extractStableSelectors` y `getHeuristicFill` se mudan a `src/lib/selector-index.ts`; el regex `<(tag)([^>]*)>` se reemplaza por `scanTags`, que recorre la etiqueta con estado (comillas, `` ` ``, llaves `{ }`) hasta el `>` en profundidad 0 e ignora comentarios HTML; el índice se cachea por `sha256(contenido):ruta` (tope 200, se devuelve una copia por llamada). `mapper-engine` re-exporta ambos para no romper a sus consumidores.
+- **Por qué:** el regex cortaba en el `>` de una arrow function (`onClick={() => …}`) o de un string con `>`, así que un `<button>` con `data-testid` después de eso perdía selector y línea; y cada mapeo re-escaneaba archivos sin cambios (fase 3 del roadmap: índice estático con caché SHA-256).
+- **Medido:** 299 tests (298 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; un botón con `onClick={() => setOpen(true)}` antes de `data-testid` ahora entra con su línea, una etiqueta multilínea reporta la línea de apertura y un tag comentado no es elemento.
+- **REPLAN:** slice 1 de fase 3; el ítem del roadmap sigue abierto con lo que falta: **CDP CSS** (origen real de la regla para overflow), `eslint-plugin-jsx-a11y` y **Source Maps** para chunks compilados. Deuda: caché de prefijo de Groq sin `cached_tokens`; opcional preset tablet.
+
+### 2026-12-14 — Fase 2: imágenes rotas en la auditoría móvil y el umbral real de tap targets
+
+- **Cambió:** `measureGeometry` detecta `img` con `complete && naturalWidth === 0` (ignora `data:` y las que no terminaron de cargar) y guarda hasta 3 offenders con selector y `src`; la auditoría móvil suma el check `broken-images` y `deriveFlowStatus` pasa el flujo a ADVERTENCIA cuando hay alguna (campo opcional `brokenImages`); la auditoría sintética de `mapper-engine` deja de etiquetar 44×44 y dice 24×24 (WCAG 2.5.8), el mismo umbral que mide el runner.
+- **Por qué:** el ítem de fase 2 del roadmap pedía detectar "imágenes rotas" (nunca implementado) y declaraba tap targets ≥44px mientras el runner mide 24px desde `MEASURED_MIN_TARGET_PX`.
+- **Medido:** 289 tests (288 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; el ítem de fase 2 del roadmap cierra con las notas de umbral y CLS inline (`PerformanceObserver`, sin librería `web-vitals`).
+- **REPLAN:** pendiente opcional: preset tablet 768×1024 como tercer viewport (nota del roadmap). Deuda: la caché de prefijo de Groq sin `cached_tokens` en `usage`. Roadmap pendiente: fase 3 (indexador AST + CDP CSS + `eslint-plugin-jsx-a11y`).
+
+### 2026-12-14 — axe reporta cada nodo y una clase resuelve su archivo (color-contrast)
+
+- **Cambió:** `runAxe` emite una entrada por nodo que falla (hasta 5 por violación) en vez de quedarse con `nodes[0]`; `axeTargets` resuelve selectores de clase/id que no están en el índice del mapeo buscando el texto en los archivos — primero la regla CSS (`.price`), luego el atributo (`"price"` en `class=`/`id=`) — y entre los aciertos gana la hoja de estilos cuando es única. `fileSelectors` lleva el contenido del archivo para esa búsqueda.
+- **Por qué:** deuda declarada: una regla axe sobre varios elementos solo mostraba el primero, y una regla fuera del markup (`color-contrast`) no tenía archivo al cual apuntar el parche.
+- **Medido:** 288 tests (287 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; una clase presente en hoja y markup resuelve a la hoja, una en dos hojas no elige archivo.
+- **REPLAN:** queda como deuda: la caché de prefijo de Groq sin `cached_tokens` en `usage` (depende del proveedor). Roadmap: fase 2 (`web-vitals`/CLS) y fase 3 (indexador AST).
+
+### 2026-12-14 — Un error de consola real es un blanco reparable
+
+- **Cambió:** `pageerror` guarda el primer frame del stack (antes descartaba el stack y ponía la ruta del flujo con línea 0); `consoleTargets` resuelve la URL o el path del bundle a un archivo del proyecto (`http://…/src/…`, `webpack-internal:///…./src/…`, `app.js`) y crea un blanco `console` por archivo:línea (tope 2, solo `error`, nunca chunks `_next/` ni `node_modules`); el payload `consola` lleva archivo y fragmento; el prompt explica que se cierra la causa y no con un `try/catch` vacío.
+- **Por qué:** deuda declarada: un error de consola real no traía archivo:línea y no era un blanco reparable; se mostraba y nada más.
+- **Medido:** 284 tests (283 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Probado con `chrome-headless-shell` real: un `TypeError` en un script servido da `at boom (http://127.0.0.1:3320/app.js:1:44)` → frame `{source, line: 1}`; un frame `<anonymous>` se ignora.
+- **REPLAN:** queda como deuda: axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), y la caché de prefijo de Groq sin `cached_tokens` en `usage`. Roadmap: fase 2 (`web-vitals`/CLS) y fase 3 (indexador AST).
+
+### 2026-12-14 — Interruptor por proyecto para el proveedor externo
+
+- **Cambió:** `projects` gana `allow_external_provider` (booleano, apagado por defecto); `PATCH /api/projects/[id]` acepta `{ allowExternalProvider: boolean }`; el detalle del proyecto expone `externalProviderConfigured` (switch de máquina); el reparador usa `externalProviderForProject` (proyecto **y** máquina, nunca uno solo); el panel muestra el interruptor y lo deshabilita si la máquina no está habilitada.
+- **Por qué:** deuda declarada en el replan del router: el opt-in de Gemini era solo por entorno, así que no había forma de decidir por proyecto si su código puede salir.
+- **Medido:** 273 tests (272 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK; test puro del doble interruptor (proyecto sin máquina = apagado).
+- **REPLAN:** queda como deuda: axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), error de consola real sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
+### 2026-12-14 — La evidencia visual alcanza a los hallazgos de auditoría
+
+- **Cambió:** `evidenceTargetsFromAudit` arma un blanco de captura por tap target (`tap-<selector>`) y por violación axe (`axe-<regla>-<selector>`), con su viewport (`both` se fotografía en los dos); el runner las suma a las capturas del mapeo y de la verificación, y `auditEvidenceFrom` empareja el antes/después contra las listas medidas: ausente en el después = resuelto. El snapshot sirve el recorte con el mismo `?step=&viewport=`.
+- **Por qué:** deuda declarada en el replan: el recorte del offender existía solo para probes, así que un tap target chico o una violación axe no tenían foto propia antes/después.
+- **Medido:** 272/272 tests (1 skip esperado de Windows sin permiso para symlinks de archivo), `tsc` limpio, lint 0 errores, build OK. `both` produce dos blancos (desktop y mobile) y un blanco de probe no se cuela en la evidencia de auditoría.
+- **REPLAN:** queda como deuda: interruptor por proyecto del proveedor externo (necesita columna), axe solo `nodes[0]` y reglas fuera del markup (`color-contrast`), error de consola real sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
+### 2026-12-14 — Deuda saldada: chips honestos, guard de symlink y poda de worktrees
+
+- **Cambió:** los chips del historial muestran estado y hora (`✓`/`◐`/`✗`/`·`/`↺`) en vez de `FLW-XX ✓` para todo; `writeProjectFile` rechaza enlaces simbólicos y verifica que la ruta real del padre y del destino quede dentro del proyecto; borrar un proyecto desregistra su `git worktree` (`worktree remove --force` + `prune`) y borra `storage/worktrees/<id>` con reintentos, sin convertir un fallo de limpieza en 500.
+- **Por qué:** deuda declarada en el replan del router. Un chip con `✓` sobre una corrida fallida miente; un symlink dentro del proyecto auditado dejaba que un parche escribiera afuera; cada proyecto borrado dejaba su sandbox y su registro en el repo auditado.
+- **Medido:** 266/266 tests (1 skip esperado: Windows sin permiso para crear symlinks de archivo), `tsc` limpio, lint 0 errores, build OK. Un chip de un run fallido ya no lleva visto; un junction a una carpeta externa se rechaza (`ProjectWriteError`) y no escribe afuera.
+- **REPLAN:** quedan como deuda: recorte del offender para hallazgos de auditoría, interruptor por proyecto del proveedor externo (necesita columna), `nodes[0]` y reglas axe fuera del markup, error de consola sin archivo:línea, y la caché de prefijo de Groq sin `cached_tokens` en `usage`.
+
 ### 2026-12-14 — El reparador cierra en 1-2 turnos con router de modelos y presupuesto medido
 
 - **Cambió:** el router elige modelo por el origen del blanco (geometría → `gpt-oss-20b`, lógica/axe → `gpt-oss-120b`, reserva qwen, Gemini solo con clave y opt-in explícito) y escala al siguiente modelo cuando un parche se rechaza o el proveedor rechaza la salida del modelo. El lazo pide todos los parches en un turno; el turno 2 existe solo si hubo rechazo o la verificación gratuita mide algo pendiente. El presupuesto se controla con `usage` real (`REPAIR_RUN_TOKEN_BUDGET`, por defecto la ventana del proveedor) y al agotarse la corrida cierra `partial` con motivo conservando los parches. El ledger cobra por `(proveedor, organización, modelo)` y descuenta los tokens cacheados; la cuota diaria se lee de los headers. El panel muestra modelo por parche y `cached_tokens`.

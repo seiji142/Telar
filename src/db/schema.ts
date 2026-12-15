@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { PatchGate } from "../lib/patch-gate";
+import type { StaticA11yFinding } from "../lib/jsx-a11y-lint";
 
 export interface ExtractedSelector {
   selector: string;
@@ -184,6 +185,8 @@ export interface ConsoleEvent {
   message: string;
   source: string;
   line: number;
+  /** 1-based column when the browser reported one; lets a source map pick the segment. */
+  column?: number;
 }
 
 export interface VisualIssue {
@@ -222,6 +225,9 @@ export interface MobileAuditResult {
   status: "OK" | "ADVERTENCIA" | "FALLIDO";
   overflowPx: number;
   tapTargetViolations: number;
+  /** Set by the real runner; absent on the synthetic healthy audit. */
+  brokenImages?: number;
+  brokenImageOffenders?: Array<{ selector: string; src: string }>;
   minInputFontPx: number;
   metaViewportOk: boolean;
   clsScore: number;
@@ -278,6 +284,11 @@ export interface FlowDiagnostics {
     filePath?: string;
     line?: number;
   }>;
+  /**
+   * Static accessibility findings from the sources (eslint-plugin-jsx-a11y
+   * recommended rules): no browser needed, each with its file and line.
+   */
+  staticA11y?: StaticA11yFinding[];
   discovery?: DiscoveryReport;
   /**
    * Stage 4: the probe a repair aimed at, measured again by the verification.
@@ -413,6 +424,13 @@ export const projects = pgTable("projects", {
   mapDurationMs: integer("map_duration_ms").notNull().default(0),
   mapperTokensUsed: integer("mapper_tokens_used").notNull().default(0),
   status: text("status").notNull().default("needs_repair"),
+  /**
+   * This project's code may leave the machine for an external provider
+   * (Gemini). Off by default: the machine still needs its own opt-in
+   * (`GEMINI_API_KEY` + `REPAIR_ALLOW_EXTERNAL_PROVIDER`) and the free tier
+   * trains on the content it receives.
+   */
+  allowExternalProvider: boolean("allow_external_provider").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

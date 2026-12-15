@@ -127,6 +127,28 @@ test("una violación axe es un blanco aunque no sea un paso ni un tap target", (
   assert.equal(targets[0].line, 14);
 });
 
+test("un error de consola con archivo resuelto es un blanco y se clasifica como lógica", () => {
+  const targets = remainingTargets({
+    steps: [],
+    diagnostics: {
+      consoleErrors: [
+        {
+          level: "error" as const,
+          message: "TypeError: boom",
+          source: "http://127.0.0.1:3320/app.js",
+          line: 12,
+        },
+      ],
+    },
+    files: [{ filePath: "app.js", selectors: [] }],
+  });
+
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].kind, "console");
+  assert.equal(targets[0].filePath, "app.js");
+  assert.equal(targets[0].line, 12);
+});
+
 test("un hallazgo de discovery y una violación axe del mismo selector son un blanco", () => {
   const targets = remainingTargets({
     steps: [step()],

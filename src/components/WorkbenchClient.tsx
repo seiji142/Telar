@@ -330,6 +330,27 @@ export function WorkbenchClient({
     notify("Parche revertido y flujo re-evaluado deterministamente (0 tokens).", "ok");
   };
 
+  // Per-project switch for the external provider (Gemini). The machine opt-in
+  // still decides whether it can have any effect.
+  const handleToggleExternalProvider = async (allow: boolean) => {
+    const res = await fetch(`/api/projects/${detail.project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowExternalProvider: allow }),
+    });
+    if (!res.ok) {
+      notify("No se pudo guardar el interruptor del proveedor externo.", "err");
+      return;
+    }
+    await loadProject(detail.project.id, true);
+    notify(
+      allow
+        ? "Este proyecto puede usar el proveedor externo cuando la máquina lo permita."
+        : "Este proyecto ya no envía su código a un proveedor externo.",
+      "ok"
+    );
+  };
+
   // Source file inline edit / restore
   const handleSaveFile = async (fileId: number, content: string, reset = false) => {
     const res = await fetch(`/api/files/${fileId}`, {
@@ -730,6 +751,9 @@ export function WorkbenchClient({
             onSelectTargetFlow={setRepairFlowId}
             groqEnvConfigured={detail.groqEnvConfigured}
             groqSecondaryConfigured={detail.groqSecondaryConfigured}
+            externalProviderConfigured={detail.externalProviderConfigured}
+            allowExternalProvider={detail.project.allowExternalProvider}
+            onToggleExternalProvider={handleToggleExternalProvider}
             customGroqKey={customGroqKey}
             onChangeGroqKey={setCustomGroqKey}
             selectedModel={selectedModel}

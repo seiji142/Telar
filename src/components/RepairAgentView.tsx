@@ -18,6 +18,7 @@ import { StatusPill, UnifiedDiffViewer } from "@/components/StatusPill";
 import { ScreenshotCompare } from "@/components/ScreenshotCompare";
 import { FindingEvidenceGallery } from "@/components/FindingEvidenceGallery";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
+import { runChipLabel } from "@/lib/repair-run-label";
 import {
   abortMessage,
   formatElapsed,
@@ -42,6 +43,11 @@ interface RepairAgentViewProps {
   onSelectTargetFlow: (id: number) => void;
   groqEnvConfigured: boolean;
   groqSecondaryConfigured: boolean;
+  /** Machine switch: the key and the explicit opt-in are present. */
+  externalProviderConfigured: boolean;
+  /** This project's flag; it only has an effect with the machine switch on. */
+  allowExternalProvider: boolean;
+  onToggleExternalProvider: (allow: boolean) => void;
   customGroqKey: string;
   onChangeGroqKey: (val: string) => void;
   selectedModel: GroqModelId;
@@ -60,6 +66,9 @@ export function RepairAgentView({
   onSelectTargetFlow,
   groqEnvConfigured,
   groqSecondaryConfigured,
+  externalProviderConfigured,
+  allowExternalProvider,
+  onToggleExternalProvider,
   customGroqKey,
   onChangeGroqKey,
   selectedModel,
@@ -154,6 +163,18 @@ export function RepairAgentView({
       offender: null,
       filePath: target.filePath ?? null,
       line: target.line ?? null,
+    })),
+    // Static jsx-a11y findings are already located in the source: the panel
+    // must list them or its button would say "nothing to repair" while the
+    // server still has targets.
+    ...(selectedFlow?.diagnostics.staticA11y ?? []).map((finding) => ({
+      stepId: `static-a11y:${finding.filePath}:${finding.line}:${finding.ruleId}`,
+      viewport: "desktop" as const,
+      label: `${finding.ruleId.replace(/^jsx-a11y\//, "")}: ${finding.message}`,
+      selector: `static-a11y:${finding.filePath}:${finding.line}:${finding.ruleId}`,
+      offender: null,
+      filePath: finding.filePath,
+      line: finding.line,
     })),
   ];
   // The declared steps the flow still fails, minus the ones already listed.
@@ -363,6 +384,32 @@ export function RepairAgentView({
               })}
             </div>
 
+            {/* Per-project switch for the external provider. The machine still
+                needs its own opt-in: neither switch works alone. */}
+            <label
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] ${
+                allowExternalProvider && externalProviderConfigured
+                  ? "border-emerald-500/40 bg-emerald-500/[0.06] text-emerald-200"
+                  : "border-[#1F2636] bg-[#0C1017] text-slate-400"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-emerald-400"
+                checked={allowExternalProvider}
+                disabled={!externalProviderConfigured}
+                onChange={(e) => onToggleExternalProvider(e.target.checked)}
+              />
+              <span>
+                Permitir proveedor externo (Gemini) para este proyecto
+                <span className="mt-0.5 block text-[10px] text-slate-500">
+                  {externalProviderConfigured
+                    ? "Segundo interruptor: la máquina ya está habilitada. El tier gratuito usa el código enviado para entrenar."
+                    : "Apagado en esta máquina: faltan GEMINI_API_KEY o REPAIR_ALLOW_EXTERNAL_PROVIDER=true."}
+                </span>
+              </span>
+            </label>
+
             {selectedFlow ? (
               <div className="space-y-3 rounded-lg border border-[#1E2534] bg-[#0B0E15] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -547,7 +594,7 @@ export function RepairAgentView({
                         : "border-[#222A3A] text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    {r.flowCode} {r.status === "reverted" ? "↺" : "✓"}
+                    {r.flowCode} {runChipLabel(r)}
                   </button>
                 ))}
               </div>

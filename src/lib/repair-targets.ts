@@ -9,10 +9,11 @@ import type { RepairTarget } from "@/lib/repair-agent";
 // Relative with extension on purpose: `node --test` loads this module directly
 // and cannot resolve the `@/` alias (see the lesson in .ai/context.md).
 import { axeTargets, type FileSelectors } from "./axe-targets.ts";
+import { consoleTargets } from "./console-targets.ts";
 
 export function remainingTargets(result: {
   steps?: FlowStep[];
-  diagnostics?: Pick<FlowDiagnostics, "discovery" | "tapTargetOffenders" | "axeViolations">;
+  diagnostics?: Partial<Pick<FlowDiagnostics, "discovery" | "tapTargetOffenders" | "axeViolations" | "consoleErrors" | "staticA11y">>;
   /** Files with their extracted selectors: axe violations name an element, not a file. */
   files?: FileSelectors[];
 }): RepairTarget[] {
@@ -57,6 +58,24 @@ export function remainingTargets(result: {
   // to repair.
   for (const target of axeTargets(result.diagnostics?.axeViolations ?? [], result.files ?? [])) {
     push(target);
+  }
+
+  // A console error with a stack frame that resolves to one of the project's
+  // files is a repairable defect: without the target it only lived as text.
+  for (const target of consoleTargets(result.diagnostics?.consoleErrors ?? [], result.files ?? [])) {
+    push(target);
+  }
+
+  // Static jsx-a11y findings already carry their file and line: a real
+  // accessibility defect that needs no browser to be located.
+  for (const finding of result.diagnostics?.staticA11y ?? []) {
+    push({
+      label: `${finding.ruleId.replace(/^jsx-a11y\//, "")}: ${finding.message} (${finding.filePath}:${finding.line})`,
+      selector: `static-a11y:${finding.filePath}:${finding.line}:${finding.ruleId}`,
+      filePath: finding.filePath,
+      line: finding.line,
+      kind: "a11y",
+    });
   }
 
   // A failing step without a discovery item (a declared step, or a legacy row
