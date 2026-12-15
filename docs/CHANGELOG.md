@@ -7,9 +7,9 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 | Fecha | Lección | Etiqueta | Destino |
 |-------|---------|----------|---------|
-| 2026-12-01 | Verificar la URL efectiva guardada, medir el viewport CSS real y no tapar overflow con `overflow: hidden`. | REPLAN | Próximo spec / `.ai/context.md` |
-| 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | Próximo spec / `.ai/context.md` |
-| 2026-12-02 | Un test que no falla contra el código viejo no prueba nada: restaurá el bug, mirá el rojo y volvé. | REPLAN | Próximo spec |
+| 2026-12-01 | Verificar la URL efectiva guardada, medir el viewport CSS real y no tapar overflow con `overflow: hidden`. | REPLAN | `.ai/context.md` |
+| 2026-12-01 | Medir el estado que deja cada interacción: el defecto que solo existe con un tooltip abierto desaparece antes de la medición final. | REPLAN | `.ai/context.md` |
+| 2026-12-02 | Un test que no falla contra el código viejo no prueba nada: restaurá el bug, mirá el rojo y volvé. | REPLAN | `.ai/context.md` |
 | 2026-12-02 | El puntero de Playwright queda sobre lo último que clickeaste: parkealo antes de medir o el hover residual enmascara o atribuye el efecto. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | Un `<details>` cerrado conserva el ancho de sus hijos: "¿apareció algo?" se mide en alto, no en ancho. | GENERAL | `.ai/context.md` |
 | 2026-12-02 | `page.evaluate` serializa solo la función: un helper de módulo muere en el build de producción y no en `next dev`. | GENERAL | `.ai/context.md` |
