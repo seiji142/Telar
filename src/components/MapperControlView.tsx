@@ -503,6 +503,17 @@ export function MapperControlView({
                             editado
                           </span>
                         )}
+                        {flow.diagnostics?.engine === "heuristic" && (
+                          <span
+                            title={
+                              flow.diagnostics.fallbackReason ??
+                              "Veredicto heurístico sin navegador: no es una medición real."
+                            }
+                            className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-300"
+                          >
+                            heurístico
+                          </span>
+                        )}
                       </div>
                       <StatusPill status={flow.status} compact />
                     </div>

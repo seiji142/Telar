@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { readFileWindow, FILE_WINDOW_TOKENS } from "../src/lib/file-window.ts";
+import { CHARS_PER_TOKEN } from "../src/lib/token-estimate.ts";
 
 function manyLines(count: number, prefix = "linea"): string {
   return Array.from({ length: count }, (_, index) => `${prefix} ${index + 1} de relleno suficiente`).join("\n");
@@ -27,7 +28,7 @@ test("un archivo grande sin rango ni ancla se recorta por el tope", () => {
 
 test("una ventana no supera el presupuesto de tokens", () => {
   const window = readFileWindow(manyLines(2000));
-  const tokens = Math.ceil(window.content.length / 3.7);
+  const tokens = Math.ceil(window.content.length / CHARS_PER_TOKEN);
   assert.ok(tokens <= FILE_WINDOW_TOKENS + 40, `la ventana pesó ${tokens} tokens`);
 });
 

@@ -90,7 +90,23 @@ export async function verifyFlow(params: VerifyFlowParams): Promise<Verification
     }
   }
 
-  return withStaticA11y(result, params);
+  return withVerificationMeta(withStaticA11y(result, params));
+}
+
+/**
+ * Stamps which engine produced the verdict on the diagnostics that get
+ * persisted, so the panel can mark a heuristic verdict (no browser, target
+ * unreachable) instead of showing it with the same face as a measured one.
+ */
+function withVerificationMeta(result: VerificationResult): VerificationResult {
+  return {
+    ...result,
+    diagnostics: {
+      ...result.diagnostics,
+      engine: result.engine,
+      ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
+    },
+  };
 }
 
 /**

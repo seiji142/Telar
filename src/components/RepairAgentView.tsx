@@ -286,7 +286,20 @@ export function RepairAgentView({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-mono text-[11px] text-slate-400">{fl.code}</span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {fl.code}
+                        {fl.diagnostics?.engine === "heuristic" && (
+                          <span
+                            title={
+                              fl.diagnostics.fallbackReason ??
+                              "Veredicto heurístico sin navegador: no es una medición real."
+                            }
+                            className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-300"
+                          >
+                            heurístico
+                          </span>
+                        )}
+                      </span>
                       <StatusPill status={fl.status} compact />
                     </div>
                     <p className="text-[13px] font-medium text-slate-100">{fl.name}</p>
@@ -415,6 +428,17 @@ export function RepairAgentView({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs text-slate-200">
                     Paquete mínimo: {selectedFlow.code} · {selectedFlow.name}
+                    {selectedFlow.diagnostics?.engine === "heuristic" && (
+                      <span
+                        title={
+                          selectedFlow.diagnostics.fallbackReason ??
+                          "Veredicto heurístico sin navegador: no es una medición real."
+                        }
+                        className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-300"
+                      >
+                        heurístico · sin navegador
+                      </span>
+                    )}
                   </span>
                   <span
                     className="font-mono text-xs font-medium text-emerald-300 tabular-nums"
