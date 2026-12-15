@@ -40,6 +40,12 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-15 — Cerrada la investigación de la caché de prompt de Groq: sin ahorro medible en esta cuenta
+
+- **Qué se investigó:** la página completa de Prompt Caching y tres pruebas contra la cuenta free (`org_01knwt…`): prefijo idéntico de 1.500 tokens en `gpt-oss-120b` (con y sin tools), de 3.200 tokens en `gpt-oss-120b` tras reiniciar la ventana de TPM y en `gpt-oss-20b` tres veces seguidas.
+- **Resultado:** la doc describe la caché como automática y *best-effort*, soportada en `gpt-oss-20b`/`120b` (prefijo exacto, `tool_choice` constante, mínimo 128–1024 tok, expira a las 2 h) y reportada en `usage.prompt_tokens_details.cached_tokens`. En esta cuenta esa clave **nunca aparece** (ni en 0), `prompt_time` no cae como en un hit real (0,15 s → 0,10 s frente al ~10× del ejemplo de la doc) y los headers no traen nada de caché. Reportes públicos (litellm #16129) cuentan lo mismo para gpt-oss en Groq.
+- **Decisión:** cerrar el tema como "sin ahorro medible hoy". No hay nada que activar ni programar de nuestro lado: Groq no expone escritura/activación de caché, el prefijo ya es estable (system + tools fijos, `tool_choice` constante, historial append-only) y el ledger ya descuenta `cached_tokens` si apareciera. Si Groq empieza a reportarlo, se vuelve a medir. Sin cambios de código.
+
 ### 2026-12-14 — Fase 3, slice 4: Source Maps para errores de consola en chunks compilados
 
 - **Cambió:** `src/lib/source-map.ts` decodifica `mappings` VLQ de un Source Map v3 y resuelve `(línea, columna)` generadas a su fuente original; `resolveConsoleErrorsViaSourceMaps` reescribe los frames de consola que apuntan a un chunk del mismo origen (mapa inline base64 o `sourceMappingURL` externo relativo al chunk), una sola descarga por chunk y mapa, y convierte el `source` de un esquema de bundler (`webpack://_N_E/./src/…`, `turbopack://…`) al archivo del proyecto. `ConsoleEvent` gana `column?` y `firstStackFrame` devuelve la columna; las posiciones de `message.location()` pasan a base 1. El runner aplica la resolución antes de cerrar el contexto.
