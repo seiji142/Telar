@@ -147,6 +147,12 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - El límite gratuito de Groq es por organización y por modelo; el TPM combinado
   es por organización. Y el tier gratuito de Gemini entrena con el contenido que
   recibe: clave sola no alcanza, hace falta opt-in explícito.
+- Verificá la URL efectiva guardada y medí el viewport CSS real; no tapes un
+  overflow con `overflow: hidden` (lo esconde, no lo arregla).
+- Medí el estado que deja cada interacción: el defecto que solo existe con un
+  tooltip abierto desaparece antes de la medición final si no lo re-medís.
+- Un test que no falla contra el código viejo no prueba nada: restaurá el bug,
+  mirá el rojo y volvé.
 
 ## Ramas del Proyecto
 
