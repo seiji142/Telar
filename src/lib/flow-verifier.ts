@@ -52,6 +52,8 @@ export interface VerifyFlowParams {
   diffInfo?: { pixelDiffPercent: number; changedPixels: number };
   /** Findings from before a repair: photographed again even if now resolved. */
   evidenceTargets?: EvidenceTarget[];
+  /** External URL re-maps allow hover/scroll/keyboard probes, never clicks. */
+  discoveryPolicy?: "all" | "no-click";
 }
 
 /**
@@ -81,6 +83,7 @@ export async function verifyFlow(params: VerifyFlowParams): Promise<Verification
         baseUrl: params.baseUrl,
         files: params.files,
         evidenceTargets: params.evidenceTargets,
+        discoveryPolicy: params.discoveryPolicy,
       });
       result = { engine: "playwright", ...run };
     } catch (error) {

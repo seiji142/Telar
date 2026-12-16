@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { joinRouteUrl, resolveUrlFlowTarget } from "../src/lib/route-url.ts";
+import {
+  flowGotoUrl,
+  joinRouteUrl,
+  resolveFlowBaseUrl,
+  resolveUrlFlowTarget,
+} from "../src/lib/route-url.ts";
 
 test("una URL base con token conserva el query string en la ruta raíz", () => {
   assert.equal(
@@ -43,4 +48,21 @@ test("cada URL de un proyecto externo conserva su propio origen", () => {
     origin: "http://two.example:4000",
     route: "/cart",
   });
+});
+
+test("un flujo externo verifica contra el origen de su propia URL goto", () => {
+  const steps = [
+    {
+      action: "goto",
+      value: "http://two.example:4000/cart?t=abc",
+    },
+  ];
+  assert.equal(flowGotoUrl(steps), "http://two.example:4000/cart?t=abc");
+  assert.equal(resolveFlowBaseUrl(steps, "https://one.example"), "http://two.example:4000");
+});
+
+test("un flujo de carpeta sin URL absoluta conserva el baseUrl del proyecto", () => {
+  const steps = [{ action: "goto", value: "/cart" }];
+  assert.equal(flowGotoUrl(steps), null);
+  assert.equal(resolveFlowBaseUrl(steps, "http://localhost:3200"), "http://localhost:3200");
 });

@@ -18,6 +18,7 @@ import { ensureDiscoverStep } from "@/lib/discovery/plan";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { beginRepair, endRepair } from "@/lib/repair-sandbox";
 import { scanProject, planRouteInvolvement, type ScannedFile } from "@/lib/project-scanner";
+import { flowGotoUrl, resolveFlowBaseUrl } from "@/lib/route-url";
 import { asc, desc, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,7 @@ export async function POST(
     if (!project) {
       return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
+    const isUrlMode = project.mode === "url";
 
     // A mapping rewrites every capture of the project. If a repair is running,
     // it would overwrite the frame the repair is about to freeze.
@@ -78,14 +80,19 @@ export async function POST(
     let scanError: string | null = null;
     let scannedFiles: ScannedFile[] | null = null;
 
-    try {
-      scannedFiles = (await scanProject(project.rootPath)).files;
-      scanSource = "disk";
-    } catch (error) {
-      scanError = error instanceof Error ? error.message : String(error);
+    if (!isUrlMode) {
+      try {
+        scannedFiles = (await scanProject(project.rootPath)).files;
+        scanSource = "disk";
+      } catch (error) {
+        scanError = error instanceof Error ? error.message : String(error);
+      }
     }
 
-    if (scannedFiles) {
+    if (isUrlMode) {
+      // External URL projects have no folder: re-mapping never scans disk nor
+      // indexes source files. They only re-audit the rendered pages.
+    } else if (scannedFiles) {
       const existingByPath = new Map(existingFiles.map((file) => [file.filePath, file]));
       let totalRepoTokens = 0;
 
@@ -182,15 +189,28 @@ export async function POST(
       .orderBy(asc(qaFlows.code));
 
     const targetFlows = flowIdFilter ? allFlows.filter((f) => f.id === flowIdFilter) : allFlows;
-    runLogs.push(
-      `[Playwright · chrome-headless-shell] ${project.baseUrl} · Desktop 1280×720 + Mobile 375×812 (hasTouch: true) · 0 tok IA`,
-      `[AST Indexer] ${refreshedFiles.length} archivos leídos desde ${
-        scanSource === "disk" ? project.rootPath : "la base de datos (ruta no accesible)"
-      } · ${totalSelectors} selectores estables extraídos`,
-      `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`
-    );
-    if (scanError) {
-      runLogs.push(`[Aviso] No se pudo releer la carpeta del proyecto: ${scanError}`);
+    if (isUrlMode) {
+      const origins = [
+        ...new Set(
+          targetFlows.map((flow) => resolveFlowBaseUrl(flow.steps, project.baseUrl))
+        ),
+      ];
+      runLogs.push(
+        `[Playwright · chrome-headless-shell] ${origins.join(", ") || project.baseUrl} · Desktop 1280×720 + Mobile 375×812 (hasTouch: true) · 0 tok IA`,
+        `[URL externa] ${targetFlows.length} flujo(s) · sin carpeta: no se escanea ni indexa código fuente · probes sin click (hover, scroll y teclado)`,
+        `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`
+      );
+    } else {
+      runLogs.push(
+        `[Playwright · chrome-headless-shell] ${project.baseUrl} · Desktop 1280×720 + Mobile 375×812 (hasTouch: true) · 0 tok IA`,
+        `[AST Indexer] ${refreshedFiles.length} archivos leídos desde ${
+          scanSource === "disk" ? project.rootPath : "la base de datos (ruta no accesible)"
+        } · ${totalSelectors} selectores estables extraídos`,
+        `[@axe-core/playwright] AxeBuilder ejecutado con tags wcag2a, wcag2aa, wcag21aa (0 tok IA)`
+      );
+      if (scanError) {
+        runLogs.push(`[Aviso] No se pudo releer la carpeta del proyecto: ${scanError}`);
+      }
     }
 
     // Re-derive which files each route actually exercises from the fresh scan,
@@ -208,12 +228,16 @@ export async function POST(
           : [];
         const involvedFiles = recomputed.length > 0 ? recomputed : fl.involvedFiles;
         const steps = fl.humanEdited ? fl.steps : ensureDiscoverStep(fl.steps);
+        // Each external flow verifies against its own URL origin; folder
+        // projects keep using the single project base URL.
+        const flowBaseUrl = isUrlMode ? resolveFlowBaseUrl(fl.steps, project.baseUrl) : project.baseUrl;
         const result = await verifyFlow({
           flow: { ...fl, involvedFiles, steps },
           files: refreshedFiles,
           projectId,
-          baseUrl: project.baseUrl,
+          baseUrl: flowBaseUrl,
           useFixtureRules: isFixtureProject(project.slug),
+          ...(isUrlMode ? { discoveryPolicy: "no-click" as const } : {}),
         });
         const axeCount = result.diagnostics.axeViolations?.length ?? 0;
         const mobStatus = result.diagnostics.mobileAudit?.status ?? "OK";
@@ -234,8 +258,11 @@ export async function POST(
           .where(eq(qaFlows.id, fl.id))
           .returning();
         finalFlows.push(updatedFlow);
+        const logTarget = isUrlMode
+          ? flowGotoUrl(fl.steps) ?? `${flowBaseUrl}${fl.route === "/" ? "" : fl.route}`
+          : fl.route;
         runLogs.push(
-          `[${fl.code}] ${fl.route} · ${result.engine === "playwright" ? "Chromium real" : "heurística estática"} · Desktop:${result.diagnostics.desktopStatus ?? result.status} · Mobile:${mobStatus} · axe:${axeCount} · PNG:${hasAfter ? "antes+después" : "antes.png"} (${result.durationMs}ms)`
+          `[${fl.code}] ${logTarget} · ${result.engine === "playwright" ? "Chromium real" : "heurística estática"} · Desktop:${result.diagnostics.desktopStatus ?? result.status} · Mobile:${mobStatus} · axe:${axeCount} · PNG:${hasAfter ? "antes+después" : "antes.png"} (${result.durationMs}ms)`
         );
         if (result.fallbackReason) {
           runLogs.push(`[Aviso ${fl.code}] ${result.fallbackReason}`);

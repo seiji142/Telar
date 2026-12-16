@@ -71,6 +71,8 @@ export async function expandDiscovery(input: {
   confirmAxe: () => Promise<{ serious: number; signatures: string[]; skipped: boolean }>;
   /** Cumulative per-viewport counters; the probe is charged only their growth. */
   signals?: () => ProbeSignals;
+  /** False for external URL projects: hover/scroll/keyboard only, never click. */
+  allowClicks?: boolean;
 }): Promise<DiscoveryExpansion> {
   const started = Date.now();
   const left = () => DISCOVERY_LIMITS.clockMs - (Date.now() - started);
@@ -108,6 +110,7 @@ export async function expandDiscovery(input: {
       .filter((step) => step.action === "click" && step.origin !== "discovered")
       .map((step) => step.selector),
     isMobile: input.isMobile,
+    allowClicks: input.allowClicks !== false,
   });
 
   // Discovered probes continue the flow instead of restarting its numbering:

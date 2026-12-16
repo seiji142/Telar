@@ -83,6 +83,12 @@ export interface PlaywrightRunInput {
    * the "after" frame is exactly what proves the change.
    */
   evidenceTargets?: EvidenceTarget[];
+  /**
+   * `no-click` keeps discovery passive-in-mutation: hover, scroll and keyboard
+   * probes run, but no click probe is planned. Used when re-mapping external
+   * URL projects.
+   */
+  discoveryPolicy?: "all" | "no-click";
 }
 
 export interface PlaywrightRunResult {
@@ -407,6 +413,7 @@ async function runViewport(
             restOverflowPx: rest?.overflowPx ?? 0,
             restTapTargets: rest?.tapTargetViolations ?? 0,
             restAxeSignatures,
+            allowClicks: input.discoveryPolicy !== "no-click",
             signals: () => ({
               errors: consoleErrors.length + uncaughtErrors.length,
               failures: sameOriginFailures.length,
