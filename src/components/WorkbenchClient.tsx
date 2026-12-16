@@ -7,6 +7,7 @@ import {
   FolderPlus,
   GitBranch,
   Lightbulb,
+  Pencil,
   Play,
   ShieldCheck,
   Smartphone,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { ArchitectureAuditView } from "@/components/ArchitectureAuditView";
 import { ContractExplorerView } from "@/components/ContractExplorerView";
+import { EditUrlsModal } from "@/components/EditUrlsModal";
 import { ImprovementsView } from "@/components/ImprovementsView";
 import { MapperControlView } from "@/components/MapperControlView";
 import { ProjectModal } from "@/components/ProjectModal";
@@ -61,6 +63,7 @@ export function WorkbenchClient({
   const [mapLogs, setMapLogs] = useState<string[] | null>(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showEditUrls, setShowEditUrls] = useState(false);
   const [customGroqKey, setCustomGroqKey] = useState("");
   const [selectedModel, setSelectedModel] = useState<GroqModelId>("auto");
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "ai" | "err" } | null>(null);
@@ -328,6 +331,22 @@ export function WorkbenchClient({
     }
     await loadProject(detail.project.id, true);
     notify("Parche revertido y flujo re-evaluado deterministamente (0 tokens).", "ok");
+  };
+
+  // Edit an external URL project's targets without recreating it.
+  const handleUpdateUrls = async (urls: string[]) => {
+    const res = await fetch(`/api/projects/${detail.project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      notify(data.error || "No se pudieron actualizar las URLs.", "err");
+      return;
+    }
+    await loadProject(detail.project.id, false);
+    notify("URLs actualizadas y flujos EXT re-auditados (0 tokens IA).", "ok");
   };
 
   // Per-project switch for the external provider (Gemini). The machine opt-in
@@ -625,21 +644,33 @@ export function WorkbenchClient({
             })}
           </nav>
 
-          {/* Single Crisp Primary Action: Mapear (0 tokens) */}
-          <button
-            onClick={() => {
-              if (activeTab === "audit") setActiveTab("mapper");
-              handleRunMapper();
-            }}
-            disabled={isMapping}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-60 whitespace-nowrap"
-          >
-            <Play className={`h-3.5 w-3.5 fill-current ${isMapping ? "animate-pulse" : ""}`} />
-            <span>{isMapping ? "Mapeando..." : "Mapear"}</span>
-            <span className="hidden sm:inline rounded bg-[#05140D]/15 px-1.5 py-0.5 font-mono text-[10px]">
-              0 tok
-            </span>
-          </button>
+          {/* Actions: edit external URLs (URL mode only) + Mapear (0 tokens) */}
+          <div className="flex shrink-0 items-center gap-2">
+            {detail.project.mode === "url" && (
+              <button
+                type="button"
+                onClick={() => setShowEditUrls(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#283144] bg-[#161B26] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-200 whitespace-nowrap"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Editar URLs</span>
+              </button>
+            )}
+            <button
+              onClick={() => {
+                if (activeTab === "audit") setActiveTab("mapper");
+                handleRunMapper();
+              }}
+              disabled={isMapping}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Play className={`h-3.5 w-3.5 fill-current ${isMapping ? "animate-pulse" : ""}`} />
+              <span>{isMapping ? "Mapeando..." : "Mapear"}</span>
+              <span className="hidden sm:inline rounded bg-[#05140D]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                0 tok
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Tab Strip */}
@@ -813,6 +844,15 @@ export function WorkbenchClient({
         onClose={() => setShowNewProject(false)}
         onCreate={handleCreateProject}
       />
+      {showEditUrls && detail.project.mode === "url" && (
+        <EditUrlsModal
+          open
+          projectName={detail.project.name}
+          initialUrls={detail.project.urls}
+          onClose={() => setShowEditUrls(false)}
+          onSave={handleUpdateUrls}
+        />
+      )}
 
       {/* Crisp Subtle Bottom Toast */}
       {toast && (
