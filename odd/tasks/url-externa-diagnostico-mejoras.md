@@ -5,10 +5,10 @@ Rama: `develop`. Entrega: ODD/SDD según `.ai/commands.md` (clasificación defin
 
 ## Decisiones
 
-- **D1 (abierta):** en un sitio externo, ¿el re-mapeo es **estrictamente pasivo** (goto + mediciones, como el alta) o permite **probes sin click** (hover, scroll, teclado)? Recomendación: probes sin click — miden overflow oculto, texto recortado y controles tapados sin cambiar el estado del sitio; nada de clicks.
-- **D2 (propuesta):** un proyecto URL es **solo diagnóstico + consejos**: `repairs/run` y aplicar una mejora responden 400 explícito; el panel reemplaza "Reparar"/"Aplicar" por un estado "Solo diagnóstico".
-- **D3 (propuesta):** asesor de mejoras en modo URL: entran los hallazgos medidos (axe, geometría móvil, overflow, consola/red, capturas) y salen recomendaciones accionables sin `filePath`/snippets ni botón "Aplicar".
-- **D4 (propuesta):** el re-mapeo de un proyecto URL no escanea carpeta ni agrega `discover`; verifica cada flujo con el origen de su propia URL.
+- **D1 (confirmada por el humano, 2026-12-16):** **probes sin click** en el re-mapeo — hover, scroll y teclado miden overflow oculto, texto recortado y controles tapados sin cambiar el estado del sitio; nada de clicks. El alta inicial sigue siendo goto + mediciones.
+- **D2 (aceptada):** un proyecto URL es **solo diagnóstico + consejos**: `repairs/run`, aplicar/revertir una mejora y rollback responden 400 explícito; el panel reemplaza "Reparar"/"Aplicar" por un estado "Solo diagnóstico".
+- **D3 (aceptada):** asesor de mejoras en modo URL: entran los hallazgos medidos (axe, geometría móvil, overflow, consola/red, capturas) y salen recomendaciones accionables sin `filePath`/snippets ni botón "Aplicar". Persistencia con centinela `file_path = ""` (sin migración de esquema → ODD).
+- **D4 (aceptada, ajustada a D1):** el re-mapeo de un proyecto URL no escanea carpeta ni indexa archivos; usa `discover` en modo `no-click` (probes aprobados por D1) y verifica cada flujo con el origen de su propia URL, también en el log.
 
 ## Huecos verificados (2026-12-16)
 
@@ -31,12 +31,12 @@ Rama: `develop`. Entrega: ODD/SDD según `.ai/commands.md` (clasificación defin
 
 | ID | Specs | Ruta | Estado |
 |----|-------|------|--------|
-| T1 | S1 | inline | pendiente — guard de `mode === "url"` en `repairs/run` e `improvements/[id]`; estado "Solo diagnóstico" en panel |
-| T2 | S2 | inline | pendiente — asesor en modo URL + persistencia de recomendaciones (definir `file_path` con D3) |
-| T3 | S3 | inline | pendiente — bloqueado por D1 |
-| T4 | S4 | inline | pendiente — origen por flujo en re-mapeo |
-| T5 | S5 | inline | pendiente (opcional) — editar URLs de un proyecto URL |
-| T6 | S6 | inline | pendiente — verificar baseline de carpeta intacto |
+| T1 | S1 | inline | hecho — guard `mode === "url"` en `repairs/run`, `improvements/[id]` (apply/restore) y rollback; estado "Solo diagnóstico" en Mapeador, Reparador y Mejoras IA |
+| T2 | S2 | inline | hecho — asesor URL (`buildUrlAdvisorPrompt` / `buildUrlLocalSuggestions`), `file_path = ""` sin migración; panel sin Aplicar/filePath/snippets |
+| T3 | S3 | inline | hecho — re-mapeo URL sin `scanProject` ni indexado; discovery con `allowClicks=false` (D1: hover/scroll/teclado, 0 clicks) |
+| T4 | S4 | inline | hecho — `resolveFlowBaseUrl` por flujo en re-mapeo, `PATCH /api/flows/[id]` y log |
+| T5 | S5 | inline | hecho — `PATCH /api/projects/[id]` acepta `urls`/`baseUrl` solo en modo URL, re-sincroniza y re-audita flujos `EXT-*`; modal "Editar URLs" |
+| T6 | S6 | inline | hecho — baseline de carpeta verificado: tests 338 pass / 1 skip (symlink Windows), mapa carpeta con 4 archivos, 7 selectores, discovery con clicks y reparación habilitada |
 
 ## Log
 
@@ -44,4 +44,8 @@ Rama: `develop`. Entrega: ODD/SDD según `.ai/commands.md` (clasificación defin
 - **L2** (humano, 2026-12-16): pidió documentar el plan en ODD antes de escribir spec/código.
 - **L3** (evidencia): el modo URL ya existe — `mode: "url"`, `rootPath: ""`, un flujo `EXT-XX` por URL con un solo `goto` verbatim, auditoría pasiva con axe + geometría móvil + capturas + consola/red, 0 tokens de IA (`createUrlProject` en `src/app/api/projects/route.ts:113`, alta en `ProjectModal.tsx`; ledger en `auditoria-url-externa.md`).
 - **L4** (evidencia): los cinco huecos de arriba se verificaron contra el código el 2026-12-16; ningún `mode === "url"` aparece aguas abajo del alta.
-- **L5** (pendiente): D1 bloquea T3 y la spec; el resto puede avanzar en ODD si no se elige migración para `file_path`.
+- **L5** (resuelto 2026-12-16): D1 confirmada por el humano = probes sin click; sin migración de `file_path` (centinela `""`) → todo el cambio va en modo ODD.
+- **L6** (evidencia T1+T2+T4+T5, API real contra `:3110`): proyecto URL con 2 orígenes (`3314`, `3319`) → alta 201 con `EXT-01`/`EXT-02`; re-mapeo 200 con `files=0`, `selectors=0`, log sin `AST Indexer`, orígenes separados y **0 probes click descubiertos**; `POST /api/repairs/run` y `PATCH /api/improvements/[id]` con `apply` → **400 "solo diagnóstico"**; mejoras con Groq live → 4 recomendaciones con `filePath=""`, snippets vacíos; `dismiss` → 200; edición de URLs → `EXT-01` actualizado a `?t=abc123` y `EXT-02` eliminado.
+- **L7** (evidencia T3/T5 UI, Playwright real 1280×720 + 375×812): Mapeador/Reparador muestran "Solo diagnóstico" sin botón Reparar; Mejoras muestra "Solo recomendación" sin "Aplicar mejora" ni link a Reparar; "Editar URLs" abre el modal con la URL actual. Capturas en `storage/qa-screens/e2e-url-check/` (ignorado por git). El botón del header móvil se movió a las acciones del flujo para no pisar el selector de proyecto.
+- **L8** (evidencia T6): `npm run test` → 338 pass, 1 skip (symlink en Windows), 0 fail; `npm run typecheck`, `npm run lint` (solo warnings preexistentes de `<img>`) y `npm run build` en verde. Proyecto de carpeta `tests/fixtures/interacciones` → 4 archivos, 7 selectores, log `AST Indexer`, discovery con 3 clicks y reparación habilitada (patch accidental del fixture revertido con `git restore`).
+- **L9** (pendiente): OK visual explícito del humano sobre las capturas antes de abrir PR (Variante A).

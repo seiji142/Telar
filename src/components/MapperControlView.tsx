@@ -61,6 +61,7 @@ interface MapperControlViewProps {
   onDeleteFlow: (flowId: number) => Promise<void>;
   onRerunSingleFlow: (flowId: number) => Promise<void>;
   onSendToRepair: (flowId: number) => void;
+  onEditUrls?: () => void;
   mapLogs: string[] | null;
   onDismissLogs: () => void;
   isMapping: boolean;
@@ -200,6 +201,7 @@ export function MapperControlView({
   onDeleteFlow,
   onRerunSingleFlow,
   onSendToRepair,
+  onEditUrls,
   mapLogs,
   onDismissLogs,
   isMapping,
@@ -639,6 +641,17 @@ export function MapperControlView({
                       <Play className="h-3.5 w-3.5 text-emerald-400" />
                       {runningSingle ? "Ejecutando..." : "Probar (0 tok)"}
                     </button>
+
+                    {project.mode === "url" && onEditUrls && (
+                      <button
+                        type="button"
+                        onClick={onEditUrls}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#283144] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-200"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar URLs
+                      </button>
+                    )}
 
                     {project.mode === "url" ? (
                       <span

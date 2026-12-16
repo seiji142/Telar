@@ -7,7 +7,6 @@ import {
   FolderPlus,
   GitBranch,
   Lightbulb,
-  Pencil,
   Play,
   ShieldCheck,
   Smartphone,
@@ -644,33 +643,21 @@ export function WorkbenchClient({
             })}
           </nav>
 
-          {/* Actions: edit external URLs (URL mode only) + Mapear (0 tokens) */}
-          <div className="flex shrink-0 items-center gap-2">
-            {detail.project.mode === "url" && (
-              <button
-                type="button"
-                onClick={() => setShowEditUrls(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#283144] bg-[#161B26] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-200 whitespace-nowrap"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Editar URLs</span>
-              </button>
-            )}
-            <button
-              onClick={() => {
-                if (activeTab === "audit") setActiveTab("mapper");
-                handleRunMapper();
-              }}
-              disabled={isMapping}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-60 whitespace-nowrap"
-            >
-              <Play className={`h-3.5 w-3.5 fill-current ${isMapping ? "animate-pulse" : ""}`} />
-              <span>{isMapping ? "Mapeando..." : "Mapear"}</span>
-              <span className="hidden sm:inline rounded bg-[#05140D]/15 px-1.5 py-0.5 font-mono text-[10px]">
-                0 tok
-              </span>
-            </button>
-          </div>
+          {/* Single Crisp Primary Action: Mapear (0 tokens) */}
+          <button
+            onClick={() => {
+              if (activeTab === "audit") setActiveTab("mapper");
+              handleRunMapper();
+            }}
+            disabled={isMapping}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-60 whitespace-nowrap"
+          >
+            <Play className={`h-3.5 w-3.5 fill-current ${isMapping ? "animate-pulse" : ""}`} />
+            <span>{isMapping ? "Mapeando..." : "Mapear"}</span>
+            <span className="hidden sm:inline rounded bg-[#05140D]/15 px-1.5 py-0.5 font-mono text-[10px]">
+              0 tok
+            </span>
+          </button>
         </div>
 
         {/* Mobile Tab Strip */}
@@ -776,6 +763,7 @@ export function WorkbenchClient({
               setRepairFlowId(flowId);
               setActiveTab("repair");
             }}
+            onEditUrls={() => setShowEditUrls(true)}
             mapLogs={mapLogs}
             onDismissLogs={() => setMapLogs(null)}
             isMapping={isMapping}
