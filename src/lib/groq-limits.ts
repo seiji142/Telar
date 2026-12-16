@@ -6,8 +6,7 @@
 
 export const GROQ_REQUEST_TOKEN_BUDGET = 7000;
 
-/** Same divisor the rest of the app uses; no tokenizer needed for a guard. */
-const CHARS_PER_TOKEN = 3.7;
+import { CHARS_PER_TOKEN } from "./token-estimate.ts";
 
 const SHRUNK_TOOL_OUTPUT = JSON.stringify({
   shortened: true,

@@ -131,8 +131,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-slate-400">Nombre del proyecto</label>
+              <label htmlFor="project-name" className="mb-1 block text-slate-400">
+                Nombre del proyecto
+              </label>
               <input
+                id="project-name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -141,8 +144,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-slate-400">Framework</label>
+              <label htmlFor="project-framework" className="mb-1 block text-slate-400">
+                Framework
+              </label>
               <select
+                id="project-framework"
                 value={framework}
                 onChange={(e) => setFramework(e.target.value)}
                 className="w-full rounded-lg border border-[#263044] bg-[#0A0D14] px-3 py-2 text-slate-100 outline-none focus:border-emerald-500/60"
@@ -159,8 +165,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
           {mode === "folder" && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-slate-400">Ruta local de la carpeta</label>
+              <label htmlFor="project-root-path" className="mb-1 block text-slate-400">
+                Ruta local de la carpeta
+              </label>
               <input
+                id="project-root-path"
                 required
                 value={rootPath}
                 onChange={(e) => setRootPath(e.target.value)}
@@ -172,8 +181,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               </p>
             </div>
             <div>
-              <label className="mb-1 block text-slate-400">URL donde corre el proyecto</label>
+              <label htmlFor="project-base-url" className="mb-1 block text-slate-400">
+                URL donde corre el proyecto
+              </label>
               <input
+                id="project-base-url"
                 required
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
@@ -189,8 +201,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
 
           {mode === "url" && (
             <div>
-              <label className="mb-1 block text-slate-400">URLs a auditar (una por línea)</label>
+              <label htmlFor="project-urls" className="mb-1 block text-slate-400">
+                URLs a auditar (una por línea)
+              </label>
               <textarea
+                id="project-urls"
                 rows={3}
                 spellCheck={false}
                 value={urlsText}
@@ -227,16 +242,22 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
               <div className="mt-3 space-y-3">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-slate-400">Archivo fuente inicial</label>
+                    <label htmlFor="project-sample-file" className="mb-1 block text-slate-400">
+                      Archivo fuente inicial
+                    </label>
                     <input
+                      id="project-sample-file"
                       value={sampleFileName}
                       onChange={(e) => setSampleFileName(e.target.value)}
                       className="w-full rounded-lg border border-[#263044] bg-[#080A0E] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-slate-400">Ruta principal</label>
+                    <label htmlFor="project-sample-route" className="mb-1 block text-slate-400">
+                      Ruta principal
+                    </label>
                     <input
+                      id="project-sample-route"
                       value={sampleRoute}
                       onChange={(e) => setSampleRoute(e.target.value)}
                       className="w-full rounded-lg border border-[#263044] bg-[#080A0E] px-3 py-2 font-mono text-slate-200 outline-none focus:border-emerald-500/60"
@@ -245,10 +266,11 @@ export function ProjectModal({ open, onClose, onCreate }: ProjectModalProps) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-slate-400">
+                  <label htmlFor="project-sample-code" className="mb-1 block text-slate-400">
                     Código fuente de entrada (se extraen selectores y heurísticas en vivo)
                   </label>
                   <textarea
+                    id="project-sample-code"
                     rows={7}
                     spellCheck={false}
                     value={sampleCode}

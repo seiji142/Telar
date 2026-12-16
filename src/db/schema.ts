@@ -264,6 +264,14 @@ export interface FlowDiagnostics {
   errorLine?: number;
   errorSnippet?: string;
   desktopStatus?: "OK" | "ADVERTENCIA" | "FALLIDO";
+  /**
+   * Which engine produced this verdict: the real Chromium run or the static
+   * heuristic fallback. The panel must not present a heuristic verdict with the
+   * same face as a measured one.
+   */
+  engine?: "playwright" | "heuristic";
+  /** Why the real runner could not run; only present when engine is heuristic. */
+  fallbackReason?: string;
   consoleErrors: ConsoleEvent[];
   networkEvents: NetworkEvent[];
   domMutations: DomMutation[];

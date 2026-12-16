@@ -6,6 +6,7 @@ import {
   estimateMessageTokens,
   fitHistoryToBudget,
 } from "../src/lib/groq-limits.ts";
+import { CHARS_PER_TOKEN } from "../src/lib/token-estimate.ts";
 
 const bigContent = "x".repeat(10_000); // ~2.700 tokens
 
@@ -22,7 +23,7 @@ function conversation(toolResults: number) {
 }
 
 test("estima tokens por caracteres", () => {
-  assert.equal(estimateMessageTokens([{ role: "user", content: "1234567890" }]), Math.ceil(10 / 3.7));
+  assert.equal(estimateMessageTokens([{ role: "user", content: "1234567890" }]), Math.ceil(10 / CHARS_PER_TOKEN));
 });
 
 test("una conversación que ya entra no se toca", () => {

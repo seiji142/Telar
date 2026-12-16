@@ -40,6 +40,13 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 
 ## Entradas
 
+### 2026-12-15 — Cerrados los tres pendientes de `odd/tasks`: estimador calibrado, labels del modal y veredicto heurístico visible
+
+- **Cambió:** `src/lib/token-estimate.ts` centraliza `CHARS_PER_TOKEN = 3.4` y `estimateTokens`; `mapper-engine`, `file-window` y `groq-limits` lo importan y ya no repiten 3.7. `ProjectModal` asocia cada `<label>` con su input (`htmlFor`/`id`). La heurística genérica deja de leer `max-width: 720px` como overflow (`isWideFixedWidthRule` en `src/lib/heuristic-pattern.ts` exige un `width:` propio ≥450px), y `verifyFlow` estampa `diagnostics.engine` + `fallbackReason`; el panel muestra un chip ámbar "heurístico" en los flujos (Mapper y Reparador) cuando el veredicto no salió de Chromium.
+- **Por qué:** los tres pendientes conocidos de `odd/tasks` — calibración del estimador (traspaso de mini-agent), L10 (labels del modal) y L9 (heurística que inventa overflow y fallback indistinguible de un veredicto real) de la auditoría por URL.
+- **Medido:** 326 tests (325 pass, 1 skip esperado de Windows), `tsc` limpio, lint 0 errores, build OK. Calibración contra `usage.prompt_tokens` real de `gpt-oss-20b`: TS 4,07 chars/token, prosa ES 4,19, JSON solo 2,43 y el request real del reparador (system prompt + payload JSON con fragmento) **3,46** (3.598 chars → 1.040 tokens); 3,4 deja margen hacia sobreestimar. El viejo 3.7 subestimaba ~7% ese request.
+- **REPLAN:** `odd/tasks` sin pendientes abiertos. Queda el preset tablet (descartado por ahora) y la caché de Groq (cerrada).
+
 ### 2026-12-15 — Cerrada la investigación de la caché de prompt de Groq: sin ahorro medible en esta cuenta
 
 - **Qué se investigó:** la página completa de Prompt Caching y tres pruebas contra la cuenta free (`org_01knwt…`): prefijo idéntico de 1.500 tokens en `gpt-oss-120b` (con y sin tools), de 3.200 tokens en `gpt-oss-120b` tras reiniciar la ventana de TPM y en `gpt-oss-20b` tres veces seguidas.

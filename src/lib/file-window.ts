@@ -8,8 +8,7 @@
  */
 export const FILE_WINDOW_TOKENS = 2500;
 
-/** Same divisor the mapper uses to estimate tokens without a tokenizer. */
-const CHARS_PER_TOKEN = 3.7;
+import { CHARS_PER_TOKEN } from "./token-estimate.ts";
 
 /** How much of the file to show before the anchor line when no range is asked. */
 const ANCHOR_LEAD_LINES = 20;

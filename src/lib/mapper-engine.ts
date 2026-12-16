@@ -15,11 +15,9 @@ import { resolveSceneMeta } from "@/lib/snapshot-renderer";
 import { FILE_WINDOW_TOKENS } from "@/lib/file-window";
 
 export { extractStableSelectors, getHeuristicFill } from "@/lib/selector-index";
-
-export function estimateTokens(text: string): number {
-  if (!text) return 0;
-  return Math.max(1, Math.ceil(text.length / 3.7));
-}
+import { estimateTokens } from "@/lib/token-estimate";
+import { heuristicDefectLine, isWideFixedWidthRule } from "@/lib/heuristic-pattern";
+export { estimateTokens } from "@/lib/token-estimate";
 
 export { cachedSelectorIndex } from "@/lib/selector-index";
 
@@ -858,14 +856,12 @@ export function evaluateFlowDeterministically(
     const f = byPath.get(fp);
     if (!f) continue;
     const fLines = f.content.split("\n");
-    const fixedIdx = fLines.findIndex((l) =>
-      /TODO_BUG|throw new Error\(|undefined\.toFixed|width:\s*(4[5-9]\d|[5-9]\d\d)px/.test(l)
-    );
+    const fixedIdx = fLines.findIndex((l) => heuristicDefectLine(l));
     if (fixedIdx >= 0) {
       badFile = f;
       badLine = fixedIdx + 1;
       badSnippet = fLines[fixedIdx].trim();
-      isOverflow = /width:\s*(4[5-9]\d|[5-9]\d\d)px/.test(badSnippet);
+      isOverflow = isWideFixedWidthRule(badSnippet);
       break;
     }
   }
