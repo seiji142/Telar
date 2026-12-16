@@ -640,15 +640,25 @@ export function MapperControlView({
                       {runningSingle ? "Ejecutando..." : "Probar (0 tok)"}
                     </button>
 
-                    {selectedFlow.status !== "OK" && (
-                      <button
-                        onClick={() => onSendToRepair(selectedFlow.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm shadow-indigo-950/50 transition hover:bg-indigo-400"
+                    {project.mode === "url" ? (
+                      <span
+                        title="Los proyectos de URL externa son solo diagnóstico: no se reparan ni se parchean."
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-1.5 text-xs font-medium text-emerald-200"
                       >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Reparar con IA
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Solo diagnóstico
+                      </span>
+                    ) : (
+                      selectedFlow.status !== "OK" && (
+                        <button
+                          onClick={() => onSendToRepair(selectedFlow.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-medium text-white shadow-sm shadow-indigo-950/50 transition hover:bg-indigo-400"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Reparar con IA
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>

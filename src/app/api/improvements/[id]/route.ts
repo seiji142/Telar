@@ -16,6 +16,7 @@ import {
 } from "@/lib/mapper-engine";
 import { reverifyFileFlows, hasRegression, worstStatus, type FlowStatus } from "@/lib/reverify";
 import { writeProjectFile } from "@/lib/project-writer";
+import { isUrlProject, URL_ONLY_DIAGNOSIS_MESSAGE } from "@/lib/project-mode";
 import { and, desc, eq, ne } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -162,6 +163,12 @@ export async function PATCH(
     }
 
     const { action } = parsed.data;
+    if (action !== "dismiss") {
+      const [project] = await db.select().from(projects).where(eq(projects.id, sug.projectId));
+      if (isUrlProject(project)) {
+        return NextResponse.json({ error: URL_ONLY_DIAGNOSIS_MESSAGE }, { status: 400 });
+      }
+    }
     let filePatched = false;
     let diskWritten = false;
     let verified: { code: string; before: FlowStatus; after: FlowStatus }[] = [];

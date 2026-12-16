@@ -49,6 +49,7 @@ export function ImprovementsView({
   const [filterStatus, setFilterStatus] = useState<"active" | "applied" | "all">("active");
   const [generating, setGenerating] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const isUrlMode = project.mode === "url";
 
   const failingCount = flows.filter((f) => f.status === "FALLIDO").length;
   const warningCount = flows.filter((f) => f.status === "ADVERTENCIA").length;
@@ -108,23 +109,27 @@ export function ImprovementsView({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-slate-100">
-                  {isPostGreen
-                    ? "Momento óptimo: proyecto en verde (Fase Post-Verde)"
-                    : `Momento sugerido: esperar a Post-Verde (${failingCount} fallos · ${warningCount} alertas activos)`}
+                  {isUrlMode
+                    ? "Diagnóstico de URL externa · Solo diagnóstico"
+                    : isPostGreen
+                      ? "Momento óptimo: proyecto en verde (Fase Post-Verde)"
+                      : `Momento sugerido: esperar a Post-Verde (${failingCount} fallos · ${warningCount} alertas activos)`}
                 </h2>
                 <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[10px] text-slate-400">
-                  Capa 3B · Opt-in
+                  {isUrlMode ? "Recomendaciones sin parche" : "Capa 3B · Opt-in"}
                 </span>
               </div>
               <p className="text-xs leading-relaxed text-slate-300">
-                {isPostGreen
-                  ? "Todos los flujos Desktop y Mobile están en OK. Ahora sí conviene activar el Asesor IA para proponer mejoras de código y UI/UX sin mezclar refactors con corrección de bugs."
-                  : "Para no mezclar bugfixes con refactors ni gastar tokens dobles, la regla óptima es reparar primero en Capa 3A y correr Mejoras IA al estar en verde (antes de un release o PR). Igual puedes ejecutarlo bajo demanda ahora."}
+                {isUrlMode
+                  ? "Las recomendaciones se generan desde hallazgos medidos en el sitio (axe por regla y selector, geometría móvil, overflow, consola/red y capturas). No se modifica el sitio ni se aplican parches."
+                  : isPostGreen
+                    ? "Todos los flujos Desktop y Mobile están en OK. Ahora sí conviene activar el Asesor IA para proponer mejoras de código y UI/UX sin mezclar refactors con corrección de bugs."
+                    : "Para no mezclar bugfixes con refactors ni gastar tokens dobles, la regla óptima es reparar primero en Capa 3A y correr Mejoras IA al estar en verde (antes de un release o PR). Igual puedes ejecutarlo bajo demanda ahora."}
               </p>
             </div>
           </div>
 
-          {!isPostGreen && (
+          {!isPostGreen && !isUrlMode && (
             <button
               onClick={onGoToRepair}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-500/20"
@@ -141,10 +146,12 @@ export function ImprovementsView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              Asesor de Mejoras (Código + UI/UX)
+              {isUrlMode ? "Asesor de Mejoras (sitio externo)" : "Asesor de Mejoras (Código + UI/UX)"}
             </h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Recibe únicamente el resumen compacto de <code className="font-mono text-emerald-300">@axe-core/playwright</code> ({totalAxe} señales), métricas Mobile 375×812 y fragmentos clave de {project.name} — nunca todo el repo.
+              {isUrlMode
+                ? `Recibe el diagnóstico medido de ${project.name}: @axe-core/playwright (${totalAxe} señales), geometría móvil 375×812, overflow, consola/red y capturas. Devuelve recomendaciones accionables sin archivos fuente.`
+                : `Recibe únicamente el resumen compacto de @axe-core/playwright (${totalAxe} señales), métricas Mobile 375×812 y fragmentos clave de ${project.name} — nunca todo el repo.`}
             </p>
           </div>
           <div className="font-mono text-xs text-slate-400 tabular-nums">
@@ -235,12 +242,16 @@ export function ImprovementsView({
         </div>
 
         <div className="flex items-center gap-1 text-[11px] font-mono">
-          {(
-            [
-              { id: "active", label: `Pendientes (${pendingCount})` },
-              { id: "applied", label: `Aplicadas (${appliedCount})` },
-              { id: "all", label: "Historial" },
-            ] as const
+          {(isUrlMode
+            ? [
+                { id: "active" as const, label: `Pendientes (${pendingCount})` },
+                { id: "all" as const, label: "Historial" },
+              ]
+            : [
+                { id: "active" as const, label: `Pendientes (${pendingCount})` },
+                { id: "applied" as const, label: `Aplicadas (${appliedCount})` },
+                { id: "all" as const, label: "Historial" },
+              ]
           ).map((st) => (
             <button
               key={st.id}
@@ -334,7 +345,7 @@ export function ImprovementsView({
 
                   {/* File + Origin */}
                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
-                    <span className="truncate">{sug.filePath}</span>
+                    <span className="truncate">{sug.filePath || sug.route}</span>
                     <span className="text-emerald-300/80">{sug.sourceSignal}</span>
                   </div>
 
@@ -361,6 +372,11 @@ export function ImprovementsView({
 
                   {sug.status === "pending" ? (
                     <div className="flex items-center gap-2">
+                      {isUrlMode && (
+                        <span className="rounded-full border border-emerald-500/25 bg-emerald-500/[0.06] px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                          Solo recomendación
+                        </span>
+                      )}
                       <button
                         type="button"
                         disabled={busyId === sug.id}
@@ -370,16 +386,22 @@ export function ImprovementsView({
                         <X className="h-3.5 w-3.5" />
                         Descartar
                       </button>
-                      <button
-                        type="button"
-                        disabled={busyId === sug.id}
-                        onClick={() => handleCardAction(sug.id, "apply")}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1 text-xs font-medium text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-40"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        {busyId === sug.id ? "Aplicando..." : "Aplicar mejora"}
-                      </button>
+                      {!isUrlMode && (
+                        <button
+                          type="button"
+                          disabled={busyId === sug.id}
+                          onClick={() => handleCardAction(sug.id, "apply")}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1 text-xs font-medium text-[#05140D] transition hover:bg-emerald-400 disabled:opacity-40"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {busyId === sug.id ? "Aplicando..." : "Aplicar mejora"}
+                        </button>
+                      )}
                     </div>
+                  ) : isUrlMode ? (
+                    <span className="rounded-full bg-slate-500/15 px-2 py-0.5 font-mono text-[10px] text-slate-400">
+                      Descartada
+                    </span>
                   ) : (
                     <div className="flex items-center gap-2">
                       <span

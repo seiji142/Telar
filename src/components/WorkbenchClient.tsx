@@ -610,7 +610,11 @@ export function WorkbenchClient({
                         : "text-slate-500"
                     }`}
                   />
-                  <span>{tab.label}</span>
+                  <span>
+                    {tab.id === "repair" && detail.project.mode === "url"
+                      ? "Solo diagnóstico"
+                      : tab.label}
+                  </span>
                   {"badge" in tab && typeof tab.badge === "number" && tab.badge > 0 && (
                     <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 leading-none font-mono text-[10px] text-indigo-300 tabular-nums">
                       {tab.badge}
@@ -643,7 +647,13 @@ export function WorkbenchClient({
           {(
             [
               { id: "mapper", label: "Mapeador" },
-              { id: "repair", label: `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}` },
+              {
+                id: "repair",
+                label:
+                  detail.project.mode === "url"
+                    ? "Solo diagnóstico"
+                    : `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}`,
+              },
               { id: "improvements", label: `Mejoras${pendingSuggestions > 0 ? ` (${pendingSuggestions})` : ""}` },
               { id: "contract", label: "Contrato" },
               { id: "audit", label: "Auditoría" },

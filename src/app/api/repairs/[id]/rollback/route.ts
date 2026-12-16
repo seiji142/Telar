@@ -5,6 +5,7 @@ import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { reverifyFileFlows } from "@/lib/reverify";
 import { writeProjectFile } from "@/lib/project-writer";
+import { isUrlProject, URL_ONLY_DIAGNOSIS_MESSAGE } from "@/lib/project-mode";
 import { and, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,9 @@ export async function POST(
     }
 
     const [project] = await db.select().from(projects).where(eq(projects.id, run.projectId));
+    if (isUrlProject(project)) {
+      return NextResponse.json({ error: URL_ONLY_DIAGNOSIS_MESSAGE }, { status: 400 });
+    }
 
     // Restore exact beforeContent for every patched file: database and disk.
     // A patch that only leaves the database would keep running in the app.

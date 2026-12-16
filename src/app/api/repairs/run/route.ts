@@ -22,6 +22,7 @@ import {
 } from "@/lib/repair-sandbox";
 import { promotePatch } from "@/lib/repair-promote";
 import { failingChecks, repairStatusFor } from "@/lib/repair-status";
+import { isUrlProject, URL_ONLY_DIAGNOSIS_MESSAGE } from "@/lib/project-mode";
 import { recheckProbe, targetProbe } from "@/lib/discovery/recheck";
 import {
   auditEvidenceFrom,
@@ -71,6 +72,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Flujo no encontrado." }, { status: 404 });
     }
 
+    const [project] = await db.select().from(projects).where(eq(projects.id, flow.projectId));
+    if (!project) {
+      return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
+    }
+
+    if (isUrlProject(project)) {
+      return NextResponse.json({ error: URL_ONLY_DIAGNOSIS_MESSAGE }, { status: 400 });
+    }
+
     if (flow.status === "OK") {
       return NextResponse.json(
         {
@@ -79,11 +89,6 @@ export async function POST(request: Request) {
         },
         { status: 400 }
       );
-    }
-
-    const [project] = await db.select().from(projects).where(eq(projects.id, flow.projectId));
-    if (!project) {
-      return NextResponse.json({ error: "Proyecto no encontrado." }, { status: 404 });
     }
 
     // Two runs of the same project share one sandbox, and the second one resets

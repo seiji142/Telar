@@ -104,6 +104,33 @@ export function RepairAgentView({
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [activeRepairId, setActiveRepairId] = useState<number | null>(null);
 
+  if (project.mode === "url") {
+    return (
+      <div className="rounded-xl border border-[#1F2533] bg-[#11151D] p-6 space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShieldCheck className="h-5 w-5 text-emerald-400" />
+          <h2 className="text-sm font-semibold text-slate-100">Solo diagnóstico</h2>
+          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+            URL externa
+          </span>
+        </div>
+        <p className="max-w-2xl text-xs leading-relaxed text-slate-400">
+          Este proyecto audita URLs externas: Telar mide el sitio en Chromium y recomienda mejoras,
+          pero no ejecuta reparaciones ni escribe parches en disco.
+        </p>
+        <button
+          type="button"
+          onClick={onGoToImprovements}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-[#06140E] transition hover:bg-emerald-400"
+        >
+          <Lightbulb className="h-3.5 w-3.5" />
+          Abrir Mejoras IA
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  }
+
   const actionableFlows = flows.filter((f) => f.status !== "OK");
   const selectedFlow =
     actionableFlows.find((f) => f.id === targetFlowId) ?? actionableFlows[0] ?? null;
