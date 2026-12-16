@@ -196,7 +196,9 @@ candado real.
   la promoción sin re-compilar el proyecto real (D7). Quedan dos anotados como
   deuda: `writeProjectFile` no tiene el guard de symlink del sandbox (pre-existente,
   ahora en el camino de promoción) y `storage/worktrees/<id>` no se limpia al
-  borrar el proyecto (disco, no seguridad).
+  borrar el proyecto (disco, no seguridad). *(Ambas resueltas el 2026-12-14:
+  guard de symlink por ruta real en `project-writer.ts` y poda del worktree en
+  `DELETE /api/projects/[id]`.)*
 - **Que revisa `my-review`:** que el fallback sin git no mienta, que el promote
   no copie archivos fuera del proyecto, y que el veredicto de aislamiento no se
   renderice como éxito cuando es `none`.

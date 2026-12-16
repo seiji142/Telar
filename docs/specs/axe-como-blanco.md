@@ -47,6 +47,9 @@ fuente**.
 - **Excluye (explícito):** capturar más nodos que `nodes[0]` por violación;
   reparar reglas que no se cierran en el markup del elemento (por ejemplo
   `color-contrast`, que vive en una regla compartida); tocar el runner.
+  → *Resuelto después (2026-12-14):* `runAxe` emite una entrada por nodo (tope 5
+  por violación) y `axeTargets` resuelve selectores de clase por el texto del
+  archivo; `color-contrast` ya tiene archivo:línea y fragmento.
 
 ## 3. Módulos / piezas
 

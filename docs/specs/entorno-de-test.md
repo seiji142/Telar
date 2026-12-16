@@ -1,6 +1,6 @@
 ---
 titulo: Entorno de test único, con URL fija y catálogo de proyectos
-estado: borrador  # borrador | aprobado | implementado
+estado: implementado  # borrador | aprobado | implementado
 entradas:
   - El 2026-12-11 la URL de trabajo sirvió un build viejo del checkout principal (`next start` desde `...\telar`), mientras el cambio se medía en un worktree. Hubo que levantar otro puerto para probar el gate de compilación.
   - `scripts/qa-env.ps1` fija puertos (app 3110, demo 3200, fixtures 3314/3316/3319) y crea los proyectos de fixture por nombre, pero depende del checkout desde donde se corre.

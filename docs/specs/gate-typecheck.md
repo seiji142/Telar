@@ -179,7 +179,8 @@ disco ni se reporta como `verified`; el panel muestra el error de `tsc` que lo
 tumbo; un parche que compila se comporta igual que hoy. Lo confirma el humano
 en el chat antes del PR.
 
-Pendiente de confirmacion humana: la corrida de arriba es evidencia, no cierre.
+Pendiente de confirmación humana en la fecha de este spec; la feature quedó en
+`main` desde el PR #20 (la corrida de arriba es la evidencia).
 
 ## 8. Lecciones del fix (DESPUES de implementar, obligatorio)
 

@@ -157,7 +157,9 @@ desperdician:
   locales y no falla. *Descartado:* sumarlo con solo tener la clave — manda
   código de un cliente a un tercero sin que nadie lo haya decidido.
   *Pendiente:* el interruptor por proyecto del borrador necesita una columna
-  nueva, fuera del alcance de §2; hoy la decisión es de entorno.
+  nueva, fuera del alcance de §2; hoy la decisión es de entorno. *Resuelto el
+  2026-12-14:* columna `projects.allow_external_provider`, `PATCH
+  /api/projects/[id]` y toggle en el panel.
 - **D7 · Cuota diaria como límite de primera clase.** Gemini mide RPD y reinicia
   a medianoche del Pacífico; Groq también publica RPD. Un límite de ventana de
   60 s no alcanza para decidir si una corrida entra hoy. *Descartado:* seguir
@@ -262,3 +264,5 @@ pantalla en vez de FAILED.
     a mano con prefijos idénticos). No se reclama ahorro por caché.
   - **Pendiente:** el interruptor por proyecto (necesita columna), la corrida
     de los flujos de teclado (`teclado-tapado`) y el ok del humano en el panel.
+    *(El interruptor por proyecto se resolvió el 2026-12-14; el ok del humano
+    llegó con la prueba en el panel.)*
