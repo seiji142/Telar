@@ -4,6 +4,8 @@ import { projectFiles, projects, qaFlows } from "@/db/schema";
 import { patchFlowSchema } from "@/lib/flow-payload";
 import { verifyFlow } from "@/lib/flow-verifier";
 import { isFixtureProject } from "@/lib/mapper-engine";
+import { isUrlProject } from "@/lib/project-mode";
+import { resolveFlowBaseUrl } from "@/lib/route-url";
 import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
@@ -68,12 +70,14 @@ export async function PATCH(
       // "Guardar y verificar" has to mean the same thing as "Probar": a real
       // run in Chromium. The deterministic evaluator fabricates an OK for any
       // flow it has no rule for, which is worse than no answer.
+      const urlMode = isUrlProject(project);
       const result = await verifyFlow({
         flow: merged,
         files,
         projectId: existing.projectId,
-        baseUrl: project.baseUrl,
+        baseUrl: urlMode ? resolveFlowBaseUrl(merged.steps, project.baseUrl) : project.baseUrl,
         useFixtureRules: isFixtureProject(project.slug),
+        ...(urlMode ? { discoveryPolicy: "no-click" as const } : {}),
       });
 
       nextStatus = result.status;

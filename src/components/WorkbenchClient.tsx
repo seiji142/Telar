@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { ArchitectureAuditView } from "@/components/ArchitectureAuditView";
 import { ContractExplorerView } from "@/components/ContractExplorerView";
+import { EditUrlsModal } from "@/components/EditUrlsModal";
 import { ImprovementsView } from "@/components/ImprovementsView";
 import { MapperControlView } from "@/components/MapperControlView";
 import { ProjectModal } from "@/components/ProjectModal";
@@ -61,6 +62,7 @@ export function WorkbenchClient({
   const [mapLogs, setMapLogs] = useState<string[] | null>(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showEditUrls, setShowEditUrls] = useState(false);
   const [customGroqKey, setCustomGroqKey] = useState("");
   const [selectedModel, setSelectedModel] = useState<GroqModelId>("auto");
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "ai" | "err" } | null>(null);
@@ -328,6 +330,22 @@ export function WorkbenchClient({
     }
     await loadProject(detail.project.id, true);
     notify("Parche revertido y flujo re-evaluado deterministamente (0 tokens).", "ok");
+  };
+
+  // Edit an external URL project's targets without recreating it.
+  const handleUpdateUrls = async (urls: string[]) => {
+    const res = await fetch(`/api/projects/${detail.project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      notify(data.error || "No se pudieron actualizar las URLs.", "err");
+      return;
+    }
+    await loadProject(detail.project.id, false);
+    notify("URLs actualizadas y flujos EXT re-auditados (0 tokens IA).", "ok");
   };
 
   // Per-project switch for the external provider (Gemini). The machine opt-in
@@ -610,7 +628,11 @@ export function WorkbenchClient({
                         : "text-slate-500"
                     }`}
                   />
-                  <span>{tab.label}</span>
+                  <span>
+                    {tab.id === "repair" && detail.project.mode === "url"
+                      ? "Solo diagnóstico"
+                      : tab.label}
+                  </span>
                   {"badge" in tab && typeof tab.badge === "number" && tab.badge > 0 && (
                     <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 leading-none font-mono text-[10px] text-indigo-300 tabular-nums">
                       {tab.badge}
@@ -643,7 +665,13 @@ export function WorkbenchClient({
           {(
             [
               { id: "mapper", label: "Mapeador" },
-              { id: "repair", label: `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}` },
+              {
+                id: "repair",
+                label:
+                  detail.project.mode === "url"
+                    ? "Solo diagnóstico"
+                    : `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}`,
+              },
               { id: "improvements", label: `Mejoras${pendingSuggestions > 0 ? ` (${pendingSuggestions})` : ""}` },
               { id: "contract", label: "Contrato" },
               { id: "audit", label: "Auditoría" },
@@ -735,6 +763,7 @@ export function WorkbenchClient({
               setRepairFlowId(flowId);
               setActiveTab("repair");
             }}
+            onEditUrls={() => setShowEditUrls(true)}
             mapLogs={mapLogs}
             onDismissLogs={() => setMapLogs(null)}
             isMapping={isMapping}
@@ -803,6 +832,15 @@ export function WorkbenchClient({
         onClose={() => setShowNewProject(false)}
         onCreate={handleCreateProject}
       />
+      {showEditUrls && detail.project.mode === "url" && (
+        <EditUrlsModal
+          open
+          projectName={detail.project.name}
+          initialUrls={detail.project.urls}
+          onClose={() => setShowEditUrls(false)}
+          onSave={handleUpdateUrls}
+        />
+      )}
 
       {/* Crisp Subtle Bottom Toast */}
       {toast && (

@@ -65,19 +65,21 @@ cada `read_file` (el summary imprimía `totalLines`, bug corregido después de e
 Regla para el próximo: si un número no viene de `usage` o de un conteo de archivos, se dice
 "estimado" y no se suma con los medidos.
 
-## Pendiente, en orden de importancia
+## Pendiente, en orden de importancia (revisado 2026-12-16)
 
-1. **Calibrar el estimador.** `estimateTokens` usa 3,7 caracteres/token. Comparación con un
-   solo punto (turno 1: ~4.790 caracteres estimados vs 887 totales medidos) sugiere que
-   sobreestima ≥45%, pero **no es un factor calibrado**: el split por turno no se guardó.
-   Calibrar requiere registrar prompt/completion por turno.
-2. **Registrar uso por turno** (jsonb, sin migración): `promptTokens`/`completionTokens` en
-   cada `RepairToolCall`, más el rango leído. Sin esto, ninguna afirmación sobre costos es
-   verificable.
-3. **Ejercitar el scheduler** end-to-end y confirmar que el turno 4 sale por la 2ª cuenta.
-4. **Diagnóstico del overflow** — el bloqueador real, ver abajo.
-5. **Decisión de producto abierta**: acciones declaradas en flujos (clicks explícitos) vs
-   flujos pasivos. Y si la reparación corre sobre la carpeta real o una copia.
+1. **Calibrar el estimador** — *resuelto 2026-12-15 (commit `2d1fb14`)*: medido contra
+   `usage.prompt_tokens` real de `gpt-oss-20b` (request real del reparador: 3,46
+   chars/token); `src/lib/token-estimate.ts` centraliza `CHARS_PER_TOKEN = 3.4`.
+2. **Registrar uso por turno** — *resuelto*: `repair-agent.ts` guarda por turno
+   `estimatedPromptTokens`, `promptTokens`, `completionTokens`, `accountIndex`, `waitedMs`,
+   `attempts` y el rango leído (ver §Cambios posteriores).
+3. **Ejercitar el scheduler** — *resuelto*: `repair #18` (2026-11-28) usó cuenta 0 en los
+   turnos 1, 2, 3, 5 y 7, y cuenta 1 en los turnos 4, 6 y 8, con esperas preventivas.
+4. **Diagnóstico del overflow** — *resuelto*: `rootFile` corregido (ver §Diagnóstico de
+   `rootFile` corregido — 2026-11-28).
+5. **Decisión de producto abierta** — *resuelta*: interacciones declaradas + descubrimiento
+   automático (`odd/tasks/diseno-descubrimiento-interacciones.md`) y aislamiento en worktree
+   (`docs/specs/aislamiento-worktree.md`).
 
 ## El bloqueador real de la reparación
 

@@ -4,6 +4,8 @@ import type {
   QaFlowRecord,
 } from "@/db/schema";
 import { estimateTokens } from "@/lib/mapper-engine";
+import { isUrlProject } from "@/lib/project-mode";
+import { buildUrlAdvisorPrompt, buildUrlLocalSuggestions } from "@/lib/url-advisor";
 
 export type AdvisorScope = "both" | "ui_ux" | "code";
 
@@ -399,7 +401,10 @@ export async function generateImprovements(params: {
 }): Promise<AdvisorRunResult> {
   const { project, files, flows, scope, model, existingTitles } = params;
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
-  const compactPayload = buildCompactAdvisorPrompt(project, files, flows, scope);
+  const urlMode = isUrlProject(project);
+  const compactPayload = urlMode
+    ? buildUrlAdvisorPrompt(project, flows, scope)
+    : buildCompactAdvisorPrompt(project, files, flows, scope);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 16000);
 
   /**
@@ -422,6 +427,15 @@ export async function generateImprovements(params: {
     return kept;
   };
 
+  const buildLocal = (): GeneratedSuggestion[] =>
+    urlMode
+      ? buildUrlLocalSuggestions(flows, scope, existingTitles)
+      : keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
+
+  const systemPrompt = urlMode
+    ? 'Eres Capa 3B de Telar en modo diagnóstico de URL externa. Recibes SOLO hallazgos medidos (@axe-core/playwright por regla y selector, geometría móvil 375×812, overflow, consola/red y capturas). No hay archivos fuente ni carpeta: responde recomendaciones accionables sin parches. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 recomendaciones con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", route, sourceSignal}. Cada recomendación debe citar el hallazgo medido que la justifica; no devuelvas filePath, beforeSnippet ni afterSnippet. Todo en español claro y accionable.'
+    : 'Eres Capa 3B de Telar (Asesor Post-Verde de Mejoras en Código y UI/UX). Recibes un resumen compacto de @axe-core/playwright, métricas mobile 375×812 y fragmentos seleccionados. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 mejoras con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", filePath, route, sourceSignal, beforeSnippet, afterSnippet}. `beforeSnippet` debe ser una subcadena EXACTA y literal del fragmento del archivo que recibiste, copiada carácter por carácter (incluida la indentación); si no la tenés delante, no propongas esa mejora. Todo en español claro y accionable.';
+
   if (apiKey) {
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -438,8 +452,7 @@ export async function generateImprovements(params: {
           messages: [
             {
               role: "system",
-              content:
-                'Eres Capa 3B de Telar (Asesor Post-Verde de Mejoras en Código y UI/UX). Recibes un resumen compacto de @axe-core/playwright, métricas mobile 375×812 y fragmentos seleccionados. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 mejoras con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", filePath, route, sourceSignal, beforeSnippet, afterSnippet}. `beforeSnippet` debe ser una subcadena EXACTA y literal del fragmento del archivo que recibiste, copiada carácter por carácter (incluida la indentación); si no la tenés delante, no propongas esa mejora. Todo en español claro y accionable.',
+              content: systemPrompt,
             },
             {
               role: "user",
@@ -465,11 +478,13 @@ export async function generateImprovements(params: {
               impact: s.impact === "bajo" ? "bajo" : s.impact === "medio" ? "medio" : "alto",
               effort: s.effort === "moderado" ? "moderado" : "rápido",
               viewport: s.viewport === "mobile" || s.viewport === "desktop" ? s.viewport : "both",
-              filePath: String(s.filePath || files[0]?.filePath || "src/app/page.tsx"),
-              route: String(s.route || "/"),
-              sourceSignal: String(s.sourceSignal || "Groq Post-Verde Advisor"),
-              beforeSnippet: String(s.beforeSnippet || ""),
-              afterSnippet: String(s.afterSnippet || ""),
+              filePath: urlMode ? "" : String(s.filePath || files[0]?.filePath || "src/app/page.tsx"),
+              route: String(s.route || flows[0]?.route || "/"),
+              sourceSignal: String(
+                s.sourceSignal || (urlMode ? "Groq Advisor · URL externa" : "Groq Post-Verde Advisor")
+              ),
+              beforeSnippet: urlMode ? "" : String(s.beforeSnippet || ""),
+              afterSnippet: urlMode ? "" : String(s.afterSnippet || ""),
             }))
         : [];
 
@@ -481,7 +496,9 @@ export async function generateImprovements(params: {
       );
 
       if (list.length > 0) {
-        const applicable = keepApplicable(list);
+        // URL recommendations are measured advice, not patches: there is no
+        // source snippet that has to match a file (there are no files).
+        const applicable = urlMode ? list : keepApplicable(list);
         if (applicable.length > 0) {
           return {
             provider: "groq-api-live",
@@ -496,7 +513,7 @@ export async function generateImprovements(params: {
         }
       }
     } catch (err) {
-      const local = keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
+      const local = buildLocal();
       const pTok = 240 + estimateTokens(compactPayload);
       const cTok = Math.max(120, estimateTokens(JSON.stringify(local)));
       const tot = pTok + cTok;
@@ -514,7 +531,7 @@ export async function generateImprovements(params: {
     }
   }
 
-  const suggestions = keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
+  const suggestions = buildLocal();
   const promptTokens = 230 + Math.round(estimateTokens(compactPayload) * 0.72);
   const completionTokens = suggestions.length > 0 ? Math.max(180, estimateTokens(JSON.stringify(suggestions))) : 48;
   const totalTokens = promptTokens + completionTokens;

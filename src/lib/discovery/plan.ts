@@ -98,6 +98,11 @@ export interface PlanInput {
    */
   alreadyClicked?: string[];
   isMobile: boolean;
+  /**
+   * External URL projects allow hover/scroll/keyboard probes but never clicks:
+   * a click can mutate a third-party site or trigger a real action.
+   */
+  allowClicks?: boolean;
 }
 
 function probeId(kind: string, selector: string): string {
@@ -149,16 +154,18 @@ export function planProbes(input: PlanInput): PlannedProbe[] {
     });
   }
 
-  for (const selector of input.disclosures) {
-    if (planned.filter((probe) => probe.kind === "click").length >= DISCOVERY_LIMITS.clicks) break;
-    if (!clickable(selector)) continue;
-    take({ kind: "click", source: "disclosure", selector, value: "", dropFirst: false });
-  }
+  if (input.allowClicks !== false) {
+    for (const selector of input.disclosures) {
+      if (planned.filter((probe) => probe.kind === "click").length >= DISCOVERY_LIMITS.clicks) break;
+      if (!clickable(selector)) continue;
+      take({ kind: "click", source: "disclosure", selector, value: "", dropFirst: false });
+    }
 
-  for (const selector of input.residualButtons) {
-    if (planned.filter((probe) => probe.kind === "click").length >= DISCOVERY_LIMITS.clicks) break;
-    if (!clickable(selector)) continue;
-    take({ kind: "click", source: "residual-button", selector, value: "", dropFirst: false });
+    for (const selector of input.residualButtons) {
+      if (planned.filter((probe) => probe.kind === "click").length >= DISCOVERY_LIMITS.clicks) break;
+      if (!clickable(selector)) continue;
+      take({ kind: "click", source: "residual-button", selector, value: "", dropFirst: false });
+    }
   }
 
   if (input.documentScroll) {
