@@ -639,6 +639,17 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                         </button>
                       </div>
 
+                      {finding.evidence?.plainDescription && (
+                        <div className="mt-3 rounded-lg border border-sky-500/20 bg-sky-500/[0.04] px-3 py-2.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-sky-300/80">
+                            En simple
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                            {String(finding.evidence.plainDescription)}
+                          </p>
+                        </div>
+                      )}
+
                       {evidenceOpen && (
                         <div className="mt-3 space-y-2 rounded-lg border border-[#1F2A3B] bg-[#080C12] p-3 text-[11px] text-slate-300">
                           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">

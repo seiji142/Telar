@@ -5,6 +5,7 @@ import {
   projects,
   qaFlows,
   securityFindings,
+  securityKnowledge,
   securityPatchRuns,
   securityScans,
   type ProjectFileRecord,
@@ -20,6 +21,8 @@ import {
 import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
 import { flowGotoUrl } from "@/lib/route-url";
 import { newCriticalOrHigh, planFindingMerge, moduleOfKind, targetFindingResolved } from "@/lib/security/dedupe";
+import { withKnowledge } from "@/lib/security/knowledge";
+import { ensureSecurityKnowledgeSeeded } from "@/db/seed";
 import { applySecurityPatchToDisk, proposeSecurityPatch } from "@/lib/security/patch-pipeline";
 import { runSecurityScan, type SecurityScanResult } from "@/lib/security/scan";
 import { defaultWorktreesRoot, sandboxPathFor } from "@/lib/repair-sandbox";
@@ -237,6 +240,18 @@ export function xssRoutesFromFlows(flows: Pick<QaFlowRecord, "route" | "steps">[
   return routes;
 }
 
+async function loadSecurityKnowledgeMap(): Promise<Map<string, string>> {
+  await ensureSecurityKnowledgeSeeded();
+  const rows = await db
+    .select({
+      key: securityKnowledge.key,
+      plainDescription: securityKnowledge.plainDescription,
+    })
+    .from(securityKnowledge)
+    .where(eq(securityKnowledge.isActive, true));
+  return new Map(rows.map((row) => [row.key, row.plainDescription]));
+}
+
 export async function executeAndPersistScan(input: {
   project: ProjectRecord;
   files: ProjectFileRecord[];
@@ -250,7 +265,7 @@ export async function executeAndPersistScan(input: {
   resolved: number;
   findings: SecurityFindingRecord[];
 }> {
-  const result = await runSecurityScan({
+  const rawResult = await runSecurityScan({
     project: input.project,
     files: input.files,
     routes: xssRoutesFromFlows(input.flows),
@@ -263,6 +278,11 @@ export async function executeAndPersistScan(input: {
       requestTimeoutMs: SECURITY_DEFAULT_LIMITS.requestTimeoutMs,
     },
   });
+  const knowledge = await loadSecurityKnowledgeMap();
+  const result: SecurityScanResult = {
+    ...rawResult,
+    findings: withKnowledge(rawResult.findings, knowledge),
+  };
   const persisted = await persistSecurityScanResult({ projectId: input.project.id, result });
   return { result, ...persisted };
 }
@@ -462,7 +482,7 @@ export async function applyPatchRun(input: {
         .limit(1),
     ]);
     const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
-    const scanResult = await runSecurityScan({
+    const rawScanResult = await runSecurityScan({
       project,
       files: freshFiles,
       routes: xssRoutesFromFlows(flows),
@@ -470,6 +490,11 @@ export async function applyPatchRun(input: {
       authorized: true,
       captureDir: path.join(findingsDirectory(project.id), "security"),
     });
+    const knowledge = await loadSecurityKnowledgeMap();
+    const scanResult: SecurityScanResult = {
+      ...rawScanResult,
+      findings: withKnowledge(rawScanResult.findings, knowledge),
+    };
     const targetModule = moduleOfKind(finding.kind);
     const moduleStatus = targetModule ? scanResult.summary.moduleStatus[targetModule] ?? "skipped" : "skipped";
     const targetResolved = moduleStatus === "ok" && targetFindingResolved(finding.findingKey, scanResult.findings);

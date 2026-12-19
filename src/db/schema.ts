@@ -448,6 +448,8 @@ export interface SecurityEvidence {
   blocked?: string[];
   scannedAt?: string;
   durationMs?: number;
+  knowledgeKey?: string;
+  plainDescription?: string;
   [key: string]: unknown;
 }
 
@@ -651,6 +653,17 @@ export const auditTasks = pgTable("audit_tasks", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const securityKnowledge = pgTable("security_knowledge", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  kind: text("kind").notNull().default("general"),
+  label: text("label").notNull(),
+  plainDescription: text("plain_description").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const securityScans = pgTable("security_scans", {
   id: serial("id").primaryKey(),
   projectId: integer("project_id")
@@ -724,3 +737,4 @@ export type AuditTaskRecord = typeof auditTasks.$inferSelect;
 export type SecurityScanRecord = typeof securityScans.$inferSelect;
 export type SecurityFindingRecord = typeof securityFindings.$inferSelect;
 export type SecurityPatchRunRecord = typeof securityPatchRuns.$inferSelect;
+export type SecurityKnowledgeRecord = typeof securityKnowledge.$inferSelect;

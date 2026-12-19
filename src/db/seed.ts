@@ -6,9 +6,11 @@ import {
   projects,
   qaFlows,
   repairRuns,
+  securityKnowledge,
   type FlowStep,
   type ProjectFileRecord,
 } from "@/db/schema";
+import { DEFAULT_SECURITY_KNOWLEDGE } from "@/lib/security/knowledge";
 import { buildVisualEvidence } from "@/lib/mapper-engine";
 import { DEFAULT_AUDIT_TASKS } from "@/lib/architecture-audit";
 import {
@@ -799,4 +801,31 @@ async function runSeed(): Promise<void> {
       }))
     );
   }
+
+  await ensureSecurityKnowledgeSeeded();
+}
+
+/**
+ * Seeds only the missing catalog entries. Existing rows are never overwritten:
+ * the table is the source of truth so descriptions can be edited or added
+ * without redeploying the scanner.
+ */
+export async function ensureSecurityKnowledgeSeeded(): Promise<void> {
+  const existing = await db
+    .select({ key: securityKnowledge.key })
+    .from(securityKnowledge);
+  const existingKeys = new Set(existing.map((row) => row.key));
+  const missing = DEFAULT_SECURITY_KNOWLEDGE.filter((entry) => !existingKeys.has(entry.key));
+  if (missing.length === 0) return;
+  await db
+    .insert(securityKnowledge)
+    .values(
+      missing.map((entry) => ({
+        key: entry.key,
+        kind: entry.kind,
+        label: entry.label,
+        plainDescription: entry.plainDescription,
+      }))
+    )
+    .onConflictDoNothing({ target: securityKnowledge.key });
 }
