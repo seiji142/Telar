@@ -265,11 +265,21 @@ export function WorkbenchClient({
       return;
     }
     await loadProject(detail.project.id, true);
+    const skipped = Number(data.skippedDuplicates ?? 0);
     if (data.count === 0) {
-      notify("Ya tienes todas las mejoras sugeridas para los archivos actuales.", "ok");
+      notify(
+        detail.project.mode === "url"
+          ? `No hay hallazgos nuevos: se conservan las recomendaciones existentes${
+              skipped > 0 ? ` (${skipped} ya cubiertos)` : ""
+            }.`
+          : "Ya tienes todas las mejoras sugeridas para los archivos actuales.",
+        "ok"
+      );
     } else {
       notify(
-        `${data.count} mejoras generadas (Código + UI/UX) · ${data.totalTokens.toLocaleString("es-ES")} tok (${data.savingsPercent}% ahorro)`,
+        `${data.count} mejoras generadas (Código + UI/UX) · ${data.totalTokens.toLocaleString("es-ES")} tok (${data.savingsPercent}% ahorro)${
+          skipped > 0 ? ` · ${skipped} duplicados omitidos` : ""
+        }`,
         "ai"
       );
     }

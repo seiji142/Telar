@@ -64,6 +64,7 @@ export async function POST(
       model: advisorModel(parsed.data.model),
       groqApiKey: parsed.data.groqApiKey,
       existingTitles,
+      existingSuggestions: existing,
     });
 
     const created = [];
@@ -103,6 +104,7 @@ export async function POST(
     return NextResponse.json({
       created,
       count: created.length,
+      skippedDuplicates: result.skippedDuplicates ?? 0,
       provider: result.provider,
       model: result.model,
       promptTokens: result.promptTokens,

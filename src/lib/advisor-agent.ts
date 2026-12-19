@@ -1,11 +1,18 @@
 import type {
+  ImprovementSuggestionRecord,
   ProjectFileRecord,
   ProjectRecord,
   QaFlowRecord,
 } from "@/db/schema";
 import { estimateTokens } from "@/lib/mapper-engine";
+import { collectCoveredFindingKeys, isFindingCovered } from "@/lib/improvement-dedupe";
 import { isUrlProject } from "@/lib/project-mode";
-import { buildUrlAdvisorPrompt, buildUrlLocalSuggestions } from "@/lib/url-advisor";
+import {
+  buildUrlAdvisorPrompt,
+  buildUrlLocalSuggestions,
+  collectUrlFindings,
+  hasUncoveredUrlFindings,
+} from "@/lib/url-advisor";
 
 export type AdvisorScope = "both" | "ui_ux" | "code";
 
@@ -32,6 +39,7 @@ export interface AdvisorRunResult {
   baselineRepoTokens: number;
   savingsPercent: number;
   suggestions: GeneratedSuggestion[];
+  skippedDuplicates?: number;
   fallbackNote?: string;
 }
 
@@ -398,14 +406,45 @@ export async function generateImprovements(params: {
   model: string;
   groqApiKey?: string;
   existingTitles: Set<string>;
+  existingSuggestions?: ImprovementSuggestionRecord[];
 }): Promise<AdvisorRunResult> {
   const { project, files, flows, scope, model, existingTitles } = params;
   const apiKey = (params.groqApiKey || process.env.GROQ_API_KEY || "").trim();
   const urlMode = isUrlProject(project);
+  const urlCatalog = urlMode ? collectUrlFindings(flows) : [];
+  const coveredKeys = urlMode
+    ? collectCoveredFindingKeys(params.existingSuggestions ?? [], flows)
+    : new Set<string>();
+  const scopeCatalog = urlCatalog.filter(
+    (finding) => scope === "both" || finding.category === scope
+  );
+  const coveredInCatalog = scopeCatalog.filter((finding) =>
+    isFindingCovered(finding.key, coveredKeys)
+  ).length;
+  const hasNewFindings = urlMode
+    ? hasUncoveredUrlFindings(flows, coveredKeys, scope)
+    : false;
   const compactPayload = urlMode
-    ? buildUrlAdvisorPrompt(project, flows, scope)
+    ? buildUrlAdvisorPrompt(project, flows, scope, coveredKeys)
     : buildCompactAdvisorPrompt(project, files, flows, scope);
   const baselineRepoTokens = Math.max(project.totalRepoTokens, 16000);
+
+  // Every measured URL finding is already covered (pending, dismissed or
+  // applied): no model call and 0 tokens are needed to keep the old batch.
+  if (urlMode && !hasNewFindings) {
+    return {
+      provider: "groq-advisor-local",
+      model,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      baselineRepoTokens,
+      savingsPercent: 0,
+      suggestions: [],
+      skippedDuplicates: coveredInCatalog,
+      fallbackNote: "Sin hallazgos nuevos: se conservan las recomendaciones existentes.",
+    };
+  }
 
   /**
    * A suggestion is only actionable if its `before` block exists verbatim in the
@@ -429,11 +468,11 @@ export async function generateImprovements(params: {
 
   const buildLocal = (): GeneratedSuggestion[] =>
     urlMode
-      ? buildUrlLocalSuggestions(flows, scope, existingTitles)
+      ? buildUrlLocalSuggestions(flows, scope, existingTitles, coveredKeys)
       : keepApplicable(buildLocalSuggestions(project, files, scope, existingTitles));
 
   const systemPrompt = urlMode
-    ? 'Eres Capa 3B de Telar en modo diagnóstico de URL externa. Recibes SOLO hallazgos medidos (@axe-core/playwright por regla y selector, geometría móvil 375×812, overflow, consola/red y capturas). No hay archivos fuente ni carpeta: responde recomendaciones accionables sin parches. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 recomendaciones con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", route, sourceSignal}. Cada recomendación debe citar el hallazgo medido que la justifica; no devuelvas filePath, beforeSnippet ni afterSnippet. Todo en español claro y accionable.'
+    ? 'Eres Capa 3B de Telar en modo diagnóstico de URL externa. Recibes hallazgos medidos (@axe-core/playwright por regla y selector, geometría móvil 375×812, overflow, consola/red y capturas) y un catalogoHallazgos con ref (F1, F2...), ruta y cubierto. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 recomendaciones accionables, cada una ligada a UN hallazgo con cubierto:false mediante findingRef (copia exacta del ref del catálogo). Campos: {findingRef, category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both"}. No recomiendes hallazgos cubierto:true ni repitas findingRef. No devuelvas filePath, route, label, beforeSnippet ni afterSnippet: Telar deriva la señal y la URL desde el catálogo. Todo en español claro y accionable.'
     : 'Eres Capa 3B de Telar (Asesor Post-Verde de Mejoras en Código y UI/UX). Recibes un resumen compacto de @axe-core/playwright, métricas mobile 375×812 y fragmentos seleccionados. Responde SOLO JSON válido con clave "suggestions": array de 2 a 4 mejoras con campos {category:"code"|"ui_ux", title, rationale, impact:"alto"|"medio"|"bajo", effort:"rápido"|"moderado", viewport:"desktop"|"mobile"|"both", filePath, route, sourceSignal, beforeSnippet, afterSnippet}. `beforeSnippet` debe ser una subcadena EXACTA y literal del fragmento del archivo que recibiste, copiada carácter por carácter (incluida la indentación); si no la tenés delante, no propongas esa mejora. Todo en español claro y accionable.';
 
   if (apiKey) {
@@ -467,26 +506,64 @@ export async function generateImprovements(params: {
       const data = await res.json();
       const rawContent = data?.choices?.[0]?.message?.content || "{}";
       const parsed = JSON.parse(rawContent);
-      const list: GeneratedSuggestion[] = Array.isArray(parsed.suggestions)
-        ? parsed.suggestions
-            .slice(0, 4)
-            .filter((s: Record<string, unknown>) => s?.title && s?.rationale && !existingTitles.has(String(s.title)))
-            .map((s: Record<string, unknown>) => ({
+      const findingsByRef = new Map(
+        urlCatalog.map((finding, index) => [`F${index + 1}`, finding])
+      );
+      const usedFindingKeys = new Set<string>();
+      const list: GeneratedSuggestion[] = [];
+      let modelSkipped = 0;
+      if (Array.isArray(parsed.suggestions)) {
+        for (const s of parsed.suggestions.slice(0, 8) as Record<string, unknown>[]) {
+          if (list.length >= 4) break;
+          if (!s?.title || !s?.rationale) continue;
+          const title = String(s.title).slice(0, 140);
+          if (existingTitles.has(title)) {
+            modelSkipped += 1;
+            continue;
+          }
+          if (urlMode) {
+            const finding = findingsByRef.get(String(s.findingRef ?? ""));
+            if (
+              !finding ||
+              isFindingCovered(finding.key, coveredKeys) ||
+              usedFindingKeys.has(finding.key)
+            ) {
+              modelSkipped += 1;
+              continue;
+            }
+            usedFindingKeys.add(finding.key);
+            list.push({
               category: s.category === "code" ? "code" : "ui_ux",
-              title: String(s.title).slice(0, 140),
+              title,
               rationale: String(s.rationale).slice(0, 500),
               impact: s.impact === "bajo" ? "bajo" : s.impact === "medio" ? "medio" : "alto",
               effort: s.effort === "moderado" ? "moderado" : "rápido",
-              viewport: s.viewport === "mobile" || s.viewport === "desktop" ? s.viewport : "both",
-              filePath: urlMode ? "" : String(s.filePath || files[0]?.filePath || "src/app/page.tsx"),
+              viewport:
+                s.viewport === "mobile" || s.viewport === "desktop" ? s.viewport : "both",
+              filePath: "",
+              route: finding.url,
+              sourceSignal: finding.sourceSignal,
+              beforeSnippet: "",
+              afterSnippet: "",
+            });
+          } else {
+            list.push({
+              category: s.category === "code" ? "code" : "ui_ux",
+              title,
+              rationale: String(s.rationale).slice(0, 500),
+              impact: s.impact === "bajo" ? "bajo" : s.impact === "medio" ? "medio" : "alto",
+              effort: s.effort === "moderado" ? "moderado" : "rápido",
+              viewport:
+                s.viewport === "mobile" || s.viewport === "desktop" ? s.viewport : "both",
+              filePath: String(s.filePath || files[0]?.filePath || "src/app/page.tsx"),
               route: String(s.route || flows[0]?.route || "/"),
-              sourceSignal: String(
-                s.sourceSignal || (urlMode ? "Groq Advisor · URL externa" : "Groq Post-Verde Advisor")
-              ),
-              beforeSnippet: urlMode ? "" : String(s.beforeSnippet || ""),
-              afterSnippet: urlMode ? "" : String(s.afterSnippet || ""),
-            }))
-        : [];
+              sourceSignal: String(s.sourceSignal || "Groq Post-Verde Advisor"),
+              beforeSnippet: String(s.beforeSnippet || ""),
+              afterSnippet: String(s.afterSnippet || ""),
+            });
+          }
+        }
+      }
 
       const promptTokens = Number(data?.usage?.prompt_tokens ?? estimateTokens(compactPayload) + 260);
       const completionTokens = Number(data?.usage?.completion_tokens ?? 380);
@@ -509,6 +586,7 @@ export async function generateImprovements(params: {
             baselineRepoTokens,
             savingsPercent,
             suggestions: applicable,
+            skippedDuplicates: urlMode ? coveredInCatalog + modelSkipped : 0,
           };
         }
       }
@@ -526,6 +604,7 @@ export async function generateImprovements(params: {
         baselineRepoTokens,
         savingsPercent: Number((((baselineRepoTokens - tot) / baselineRepoTokens) * 100).toFixed(1)),
         suggestions: local,
+        skippedDuplicates: urlMode ? coveredInCatalog : 0,
         fallbackNote: `Groq live fallback (${err instanceof Error ? err.message : "error"}); análisis generado con asesor local.`,
       };
     }
@@ -548,5 +627,6 @@ export async function generateImprovements(params: {
     baselineRepoTokens,
     savingsPercent,
     suggestions,
+    skippedDuplicates: urlMode ? coveredInCatalog : 0,
   };
 }
