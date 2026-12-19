@@ -90,12 +90,12 @@ Mockup de referencia: `storage/qa-screens/security-mockup.png` (HTML en `storage
 
 | ID | Specs | Ruta | Estado |
 |----|-------|------|--------|
-| T1 | S1, S2 | inline | pendiente — spec SDD + FICHA; helpers de scope loopback/autorización/límites; tablas nuevas en `schema.ts`; endpoints base y guards por modo |
-| T2 | S3, S5 | inline | pendiente — scanner SAST (secretos/patrones + enmascarado) y pasivo (headers/cookies/CORS/mixed content); persistencia + dedupe por clave; tests unitarios |
-| T3 | S4, S5 | inline | pendiente — probe XSS reflejado en GET/forms GET con corpus benigno, Playwright bloqueando no-loopback, evidencia y archivo:línea best-effort; fixtures vulnerable/sano; tests |
-| T4 | S1, S6 | inline | pendiente — pipeline Proponer parche (worktree + tsc + prompt seguridad enmascarado + fallback local); preview de diff; Aplicar con promoción/verificación/rollback; persistencia patch runs; tests |
-| T5 | S1, S6 | inline | pendiente — UI pestaña Seguridad (banner guardrails, scope, filtros, hallazgos, evidencia, acciones) + diff de parche; verificación Playwright desktop/mobile |
-| T6 | S5, S6, S7 | inline | pendiente — integración/regresión: suite completa, build, prueba real en fixtures vulnerable/sano con Chromium, flujos carpeta y URL intactos; changelog/replan al mergear |
+| T1 | S1, S2 | inline | hecho — spec SDD + FICHA; `scope.ts` (loopback, DNS resuelto, auth, límites, lock); tablas nuevas en `schema.ts`; endpoints base y guards por modo |
+| T2 | S3, S5 | inline | hecho — SAST con reglas versionadas y enmascarado; pasivo headers/cookies/CORS/mixed content; persistencia + dedupe por clave estable en `dedupe.ts`/`service.ts`; tests unitarios |
+| T3 | S4, S5 | inline | hecho — probe XSS reflejado en GET/forms GET con corpus benigno, Playwright bloqueando no-loopback, evidencia y archivo:línea best-effort; fixtures vulnerable/sano; tests |
+| T4 | S1, S6 | inline | hecho — pipeline Proponer parche (worktree + tsc + prompt enmascarado + fallback local); Aplicar con promoción/verificación/rollback; persistencia patch runs; tests |
+| T5 | S1, S6 | inline | hecho — UI pestaña Seguridad (banner, scope, filtros, hallazgos, evidencia, acciones) + diff de parche; verificación Playwright desktop/mobile |
+| T6 | S5, S6, S7 | inline | hecho — suite completa, build, prueba real en fixtures vulnerable/sano con Chromium, flujos carpeta y URL intactos; pendiente changelog/replan al mergear |
 
 ## Fuera de alcance / próximas fases
 
@@ -116,3 +116,4 @@ Mockup de referencia: `storage/qa-screens/security-mockup.png` (HTML en `storage
 - **L1** (humano, 2026-12-19): "lo que si se puede hacer localmente (proyectos locales) es algo de esto" (refiriéndose a pruebas activas que no se harían contra sitios públicos).
 - **L2** (humano, 2026-12-19): mockup pedido y revisado (`storage/qa-screens/security-mockup.png`); luego confirmó: "Proponer parche entra en el primer slice / también con el primer probe DAST de XSS reflejado / aun no implementes. lo vamos a dejar escrito el plan y en una sesion limpia lo implementamos."
 - **L3** (decisión de flujo): este archivo es sólo el plan; la próxima sesión limpia escribe `docs/specs/seguridad-local.md` + FICHA (SDD) y recién después implementa T1–T6.
+- **L4** (implementación 2026-12-19): spec `docs/specs/seguridad-local.md` + FICHA cerradas; T1–T6 implementadas en `develop`; 390 tests (389 pass / 1 skip), typecheck/lint/build en verde; verificación real en `:3110` con fixtures vulnerable/sano, API y UI desktop/mobile; auditoría rol 3 APRUEBA sin bloqueantes; pendiente OK humano y changelog/replan al mergear (sin PR ni push).

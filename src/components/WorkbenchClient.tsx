@@ -20,6 +20,7 @@ import { ImprovementsView } from "@/components/ImprovementsView";
 import { MapperControlView } from "@/components/MapperControlView";
 import { ProjectModal } from "@/components/ProjectModal";
 import { RepairAgentView } from "@/components/RepairAgentView";
+import { SecurityView } from "@/components/SecurityView";
 import { TramaLogo } from "@/components/StatusPill";
 import type {
   ActiveTab,
@@ -65,6 +66,7 @@ export function WorkbenchClient({
   const [showEditUrls, setShowEditUrls] = useState(false);
   const [customGroqKey, setCustomGroqKey] = useState("");
   const [selectedModel, setSelectedModel] = useState<GroqModelId>("auto");
+  const [securityPending, setSecurityPending] = useState(0);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "ai" | "err" } | null>(null);
 
   const notify = useCallback((text: string, tone: "ok" | "ai" | "err" = "ok") => {
@@ -112,6 +114,26 @@ export function WorkbenchClient({
     },
     [notify, refreshProjectsList]
   );
+
+  // Keep the security tab badge fresh before the tab is opened. URL projects
+  // never expose security endpoints, so they simply skip this fetch.
+  useEffect(() => {
+    if (detail.project.mode !== "folder") return;
+    let cancelled = false;
+    fetch(`/api/projects/${detail.project.id}/security`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const pending = Array.isArray(data.findings)
+          ? data.findings.filter((finding: { status?: string }) => finding.status === "pending").length
+          : 0;
+        setSecurityPending(pending);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [detail.project.id, detail.project.mode]);
 
   // `?project=<id>` lets a scripted environment open the right project. It only
   // changes the initial selection: everything else in the workbench stays as is.
@@ -510,6 +532,19 @@ export function WorkbenchClient({
         ).toFixed(1)}%`
       : "0 tok bugs";
 
+  const navTabs = [
+    { id: "mapper" as const, label: "Mapeador", icon: Workflow, badge: undefined as number | undefined },
+    { id: "repair" as const, label: "Reparador", icon: Sparkles, badge: pendingCount },
+    { id: "improvements" as const, label: "Mejoras IA", icon: Lightbulb, badge: pendingSuggestions },
+    ...(detail.project.mode === "folder"
+      ? [{ id: "security" as const, label: "Seguridad", icon: ShieldCheck, badge: securityPending }]
+      : []),
+    { id: "contract" as const, label: "Contrato", icon: FileJson, badge: undefined as number | undefined },
+    { id: "audit" as const, label: "Auditoría", icon: GitBranch, badge: undefined as number | undefined },
+  ];
+  const currentTab: ActiveTab =
+    activeTab === "security" && detail.project.mode !== "folder" ? "mapper" : activeTab;
+
   return (
     <div className="min-h-screen bg-[#0B0D11] text-[#EDF1F7]">
       {/* Fixed Minimalist Top Header */}
@@ -606,19 +641,11 @@ export function WorkbenchClient({
             </div>
           </div>
 
-          {/* Primary 4-Tab Navigation (Desktop) */}
+          {/* Primary Navigation (Desktop) */}
           <nav className="hidden md:flex items-center gap-1" aria-label="Secciones principales">
-            {(
-              [
-                { id: "mapper", label: "Mapeador", icon: Workflow },
-                { id: "repair", label: "Reparador", icon: Sparkles, badge: pendingCount },
-                { id: "improvements", label: "Mejoras IA", icon: Lightbulb, badge: pendingSuggestions },
-                { id: "contract", label: "Contrato", icon: FileJson },
-                { id: "audit", label: "Auditoría", icon: GitBranch },
-              ] as const
-            ).map((tab) => {
+            {navTabs.map((tab) => {
               const Icon = tab.icon;
-              const active = activeTab === tab.id;
+              const active = currentTab === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -634,7 +661,9 @@ export function WorkbenchClient({
                       active
                         ? tab.id === "repair"
                           ? "text-indigo-400"
-                          : "text-emerald-400"
+                          : tab.id === "security"
+                            ? "text-red-400"
+                            : "text-emerald-400"
                         : "text-slate-500"
                     }`}
                   />
@@ -643,8 +672,14 @@ export function WorkbenchClient({
                       ? "Solo diagnóstico"
                       : tab.label}
                   </span>
-                  {"badge" in tab && typeof tab.badge === "number" && tab.badge > 0 && (
-                    <span className="rounded-full bg-indigo-500/20 px-1.5 py-0.5 leading-none font-mono text-[10px] text-indigo-300 tabular-nums">
+                  {typeof tab.badge === "number" && tab.badge > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 leading-none font-mono text-[10px] tabular-nums ${
+                        tab.id === "security"
+                          ? "bg-red-500/20 text-red-300"
+                          : "bg-indigo-500/20 text-indigo-300"
+                      }`}
+                    >
                       {tab.badge}
                     </span>
                   )}
@@ -656,7 +691,7 @@ export function WorkbenchClient({
           {/* Single Crisp Primary Action: Mapear (0 tokens) */}
           <button
             onClick={() => {
-              if (activeTab === "audit") setActiveTab("mapper");
+              if (currentTab === "audit") setActiveTab("mapper");
               handleRunMapper();
             }}
             disabled={isMapping}
@@ -672,26 +707,27 @@ export function WorkbenchClient({
 
         {/* Mobile Tab Strip */}
         <div className="flex md:hidden items-center gap-1 overflow-x-auto border-t border-[#181E2B] px-4 py-1.5">
-          {(
-            [
-              { id: "mapper", label: "Mapeador" },
-              {
-                id: "repair",
-                label:
-                  detail.project.mode === "url"
-                    ? "Solo diagnóstico"
-                    : `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}`,
-              },
-              { id: "improvements", label: `Mejoras${pendingSuggestions > 0 ? ` (${pendingSuggestions})` : ""}` },
-              { id: "contract", label: "Contrato" },
-              { id: "audit", label: "Auditoría" },
-            ] as const
-          ).map((t) => (
+          {[
+            { id: "mapper" as const, label: "Mapeador" },
+            {
+              id: "repair" as const,
+              label:
+                detail.project.mode === "url"
+                  ? "Solo diagnóstico"
+                  : `Reparador${pendingCount > 0 ? ` (${pendingCount})` : ""}`,
+            },
+            { id: "improvements" as const, label: `Mejoras${pendingSuggestions > 0 ? ` (${pendingSuggestions})` : ""}` },
+            ...(detail.project.mode === "folder"
+              ? [{ id: "security" as const, label: `Seguridad${securityPending > 0 ? ` (${securityPending})` : ""}` }]
+              : []),
+            { id: "contract" as const, label: "Contrato" },
+            { id: "audit" as const, label: "Auditoría" },
+          ].map((t) => (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
               className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium ${
-                activeTab === t.id ? "bg-[#1A2130] text-slate-100" : "text-slate-400"
+                currentTab === t.id ? "bg-[#1A2130] text-slate-100" : "text-slate-400"
               }`}
             >
               {t.label}
@@ -702,8 +738,8 @@ export function WorkbenchClient({
 
       {/* Main Centered Studio Container */}
       <main className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 space-y-5">
-        {/* Subtle Single-line Project Status Ribbon (hidden on Audit tab for pure focus) */}
-        {activeTab !== "audit" && (
+        {/* Subtle Single-line Project Status Ribbon (hidden on Audit/Security tabs for pure focus) */}
+        {currentTab !== "audit" && currentTab !== "security" && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-[#1D2331] bg-[#10141C] px-4 py-3">
               <div className="text-[11px] text-slate-500">Estado de flujos</div>
@@ -758,7 +794,7 @@ export function WorkbenchClient({
         )}
 
         {/* Active View Surface */}
-        {activeTab === "mapper" && (
+        {currentTab === "mapper" && (
           <MapperControlView
             project={detail.project}
             flows={detail.flows}
@@ -780,7 +816,7 @@ export function WorkbenchClient({
           />
         )}
 
-        {activeTab === "repair" && (
+        {currentTab === "repair" && (
           <RepairAgentView
             project={detail.project}
             flows={detail.flows}
@@ -803,7 +839,7 @@ export function WorkbenchClient({
           />
         )}
 
-        {activeTab === "improvements" && (
+        {currentTab === "improvements" && (
           <ImprovementsView
             project={detail.project}
             flows={detail.flows}
@@ -816,7 +852,16 @@ export function WorkbenchClient({
           />
         )}
 
-        {activeTab === "contract" && (
+        {currentTab === "security" && detail.project.mode === "folder" && (
+          <SecurityView
+            key={detail.project.id}
+            project={detail.project}
+            notify={notify}
+            onPendingChange={setSecurityPending}
+          />
+        )}
+
+        {currentTab === "contract" && (
           <ContractExplorerView
             project={detail.project}
             files={detail.files}
@@ -826,7 +871,7 @@ export function WorkbenchClient({
           />
         )}
 
-        {activeTab === "audit" && (
+        {currentTab === "audit" && (
           <ArchitectureAuditView
             audit={audit}
             onToggleTask={handleToggleAuditTask}

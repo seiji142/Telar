@@ -1,6 +1,6 @@
 ---
 titulo: Seguridad local primer slice (SAST + pasivo + XSS reflejado + proponer/aplicar parche)
-estado: borrador
+estado: implementado
 entradas:
   - Plan `odd/tasks/seguridad-local-primer-slice.md` (commit 84dbfa5 en develop)
   - Mockup `storage/qa-screens/security-mockup.png` y `security-mockup.html`
@@ -255,7 +255,9 @@ listadas explícitamente en §2 como fuera de alcance.
     projects cascade, status proposed|applied|failed|reverted, provider, model,
     gate jsonb, patches jsonb, diff text, tokens jsonb, summary text,
     created_at, updated_at)`.
-  Claves estables: `sast:<rule>:<filePath>:<line>`,
+  Claves estables: `sast:<rule>:<filePath>:<hash-de-línea-normalizada>`
+  (la línea normalizada enmascara secretos; no incluye el número de línea para
+  que un parche que inserta líneas no parezca un hallazgo nuevo),
   `passive:<control>:<detalle>`, `xss:<method>:<route>:<param>`. En re-escaneo:
   clave nueva → insert `pending`; existente `pending` → actualiza evidencia/
   metadatos sin cambiar estado; existente `dismissed`/`resolved`/`patched` →
@@ -378,9 +380,55 @@ devuelven 400.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- Fix aplicado **[GENERAL]**: la identidad de un hallazgo SAST no puede
+  incluir el número de línea: un parche que inserta líneas (por ejemplo, un
+  helper de escape) mueve los hallazgos siguientes y los convierte en
+  "críticos/altos nuevos" falsos, haciendo que **Aplicar** revierta un parche
+  válido. Se normaliza la línea con secretos enmascarados y se hashea; un
+  desplazamiento de líneas conserva la clave. Qué sección cambia: §5 D7
+  (`sast:<rule>:<filePath>:<hash-de-línea-normalizada>`). Test anti-regresión:
+  `tests/security-sast.test.ts` ("finding identity survives a line shift").
+- Fix aplicado **[LOCAL]**: el parche de secreto debe reemplazar el literal
+  entre comillas completo, no solo el token interior; si no, dejaba
+  `"process.env.KEY"` como string inerte y el secreto seguía en disco sin
+  usarse la variable de entorno. Qué sección cambia: §5 D8. Test
+  anti-regresión: `tests/security-patch.test.ts` (assert
+  `export const STRIPE_KEY = process.env.STRIPE_KEY;`).
+- Fix aplicado **[GENERAL]**: validar el host *resuelto* y no solo el literal;
+  una entrada de hosts para `localhost` podía resolver fuera de loopback y
+  convertir el escáner en SSRF. `checkLoopbackResolution` consulta DNS antes
+  de escanear (literal `127.0.0.1`/`::1` no requiere DNS) y se repite en cada
+  redirect pasivo, candidato XSS, request interceptado por Playwright y
+  WebSocket (`routeWebSocket`). Qué sección cambia: §5 D2. Test anti-regresión:
+  `tests/security-scope.test.ts` ("resolved host validation blocks a localhost
+  hijacked outside loopback", "WebSocket subresources are validated...").
+- Fix aplicado **[LOCAL]**: toda falla posterior a la promoción en **Aplicar**
+  (actualización de índice, re-escaneo, verificación de flujos, persistencia)
+  revierte el archivo, el hallazgo y el run; un error no puede dejar bytes
+  parcheados con el run todavía `proposed`. Qué sección cambia: §5 D9. Test
+  anti-regresión: verificación funcional real de **Aplicar** de un parche XSS
+  que no resuelve el fixture (`422`, archivo restaurado).
+- Fix aplicado **[GENERAL]**: el archivo real en disco es la verdad en
+  **Proponer/Aplicar/Revertir**: se lee con `readProjectFile` y se compara
+  normalizado contra `beforeContent`/`afterContent` antes de escribir; si el
+  humano editó el archivo después del mapeo o del apply, la operación responde
+  409 en vez de pisar cambios. Qué sección cambia: §5 D9. Test anti-regresión:
+  verificación funcional + revisión de `service.ts`; pendiente test de
+  integración con DB.
+- Fix aplicado **[GENERAL]**: un PEM privado es un bloque multilínea; enmascararlo
+  solo por el header (o por mitades, al recortar `searchBlock`/prompt antes de
+  redactar) dejaba el cuerpo base64 en disco, en el diff o en el prompt y
+  oculto al siguiente SAST. Se redacta el bloque completo por líneas con estado
+  `BEGIN`→`END` (o hasta EOF) **antes** de recortar contexto/diff/prompt, y
+  **Proponer** rechaza el parche local para PEM en vez de tocar solo el header.
+  Qué sección cambia: §5 D4/D8. Test anti-regresión: `tests/security-sast.test.ts`
+  (PEM completo) y `tests/security-patch.test.ts` (PEM parcial en searchBlock y
+  prompt Groq).
+- Fix aplicado **[LOCAL]**: las mutaciones de seguridad rechazan requests
+  cross-site (`Origin` distinto o `Sec-Fetch-Site: cross-site`) con 403, y un
+  array `modules` inválido o vacío se rechaza como `rejected`; no cae al
+  default de todos los módulos. Qué sección cambia: §4/§5 D3. Test
+  anti-regresión: `tests/security-scope.test.ts` (cross-site y módulos vacíos).
 
 ## 9. Log del cambio
 
@@ -393,3 +441,21 @@ devuelven 400.
   nombres/columnas/endpoints en §4 y §5 D7; patrones SAST en §5 D4; **Aplicar**
   re-ejecuta flujos mapeados del archivo con `reverifyFileFlows` además del
   re-escaneo de seguridad (§5 D9).
+- **L4 (implementación y medición, 2026-12-19):** T1–T6 implementadas en
+  `develop`. `npm run test`: 390 tests, 389 pass / 1 skip; `npm run typecheck`,
+  `npm run lint` (0 errores; 6 warnings preexistentes de `<img>`) y
+  `npm run build` en verde. Prueba real en `:3110` con proyecto vulnerable
+  (12 hallazgos, 4 requests, 3 requests externos bloqueados) y sano (0
+  hallazgos): re-escaneo con `created=0`, descarte que no resucita, **Proponer**
+  con diff enmascarado y carpeta real intacta, **Aplicar** con gate `tsc` ok y
+  hallazgo `patched`, **Revertir** con bytes restaurados; un parche XSS que no
+  resolvió el fixture devolvió `422` y revirtió; proyecto URL 118 devolvió 400
+  y ocultó la pestaña; verificación Playwright desktop 1280x720 y mobile
+  375x812 (scrollWidth 375 = viewport) con capturas en
+  `storage/qa-screens/security-ui-*.png`. Endurecimientos pedidos por la
+  auditoría rol 3 (que dictaminó APRUEBA): comparación contra disco real,
+  DNS resuelto en redirects/subrecurso/WebSocket, rechazo cross-site, PEM
+  parcial fuera de diffs/prompts y rollback de fallas post-promoción. Queda
+  una observación menor no bloqueante: envolver persistencia + estado final
+  del apply en una transacción DB para deshacer también el merge de hallazgos
+  si fallara el último update.

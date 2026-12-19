@@ -11,6 +11,10 @@ import type {
   RepairPatch,
   RepairRunRecord,
   RepairToolCall,
+  SecurityFindingRecord,
+  SecurityPatchGate,
+  SecurityPatchTokens,
+  SecurityScanRecord,
   VisualEvidence,
 } from "@/db/schema";
 import type { ProbeRecheck } from "@/lib/discovery/recheck";
@@ -34,6 +38,10 @@ export type {
   RepairPatch,
   RepairRunRecord,
   RepairToolCall,
+  SecurityFindingRecord,
+  SecurityPatchGate,
+  SecurityPatchTokens,
+  SecurityScanRecord,
   VisualEvidence,
   AuditFinding,
   ImprovementTimingStage,
@@ -81,7 +89,49 @@ export interface AuditPayload {
   tasks: AuditTaskRecord[];
 }
 
-export type ActiveTab = "mapper" | "repair" | "improvements" | "contract" | "audit";
+export type ActiveTab = "mapper" | "repair" | "improvements" | "security" | "contract" | "audit";
+
+export interface SecurityFindingView
+  extends Omit<SecurityFindingRecord, "createdAt" | "updatedAt" | "scanId"> {
+  scanId: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityScanView extends Omit<SecurityScanRecord, "createdAt"> {
+  createdAt: string;
+}
+
+export interface SecurityPatchRunView {
+  id: number;
+  findingId: number;
+  projectId: number;
+  status: "proposed" | "applied" | "failed" | "reverted" | string;
+  provider: string;
+  model: string;
+  gate: SecurityPatchGate | null;
+  patches: Array<{
+    filePath: string;
+    searchBlock: string;
+    replaceBlock: string;
+    linesAdded: number;
+    linesRemoved: number;
+    explanation: string;
+    gate?: SecurityPatchGate;
+  }>;
+  diff: string;
+  tokens: SecurityPatchTokens;
+  summary: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityOverviewPayload {
+  latestScan: SecurityScanView | null;
+  scans: SecurityScanView[];
+  findings: SecurityFindingView[];
+  patchRuns: SecurityPatchRunView[];
+}
 
 export const GROQ_MODELS = [
   {
