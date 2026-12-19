@@ -155,6 +155,10 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   tooltip abierto desaparece antes de la medición final si no lo re-medís.
 - Un test que no falla contra el código viejo no prueba nada: restaurá el bug,
   mirá el rojo y volvé.
+- Un modo sin carpeta ni archivos no puede colgar del asesor que exige
+  `beforeSnippet` literal en un archivo indexado ni de la reparación que escribe
+  en `rootPath`: cada endpoint necesita guard por modo, y el discovery pasivo se
+  configura en el plan de probes (p. ej. `allowClicks=false`), no en el llamador.
 
 ## Ramas del Proyecto
 
