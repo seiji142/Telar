@@ -159,6 +159,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   `beforeSnippet` literal en un archivo indexado ni de la reparación que escribe
   en `rootPath`: cada endpoint necesita guard por modo, y el discovery pasivo se
   configura en el plan de probes (p. ej. `allowClicks=false`), no en el llamador.
+- Una recomendación del modelo no es identidad: deduplicá por clave estable del
+  hallazgo medido. Si no hay columna nueva, guardala en las existentes
+  (`route`/`sourceSignal`) y normalizá las filas legadas al leerlas.
 
 ## Ramas del Proyecto
 

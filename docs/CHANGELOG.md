@@ -37,8 +37,16 @@ specs viejos no sean cementerio: lo promovible vive aquí, no solo en §8).
 | 2026-12-14 | Un bloque de parche escrito con LF no coincide con un checkout Windows CRLF: se compara tolerando el final de línea y se aplica con el EOL del archivo. | GENERAL | `.ai/context.md` |
 | 2026-12-14 | En `node --test` con type stripping, un módulo que un test importa no puede tener imports de runtime con alias `@/`: el relativo con extensión `.ts` es el puente. | GENERAL | `.ai/context.md` |
 | 2026-12-14 | Una regla axe es un blanco reparable con archivo y línea si el selector del elemento se resuelve contra los extraídos del mapeo; sin coincidencia única, sin archivo. | GENERAL | `.ai/context.md` |
+| 2026-12-19 | Una recomendación del modelo no es identidad: deduplicá por clave estable del hallazgo medido; sin columna nueva, guardala en columnas existentes (`route`/`sourceSignal`) y normalizá filas legadas. | GENERAL | `.ai/context.md` |
 
 ## Entradas
+
+### 2026-12-19 — Mejoras IA sin duplicados: una corrida agrega solo hallazgos nuevos
+
+- **Cambió:** las sugerencias URL se deduplican por clave estable del hallazgo medido sin migración: las filas nuevas guardan la URL completa en `route` y la señal canónica en `sourceSignal`; las legadas se normalizan desde `route` + `sourceSignal`. El asesor recibe `catalogoHallazgos` con `ref`/`cubierto`, Groq devuelve `findingRef` y se descartan refs inválidas, cubiertas o repetidas; el fallback local filtra por la misma clave. Sin hallazgos nuevos en el alcance devuelve `count: 0`, `totalTokens: 0` y no llama al modelo. `skippedDuplicates` viaja a la respuesta y al toast. Aplica sólo a modo URL; carpeta conserva el filtro por título exacto y aplicar/descartar/revertir. Archivos: `src/lib/improvement-dedupe.ts`, `src/lib/url-advisor.ts`, `src/lib/advisor-agent.ts`, `src/app/api/projects/[id]/improvements/route.ts`, `src/components/WorkbenchClient.tsx`, `tests/improvement-dedupe.test.ts`.
+- **Por qué:** pulsar Analizar mejoras varias veces sumaba el mismo hallazgo con otro título (`IMP-01`↔`IMP-04`, `IMP-02`↔`IMP-05` en el proyecto 118) porque el único filtro era `existingTitles`.
+- **Medido:** 343 tests pass / 1 skip (symlink en Windows), `tsc`, lint sin errores y build en verde; API real en `:3110` sobre el proyecto 118 (Wikipedia, 2 URLs): `ui_ux` local agregó sólo `IMP-08` con `skipped=3` y la segunda corrida dio `count=0, skipped=4, tokens=0` conservando las 8 filas; Groq live agregó `IMP-09..12` con `skipped=11`, `route` con URL completa y `sourceSignal` canónica, sin tocar `IMP-01..07`. PR #29 mergeado en `main` (`73733aa`).
+- **REPLAN:** T1–T6 cerradas en `odd/tasks/url-externa-mejoras-dedupe.md`; D1–D5 resueltas (D4 = ODD sin migración). Lección general promovida a `.ai/context.md`: una recomendación del modelo no es identidad; deduplicá por clave estable del hallazgo medido y, si no hay columna nueva, guardala en las existentes (`route`/`sourceSignal`) normalizando las legadas. Próxima tarea: sin tareas abiertas en `odd/tasks`; pendiente de definir próxima feature.
 
 ### 2026-12-19 — Proyectos de URL externa: diagnóstico y mejoras sin reparación
 
