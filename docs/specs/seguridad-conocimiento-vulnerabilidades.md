@@ -1,6 +1,6 @@
 ---
 titulo: Catálogo en base de vulnerabilidades explicadas en lenguaje humano
-estado: borrador
+estado: implementado
 entradas:
   - Hallazgos de seguridad del slice local (`src/lib/security/*`)
   - Base PostgreSQL existente (`security_scans`, `security_findings`, `security_patch_runs`)
@@ -151,9 +151,13 @@ siguiente escaneo sin cambiar el código del scanner.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- Fix aplicado **[LOCAL]**: sin fixes posteriores al diseño; el seed sólo inserta
+  claves faltantes y nunca pisa ediciones de la tabla, y las descripciones se
+  copian a la evidencia del hallazgo para que la UI no dependa de un join extra.
+- Qué sección de este spec cambia por el fix: ninguna.
+- Test anti-regresión que lo cubre: `tests/security-knowledge.test.ts` (catálogo
+  completo, mapeo de claves, inyección de descripción y clave desconocida sin
+  texto inventado).
 
 ## 9. Log del cambio
 
@@ -161,3 +165,10 @@ siguiente escaneo sin cambiar el código del scanner.
   vulnerabilidad para entender qué se quiere evitar, y propuso usar la base
   existente con una tabla para poder agregar vulnerabilidades nuevas con el
   tiempo.
+- **L2 (implementación y medición, 2026-12-19):** tabla `security_knowledge`
+  creada en `app_db_test` por `qa-test.ps1` con 24 filas activas; `security-knowledge.test.ts`
+  4/4 y suite completa en verde; prueba real en `:3300`: 12/12 hallazgos con
+  `plainDescription`, edición de `cookie:httponly` en la tabla visible tras
+  re-escanear (`created=0, updated=12`), restauración verificada, UI desktop y
+  mobile con "En simple" en las 12 tarjetas y sin overflow; estado de seguridad
+  de proyectos 11/12/13 limpiado después para que el humano corra el escaneo.
