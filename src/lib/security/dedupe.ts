@@ -89,3 +89,22 @@ export function targetFindingResolved(
 ): boolean {
   return !drafts.some((draft) => draft.findingKey === targetKey);
 }
+
+export interface ProposedRunLike {
+  id: number;
+  findingId: number;
+  status: string;
+}
+
+/** One active proposal per finding: returns the newest proposed run, if any. */
+export function findActiveProposedRun<T extends ProposedRunLike>(
+  runs: T[],
+  findingId: number
+): T | null {
+  let best: T | null = null;
+  for (const run of runs) {
+    if (run.findingId !== findingId || run.status !== "proposed") continue;
+    if (!best || run.id > best.id) best = run;
+  }
+  return best;
+}

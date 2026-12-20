@@ -163,7 +163,7 @@ listadas explícitamente en §2 como fuera de alcance.
   - `GET /api/projects/[id]/security` → `200 { latestScan, scans, findings, patchRuns }`; `400` proyecto URL.
   - `POST .../security/scan` body `{ modules?: Array<"sast"|"passive"|"xss">, authorized: boolean }` → `200 { scan, findings, patchRuns, created, updated, resolved, summary }`; `400` por modo, autorización o baseUrl no-loopback; `409` lock ocupado; `404` proyecto inexistente.
   - `PATCH /api/security/findings/[id]` body `{ action: "dismiss"|"restore" }` → `200 { finding }`; `400` modo URL o acción inválida; `404` inexistente.
-  - `POST /api/security/findings/[id]/propose-patch` → `200 { patchRun, foundPatch }`; `400/409` sin archivo:línea resoluble/modo incorrecto; `409` lock; el run queda `proposed` si gate verde o `failed` si el gate rechaza.
+  - `POST /api/security/findings/[id]/propose-patch` → `200 { patchRun, foundPatch }`; `400/409` sin archivo:línea resoluble/modo incorrecto; `409` lock. Es **idempotente por hallazgo**: si ya existe un run `proposed` para ese hallazgo, se reutiliza/actualiza esa fila (mismo `id`) en vez de crear otra; la UI deshabilita el botón mientras haya una propuesta activa. El run queda `proposed` si gate verde o `failed` si el gate rechaza.
   - `POST /api/security/patch-runs/[id]/apply` → `200 { patchRun, scan, findings, verification }`; `409` gate falla o run no está `proposed`; `422` verificación de seguridad/flujo falla y el run queda `reverted`.
   - `POST /api/security/patch-runs/[id]/rollback` → `200 { patchRun, finding }`; `409` si el run no está `applied`; restaura bytes.
 
@@ -267,7 +267,9 @@ listadas explícitamente en §2 como fuera de alcance.
   e historial).
 - **D8 · Proponer parche aislado y determinista primero.** **Proponer** exige
   `file_path + line` y archivo indexado; si falta, `409` con motivo y la UI
-  deshabilita el botón. El patch se genera con fallback local determinista:
+  deshabilita el botón. Además es idempotente por hallazgo: si ya hay un run
+  `proposed` activo se reutiliza esa fila (actualizándola) en vez de insertar
+  otra; la UI deshabilita **Proponer parche** mientras exista uno activo. El patch se genera con fallback local determinista:
   secretos → reemplaza el literal por `process.env.<NOMBRE>` recordando rotar la
   clave; `.innerHTML =` → `.textContent =`; interpolaciones HTML simples → escape
   con `escapeHtml`/atributo; `eval`/`new Function`/JSX peligroso si no hay una
@@ -429,6 +431,13 @@ devuelven 400.
   array `modules` inválido o vacío se rechaza como `rejected`; no cae al
   default de todos los módulos. Qué sección cambia: §4/§5 D3. Test
   anti-regresión: `tests/security-scope.test.ts` (cross-site y módulos vacíos).
+- Fix aplicado **[LOCAL]**: apretar **Proponer parche** dos veces creaba dos
+  runs `proposed` para el mismo hallazgo. El endpoint es idempotente por
+  hallazgo: reutiliza/actualiza el run `proposed` existente (mismo id) y la UI
+  deshabilita el botón mientras haya una propuesta activa. Qué sección cambia:
+  §4/§5 D8. Test anti-regresión: `tests/security-dedupe.test.ts`
+  (`findActiveProposedRun`) + verificación real en `:3300` de doble
+  proposición con un solo run.
 
 ## 9. Log del cambio
 

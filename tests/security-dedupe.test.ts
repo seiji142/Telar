@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  findActiveProposedRun,
   moduleOfKind,
   newCriticalOrHigh,
   planFindingMerge,
@@ -73,6 +74,29 @@ test("new critical/high comparison ignores existing keys and lower severities", 
 test("target resolution checks presence by stable key", () => {
   assert.equal(targetFindingResolved("x", [{ findingKey: "x" }]), false);
   assert.equal(targetFindingResolved("x", [{ findingKey: "y" }]), true);
+});
+
+test("one active proposed run is reused per finding; newer proposed wins", () => {
+  const runs = [
+    { id: 1, findingId: 7, status: "reverted" },
+    { id: 2, findingId: 7, status: "proposed" },
+    { id: 3, findingId: 7, status: "proposed" },
+    { id: 4, findingId: 7, status: "applied" },
+    { id: 5, findingId: 8, status: "proposed" },
+  ];
+  assert.equal(findActiveProposedRun(runs, 7)?.id, 3);
+  assert.equal(findActiveProposedRun(runs, 8)?.id, 5);
+  assert.equal(findActiveProposedRun(runs, 9), null);
+  assert.equal(
+    findActiveProposedRun(
+      [
+        { id: 10, findingId: 7, status: "reverted" },
+        { id: 11, findingId: 7, status: "failed" },
+      ],
+      7
+    ),
+    null
+  );
 });
 
 test("moduleOfKind maps persisted kinds to modules", () => {

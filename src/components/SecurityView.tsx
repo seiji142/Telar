@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { findActiveProposedRun } from "@/lib/security/dedupe";
 import type {
   ProjectRecord,
   SecurityFindingView,
@@ -213,6 +214,14 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
   const pendingCount = findings.filter((finding) => finding.status === "pending").length;
   const dismissedCount = findings.filter((finding) => finding.status === "dismissed").length;
   const appliedCount = findings.filter((finding) => finding.status === "patched").length;
+  const activeProposals = useMemo(() => {
+    const map = new Map<number, SecurityPatchRunView>();
+    for (const finding of findings) {
+      const run = findActiveProposedRun(overview.patchRuns, finding.id);
+      if (run) map.set(finding.id, run);
+    }
+    return map;
+  }, [findings, overview.patchRuns]);
   const latest = overview.latestScan;
   const maxRequests = latest?.summary?.limits?.maxRequests ?? 120;
   const selectedModules = MODULES.map((module) => module.id).filter((id) => moduleSelection[id]);
@@ -587,13 +596,19 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                   const severity = severityOf(finding);
                   const style = SEVERITY_STYLES[severity];
                   const evidenceOpen = expandedEvidenceId === finding.id;
+                  const activeProposal = activeProposals.get(finding.id) ?? null;
                   const canPropose =
-                    finding.status === "pending" && Boolean(finding.filePath) && Boolean(finding.line);
-                  const proposeReason = !finding.filePath || !finding.line
-                    ? "Sin archivo:línea resoluble: no se puede proponer parche."
-                    : finding.status !== "pending"
-                      ? `El hallazgo está en estado ${FINDING_STATUS_LABEL[finding.status] ?? finding.status}.`
-                      : undefined;
+                    finding.status === "pending" &&
+                    Boolean(finding.filePath) &&
+                    Boolean(finding.line) &&
+                    !activeProposal;
+                  const proposeReason = activeProposal
+                    ? `Ya hay un parche propuesto para este hallazgo (run #${activeProposal.id}).`
+                    : !finding.filePath || !finding.line
+                      ? "Sin archivo:línea resoluble: no se puede proponer parche."
+                      : finding.status !== "pending"
+                        ? `El hallazgo está en estado ${FINDING_STATUS_LABEL[finding.status] ?? finding.status}.`
+                        : undefined;
                   return (
                     <article key={finding.id} className={`rounded-xl border ${style.border} bg-[#0D1118] p-4`}>
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -755,7 +770,11 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-45"
                           >
                             <Code2 className="h-3.5 w-3.5" />
-                            {proposingFindingId === finding.id ? "Proponiendo..." : "Proponer parche"}
+                            {proposingFindingId === finding.id
+                              ? "Proponiendo..."
+                              : activeProposal
+                                ? "Parche propuesto"
+                                : "Proponer parche"}
                           </button>
                         </span>
                       </div>

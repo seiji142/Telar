@@ -20,7 +20,7 @@ import {
 } from "@/db/schema";
 import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
 import { flowGotoUrl } from "@/lib/route-url";
-import { newCriticalOrHigh, planFindingMerge, moduleOfKind, targetFindingResolved } from "@/lib/security/dedupe";
+import { newCriticalOrHigh, planFindingMerge, moduleOfKind, targetFindingResolved, findActiveProposedRun } from "@/lib/security/dedupe";
 import { withKnowledge } from "@/lib/security/knowledge";
 import { ensureSecurityKnowledgeSeeded } from "@/db/seed";
 import { applySecurityPatchToDisk, proposeSecurityPatch } from "@/lib/security/patch-pipeline";
@@ -343,12 +343,52 @@ export async function proposeFindingPatch(input: {
       error: `El archivo ${finding.filePath} no existe en la carpeta del proyecto; no se puede proponer parche.`,
     };
   }
+  const existingRuns = await db
+    .select()
+    .from(securityPatchRuns)
+    .where(
+      and(
+        eq(securityPatchRuns.projectId, finding.projectId),
+        eq(securityPatchRuns.findingId, finding.id)
+      )
+    );
+  const activeProposal = findActiveProposedRun(existingRuns, finding.id);
+  if (finding.status === "patched" && !activeProposal) {
+    return {
+      ok: false,
+      status: 409,
+      error: "El hallazgo ya está aplicado; revertí el parche antes de proponer otro.",
+    };
+  }
   const result = await proposeSecurityPatch({
     project,
     finding,
     file: { filePath: file.filePath, content: diskContent },
     sandboxRoot: sandboxPathFor(defaultWorktreesRoot(), project.id),
   });
+  if (activeProposal) {
+    const [updated] = await db
+      .update(securityPatchRuns)
+      .set({
+        status: result.status,
+        provider: result.provider,
+        model: result.model,
+        gate: result.gate,
+        patches: result.patches,
+        diff: result.diff,
+        tokens: result.tokens,
+        summary: result.summary,
+        updatedAt: new Date(),
+      })
+      .where(eq(securityPatchRuns.id, activeProposal.id))
+      .returning();
+    return {
+      ok: true,
+      patchRun: toPublicPatchRun(updated),
+      proposed: result.ok,
+      ...(result.ok ? {} : { error: result.summary }),
+    };
+  }
   const [run] = await db
     .insert(securityPatchRuns)
     .values({
