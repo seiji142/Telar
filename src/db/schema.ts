@@ -7,6 +7,7 @@ import {
   real,
   timestamp,
   jsonb,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 import type { PatchGate } from "../lib/patch-gate";
@@ -412,6 +413,104 @@ export interface RepairPatch {
   model?: string;
 }
 
+export const SECURITY_MODULES = ["sast", "passive", "xss"] as const;
+export type SecurityModule = (typeof SECURITY_MODULES)[number];
+export type SecuritySeverity = "critico" | "alto" | "medio" | "bajo";
+export type SecurityConfidence = "alta" | "media" | "baja";
+export type SecurityFindingStatus = "pending" | "dismissed" | "resolved" | "patched";
+export type SecurityPatchRunStatus = "proposed" | "applied" | "failed" | "reverted";
+export type SecurityScanStatus = "completed" | "partial" | "failed" | "rejected";
+
+export interface SecurityEvidence {
+  summary?: string;
+  filePath?: string;
+  line?: number;
+  patternId?: string;
+  maskedValue?: string;
+  snippet?: string;
+  request?: {
+    method: string;
+    url: string;
+    query?: Record<string, string>;
+  };
+  response?: {
+    status: number;
+    headers?: Record<string, string>;
+    contentType?: string;
+  };
+  dom?: string;
+  rawFragment?: string;
+  capturePath?: string;
+  rule?: string;
+  observed?: string[];
+  route?: string;
+  requests?: number;
+  blocked?: string[];
+  scannedAt?: string;
+  durationMs?: number;
+  knowledgeKey?: string;
+  plainDescription?: string;
+  [key: string]: unknown;
+}
+
+export interface SecurityFindingDraft {
+  code: string;
+  kind: string;
+  severity: SecuritySeverity;
+  confidence: SecurityConfidence;
+  title: string;
+  rationale: string;
+  remediation: string;
+  filePath?: string | null;
+  line?: number | null;
+  route?: string | null;
+  findingKey: string;
+  evidence: SecurityEvidence;
+}
+
+export interface SecurityScanSummary {
+  moduleStatus: Partial<Record<SecurityModule, "ok" | "skipped" | "partial" | "failed">>;
+  skippedModules: Partial<Record<SecurityModule, string>>;
+  blockedRequests?: string[];
+  limits: {
+    maxRequests: number;
+    maxDurationMs: number;
+    requestTimeoutMs: number;
+  };
+  payloadVersion?: string;
+  requestsUsed: number;
+  durationMs: number;
+  reason?: string;
+  counts?: Record<SecuritySeverity, number>;
+  totalFindings?: number;
+}
+
+export interface SecurityPatchGate {
+  status: "ok" | "preexisting" | "failed" | "skipped";
+  reason?: string;
+  errors?: string[];
+  baselineStatus?: "ok" | "failed" | "skipped";
+  durationMs: number;
+}
+
+export interface SecurityPatchTokens {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface SecurityPatch {
+  filePath: string;
+  searchBlock: string;
+  replaceBlock: string;
+  beforeContent: string;
+  afterContent: string;
+  linesAdded: number;
+  linesRemoved: number;
+  explanation: string;
+  gate?: SecurityPatchGate;
+}
+
 export const projects = pgTable("projects", {
   id: serial("id").primaryKey(),
   slug: text("slug").notNull().unique(),
@@ -554,9 +653,88 @@ export const auditTasks = pgTable("audit_tasks", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const securityKnowledge = pgTable("security_knowledge", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  kind: text("kind").notNull().default("general"),
+  label: text("label").notNull(),
+  plainDescription: text("plain_description").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const securityScans = pgTable("security_scans", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("completed"),
+  modules: jsonb("modules").$type<SecurityModule[]>().notNull().default([]),
+  requestsUsed: integer("requests_used").notNull().default(0),
+  durationMs: integer("duration_ms").notNull().default(0),
+  summary: jsonb("summary").$type<SecurityScanSummary>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const securityFindings = pgTable(
+  "security_findings",
+  {
+    id: serial("id").primaryKey(),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    scanId: integer("scan_id").references(() => securityScans.id, { onDelete: "set null" }),
+    code: text("code").notNull(),
+    kind: text("kind").notNull(),
+    severity: text("severity").notNull(),
+    confidence: text("confidence").notNull(),
+    title: text("title").notNull(),
+    rationale: text("rationale").notNull(),
+    remediation: text("remediation").notNull(),
+    filePath: text("file_path"),
+    line: integer("line"),
+    route: text("route"),
+    findingKey: text("finding_key").notNull(),
+    evidence: jsonb("evidence").$type<SecurityEvidence>().notNull().default({}),
+    status: text("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("security_findings_project_key_idx").on(table.projectId, table.findingKey)]
+);
+
+export const securityPatchRuns = pgTable("security_patch_runs", {
+  id: serial("id").primaryKey(),
+  findingId: integer("finding_id")
+    .notNull()
+    .references(() => securityFindings.id, { onDelete: "cascade" }),
+  projectId: integer("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("proposed"),
+  provider: text("provider").notNull().default("security-local"),
+  model: text("model").notNull().default("deterministic"),
+  gate: jsonb("gate").$type<SecurityPatchGate | null>(),
+  patches: jsonb("patches").$type<SecurityPatch[]>().notNull().default([]),
+  diff: text("diff").notNull().default(""),
+  tokens: jsonb("tokens").$type<SecurityPatchTokens>().notNull().default({
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+  }),
+  summary: text("summary").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type ProjectRecord = typeof projects.$inferSelect;
 export type ProjectFileRecord = typeof projectFiles.$inferSelect;
 export type QaFlowRecord = typeof qaFlows.$inferSelect;
 export type RepairRunRecord = typeof repairRuns.$inferSelect;
 export type ImprovementSuggestionRecord = typeof improvementSuggestions.$inferSelect;
 export type AuditTaskRecord = typeof auditTasks.$inferSelect;
+export type SecurityScanRecord = typeof securityScans.$inferSelect;
+export type SecurityFindingRecord = typeof securityFindings.$inferSelect;
+export type SecurityPatchRunRecord = typeof securityPatchRuns.$inferSelect;
+export type SecurityKnowledgeRecord = typeof securityKnowledge.$inferSelect;
