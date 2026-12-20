@@ -439,6 +439,15 @@ devuelven 400.
   (`findActiveProposedRun`) + verificación real en `:3300` de doble
   proposición con un solo run.
 
+- **L5 (verificación en test y publicación, 2026-12-20):** la verificación
+  funcional se repitió en el entorno de test obligatorio (`qa-test.ps1`,
+  `:3300`, `app_db_test` en `:5433`, `verify/seguridad-local@ef99ed4`) y luego
+  se sumó `security_knowledge` (spec propio) + propuesta idempotente; 395 tests
+  (394 pass / 1 skip), typecheck/lint/build/ci_checks verdes. PR #30 mergeado en
+  `main` (`dcf8bd4`); `docs/CHANGELOG.md` y replan registrados, lecciones
+  generales promovidas a `.ai/context.md`. Próximos slices: resolver
+  headers/cookies pasivos a `archivo:línea`; actualización OSV/Semgrep/ZAP.
+
 ## 9. Log del cambio
 
 - **L1 (humano, 2026-12-19):** "lo que si se puede hacer localmente (proyectos

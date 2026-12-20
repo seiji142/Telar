@@ -172,3 +172,6 @@ siguiente escaneo sin cambiar el código del scanner.
   re-escanear (`created=0, updated=12`), restauración verificada, UI desktop y
   mobile con "En simple" en las 12 tarjetas y sin overflow; estado de seguridad
   de proyectos 11/12/13 limpiado después para que el humano corra el escaneo.
+- **L3 (publicación 2026-12-20):** PR #30 mergeado en `main` (`dcf8bd4`) junto
+  con la feature de seguridad local; tabla y 24 filas activas en `app_db_test`
+  aplicadas por `qa-test.ps1`.
