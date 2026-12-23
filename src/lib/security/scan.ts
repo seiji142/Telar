@@ -6,6 +6,7 @@ import type {
   SecuritySeverity,
 } from "../../db/schema.ts";
 import { scanSast, type SastFileInput } from "./scan-sast.ts";
+import { attachPassiveSources } from "./passive-source.ts";
 import { scanPassive } from "./scan-passive.ts";
 import { scanXss, type XssRouteInput } from "./scan-xss.ts";
 import { SECURITY_PAYLOAD_VERSION } from "./payloads.ts";
@@ -139,7 +140,7 @@ export async function runSecurityScan(input: SecurityScanInput): Promise<Securit
       budget,
       fetchImpl: input.fetchImpl,
     });
-    findings.push(...result.findings);
+    findings.push(...attachPassiveSources(result.findings, input.files));
     moduleStatus.passive = result.status;
     if (result.status !== "ok") {
       if (result.reason) skippedModules.passive = result.reason;

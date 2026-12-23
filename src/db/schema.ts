@@ -442,6 +442,10 @@ export interface SecurityEvidence {
   rawFragment?: string;
   capturePath?: string;
   rule?: string;
+  headerName?: string;
+  cookieName?: string;
+  attribute?: string;
+  sourcePattern?: string;
   observed?: string[];
   route?: string;
   requests?: number;
