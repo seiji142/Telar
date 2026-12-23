@@ -14,7 +14,7 @@ import { runSecurityScan } from "../src/lib/security/scan.ts";
 import { startPassiveSecurityFixture } from "./fixtures/security-passive-server.mjs";
 import type { SecurityFindingDraft } from "../src/db/schema.ts";
 
-const CONFIG_PATH = path.join(process.cwd(), "tests", "fixtures", "security-passive-app", "security-config.mjs");
+const CONFIG_PATH = path.join(process.cwd(), "tests", "fixtures", "security-passive-app", "security-config.js");
 
 function passiveFinding(
   rule: string,
@@ -59,13 +59,13 @@ const cookieSecure = passiveFinding("cookie:secure", {
 
 test("passive header finding resolves to securityHeaders object and patches without losing existing entries", async () => {
   const content = await readFile(CONFIG_PATH, "utf8");
-  const first = buildPassiveSourceEdit(headerCsp, "security-config.mjs", content);
+  const first = buildPassiveSourceEdit(headerCsp, "security-config.js", content);
   assert.ok(first);
   assert.equal(first?.pattern, "headers-object");
   assert.equal(first?.line, 1);
   assert.match(first?.afterContent ?? "", /"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",/);
   assert.match(first?.afterContent ?? "", /"X-Powered-By": "telar-fixture"/);
-  const second = buildPassiveSourceEdit(headerXcto, "security-config.mjs", first!.afterContent);
+  const second = buildPassiveSourceEdit(headerXcto, "security-config.js", first!.afterContent);
   assert.ok(second);
   assert.match(second?.afterContent ?? "", /"Content-Security-Policy"/);
   assert.match(second?.afterContent ?? "", /"X-Content-Type-Options": "nosniff",/);
@@ -73,16 +73,16 @@ test("passive header finding resolves to securityHeaders object and patches with
 
 test("cookie findings add only the missing flags inside the literal", async () => {
   const content = await readFile(CONFIG_PATH, "utf8");
-  const httpOnly = buildPassiveSourceEdit(cookieHttpOnly, "security-config.mjs", content);
+  const httpOnly = buildPassiveSourceEdit(cookieHttpOnly, "security-config.js", content);
   assert.ok(httpOnly);
   assert.equal(httpOnly?.pattern, "cookie-literal");
   assert.match(httpOnly?.afterContent ?? "", /"session=passive123; Path=\/; HttpOnly"/);
-  const sameSite = buildPassiveSourceEdit(cookieSameSite, "security-config.mjs", content);
+  const sameSite = buildPassiveSourceEdit(cookieSameSite, "security-config.js", content);
   assert.match(sameSite?.afterContent ?? "", /SameSite=Lax/);
-  const secure = buildPassiveSourceEdit(cookieSecure, "security-config.mjs", content);
+  const secure = buildPassiveSourceEdit(cookieSecure, "security-config.js", content);
   assert.match(secure?.afterContent ?? "", /; Secure/);
   assert.equal(
-    buildPassiveSourceEdit(cookieHttpOnly, "security-config.mjs", httpOnly!.afterContent),
+    buildPassiveSourceEdit(cookieHttpOnly, "security-config.js", httpOnly!.afterContent),
     null,
     "adding an existing flag is a no-op"
   );
@@ -140,7 +140,7 @@ test("runSecurityScan attaches file:line to resolvable passive findings and keep
   try {
     const result = await runSecurityScan({
       project: { id: 1, mode: "folder", baseUrl: fixture.url, slug: "passive-fixture" },
-      files: [{ filePath: "security-config.mjs", content, route: "/" }],
+      files: [{ filePath: "security-config.js", content, route: "/" }],
       routes: [],
       modules: ["passive"],
       authorized: true,
@@ -148,13 +148,13 @@ test("runSecurityScan attaches file:line to resolvable passive findings and keep
     assert.equal(result.status, "completed");
     const byRule = new Map(result.findings.map((finding) => [finding.evidence.rule, finding]));
     assert.equal(result.findings.length, 9);
-    assert.equal(byRule.get("header:content-security-policy")?.filePath, "security-config.mjs");
+    assert.equal(byRule.get("header:content-security-policy")?.filePath, "security-config.js");
     assert.ok((byRule.get("header:content-security-policy")?.line ?? 0) > 0);
-    assert.equal(byRule.get("cookie:httponly")?.filePath, "security-config.mjs");
+    assert.equal(byRule.get("cookie:httponly")?.filePath, "security-config.js");
     assert.ok((byRule.get("cookie:httponly")?.line ?? 0) > 0);
     assert.equal(byRule.get("cors:wildcard")?.filePath ?? null, null);
     const attached = attachPassiveSources(result.findings, [
-      { filePath: "security-config.mjs", content },
+      { filePath: "security-config.js", content },
     ]);
     assert.equal(attached.find((f) => f.evidence.rule === "header:content-security-policy")?.evidence.sourcePattern, "headers-object");
     assert.equal(attached.find((f) => f.evidence.rule === "cors:wildcard")?.filePath ?? null, null);
@@ -165,7 +165,7 @@ test("runSecurityScan attaches file:line to resolvable passive findings and keep
 
 test("buildLocalSecurityPatch delegates passive findings to the deterministic source edit", async () => {
   const content = await readFile(CONFIG_PATH, "utf8");
-  const resolved = resolvePassiveSource(headerCsp, [{ filePath: "security-config.mjs", content }]);
+  const resolved = resolvePassiveSource(headerCsp, [{ filePath: "security-config.js", content }]);
   assert.ok(resolved);
   const patch = buildLocalSecurityPatch(
     {

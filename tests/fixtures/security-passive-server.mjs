@@ -12,7 +12,7 @@ function escapeHtml(value) {
  * response observed by the next security scan.
  */
 export function startPassiveSecurityFixture(targetDir, port = 0) {
-  const configPath = path.resolve(targetDir, "security-config.mjs");
+  const configPath = path.resolve(targetDir, "security-config.js");
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (request.method !== "GET") {
@@ -21,7 +21,8 @@ export function startPassiveSecurityFixture(targetDir, port = 0) {
       return;
     }
     try {
-      const config = await import(`${pathToFileURL(configPath).href}?t=${Date.now()}-${Math.random()}`);
+      const imported = await import(`${pathToFileURL(configPath).href}?t=${Date.now()}-${Math.random()}`);
+      const config = imported.default ?? imported;
       const headers = {
         "content-type": "text/html; charset=utf-8",
         ...(config.securityHeaders && typeof config.securityHeaders === "object"
