@@ -1,6 +1,6 @@
 ---
 titulo: Resolver hallazgos pasivos de headers/cookies a archivo:línea y proponer parche
-estado: borrador
+estado: implementado
 entradas:
   - Seguridad local primer slice implementado y mergeado (PR #30)
   - Hallazgos pasivos `header:*` y `cookie:*` con evidencia request/response
@@ -15,9 +15,9 @@ dependencias:
   - src/lib/security/scan-passive.ts (evidencia estructurada de header/cookie)
   - src/lib/security/scan.ts (adjuntar resolución a drafts pasivos)
   - src/lib/security/patch.ts (delegar kind=passive)
-  - tests/fixtures/security-passive-app/, tests/fixtures/security-passive-server.mjs, tests/security-passive-source.test.ts
+  - tests/fixtures/security-passive-app/security-config.js, tests/fixtures/security-passive-server.mjs, tests/security-passive-source.test.ts
 tablas_impactadas: []
-criterio_aceptacion: En el entorno de test (`:3300`), sobre un proyecto con `security-config.mjs` indexado, los hallazgos pasivos de headers y cookies muestran archivo:línea resoluble; Proponer parche genera un diff que agrega el header o el flag de cookie; Aplicar modifica el archivo real, el servidor local lo sirve en el siguiente request y el re-escaneo marca el hallazgo como resuelto; Revertir restaura el archivo anterior y el header/flag vuelve a faltar; con configuración ambigua o no soportada, Proponer parche sigue deshabilitado con motivo.
+criterio_aceptacion: En el entorno de test (`:3300`), sobre un proyecto con `security-config.js` indexado, los hallazgos pasivos de headers y cookies muestran archivo:línea resoluble; Proponer parche genera un diff que agrega el header o el flag de cookie; Aplicar modifica el archivo real, el servidor local lo sirve en el siguiente request y el re-escaneo marca el hallazgo como resuelto; Revertir restaura el archivo anterior y el header/flag vuelve a faltar; con configuración ambigua o no soportada, Proponer parche sigue deshabilitado con motivo.
 ---
 
 # Resolver hallazgos pasivos a archivo:línea y proponer parche
@@ -72,7 +72,7 @@ para los patrones comunes, sin adivinar ni romper proyectos.
     camino que SAST/XSS) y persistir la evidencia.
   - `buildLocalSecurityPatch` delega `kind === "passive"` al transformador;
     `generateSecurityPatch`/pipeline no envían estos hallazgos al LLM.
-  - Fixture `security-passive-app/security-config.mjs` + servidor local dinámico
+  - Fixture `security-passive-app/security-config.js` + servidor local dinámico
     que recarga la config por request para que Aplicar cambie la respuesta real.
   - Tests unitarios/integración y verificación real en test `:3300`.
 - **Excluye (explícito):**
@@ -92,8 +92,10 @@ para los patrones comunes, sin adivinar ni romper proyectos.
 - `src/lib/security/scan.ts`: tras el módulo pasivo, adjunta resolución a cada
   draft (`filePath`, `line`, `evidence.filePath/line/sourcePattern`).
 - `src/lib/security/patch.ts`: `buildLocalSecurityPatch` delega `kind=passive`.
-- `tests/fixtures/security-passive-app/security-config.mjs` y
-  `tests/fixtures/security-passive-server.mjs`: fixture y servidor dinámico.
+- `tests/fixtures/security-passive-app/security-config.js` y
+  `tests/fixtures/security-passive-server.mjs`: fixture y servidor dinámico
+  (lee y evalúa la config en cada request; `security-config.js` para que el
+  project-scanner lo indexe).
 - `tests/security-passive-source.test.ts`: resolución, ambigüedad, headers,
   cookies, `setHeader`, exclusión de tests/env y parche local.
 
@@ -162,12 +164,31 @@ motivo.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]:
-- Qué sección de este spec cambia por el fix:
-- Test anti-regresión que lo cubre:
+- Fix aplicado **[LOCAL]**: el project-scanner no indexa `.mjs`
+  (`SOURCE_EXTENSIONS` no lo incluye): el fixture pasivo usa
+  `security-config.js` (CJS) para que el archivo realmente entre a
+  `project_files`; además el servidor dinámico lee y evalúa el archivo con
+  `vm.runInNewContext` en cada request porque el import ESM con query no
+  invalida el caché de CJS. Qué sección cambia: §3/§5 D5. Test anti-regresión:
+  `tests/security-passive-source.test.ts` + verificación real de aplicar/revertir
+  con request HTTP vivo.
+- Fix aplicado **[GENERAL]**: para que un parche de configuración se pueda
+  verificar contra una app local, la respuesta tiene que releer la configuración
+  en cada request; si el servidor cachea el módulo, el re-escaneo ve la versión
+  vieja y revierte un parche correcto. Qué sección cambia: §6. Test
+  anti-regresión: flujo real `PASSIVE_FLOW_OK` en `:3300`.
 
 ## 9. Log del cambio
 
 - **L1 (humano, 2026-12-23):** eligió continuar con cualquiera de los dos slices
   anotados; se toma el de resolver headers/cookies pasivos a `archivo:línea` para
   habilitar **Proponer parche** (el otro queda pendiente).
+- **L2 (implementación y medición, 2026-12-23):** `passive-source.ts` resuelve
+  con transformador determinista; proyecto 14 en test `:3300` con
+  `security-config.js` indexado dio 9 hallazgos pasivos, 8 con archivo:línea
+  (`security-config.js:1` en headers, literal de cookie), CORS sin resolver;
+  Proponer/Aplicar CSP y `HttpOnly` cambió la respuesta real (`curl`/fetch vivo
+  mostró el header y el flag), re-escaneo resolvió ambos sin nuevos
+  críticos/altos y ambos rollbacks restauraron el archivo original; UI desktop y
+  mobile sin overflow con Proponer habilitado en CSP y deshabilitado en CORS;
+  suite 401 tests (400 pass / 1 skip), typecheck/lint/build/ci_checks verdes.
