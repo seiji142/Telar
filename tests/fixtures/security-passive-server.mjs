@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 function escapeHtml(value) {
   return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] || ch));
@@ -21,8 +23,12 @@ export function startPassiveSecurityFixture(targetDir, port = 0) {
       return;
     }
     try {
-      const imported = await import(`${pathToFileURL(configPath).href}?t=${Date.now()}-${Math.random()}`);
-      const config = imported.default ?? imported;
+      // Read and evaluate the config on every request so an applied patch is
+      // visible immediately without restarting this fixture process.
+      const source = await readFile(configPath, "utf8");
+      const moduleObject = { exports: {} };
+      vm.runInNewContext(source, { module: moduleObject, exports: moduleObject.exports }, { filename: configPath });
+      const config = moduleObject.exports;
       const headers = {
         "content-type": "text/html; charset=utf-8",
         ...(config.securityHeaders && typeof config.securityHeaders === "object"
