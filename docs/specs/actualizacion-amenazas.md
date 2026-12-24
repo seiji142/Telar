@@ -250,7 +250,7 @@ slice.
     no recibe credenciales de Telar. Los overrides `.js/.mjs/.cjs` se ejecutan
     con el `node` del proceso (nunca shell); posix crea process group y Windows
     mata el árbol con `taskkill.exe /T /F` (spawn directo).
-  - timeout por motor (Semgrep 60 s, gitleaks 30 s, ZAP 120 s, deps 30 s) con
+  - timeout por motor (Semgrep 60 s, gitleaks 30 s, ZAP 300 s, deps 30 s) con
     kill del árbol del proceso hijo y fallback duro (1,2 s) que resuelve aunque
     un nieto retenga los pipes; cap de salida 2 MiB por stream **y para
     archivos de reporte JSON** (se valida `stat` antes de leer/parsear y el
@@ -272,7 +272,8 @@ slice.
   - **ZAP baseline**: solo si `checkLoopbackResolution(baseUrl)` pasó (scope
     del scan y el propio módulo lo re-verifican); se invoca baseline (no active
     scan) contra `baseUrl` con reporte JSON a archivo temporal fuera del
-    proyecto auditado y timeout 120 s; el parser descarta instancias cuyo host
+    proyecto auditado y timeout 300 s, con `-z -silent` para que ZAP no
+    actualice add-ons en runtime; el parser descarta instancias cuyo host
     no sea loopback (`127.0.0.1`/`localhost`/`::1`), mapea `riskcode` 3→alto,
     2→medio, 1→bajo, 0/informativo omitido, y arma kind `engine-zap`, code
     `SEC-06`, confidence media, route/method/param y `engineRule=pluginid`, sin

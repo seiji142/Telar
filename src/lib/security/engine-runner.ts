@@ -359,7 +359,7 @@ export async function probeEngine(
     executable: resolved.command,
     args: [...resolved.argsPrefix, ...descriptor.versionArgs],
     cwd: host.cwd,
-    timeoutMs: 5_000,
+    timeoutMs: 15_000,
     outputLimitBytes: 64 * 1024,
     env: minimalEngineEnv(host.env),
   });

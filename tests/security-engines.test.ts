@@ -106,7 +106,7 @@ function createStubRunner(options: {
 
 test("versioned engine catalog pins exact versions and ships local Semgrep rules", () => {
   assert.equal(ENGINE_CATALOG_VERSION, "2026-12-24.1");
-  assert.equal(SEMGREP_RULES_VERSION, "2026-12-24.1");
+  assert.equal(SEMGREP_RULES_VERSION, "2026-12-24.2");
   assert.equal(existsSync(path.join(cwd, SEMGREP_RULES_RELATIVE_PATH)), true);
   assert.deepEqual([...DEPS_ENGINE_CHAIN], ["osv-scanner", "npm-audit"]);
   assert.deepEqual([...ENGINES_ENGINE_CHAIN], ["semgrep", "gitleaks", "zap-baseline"]);
@@ -362,7 +362,14 @@ test("deps module prefers installed OSV-Scanner and normalizes its findings into
     const scanCall = calls.find((call) => call.args.includes("scan"));
     assert.ok(scanCall);
     assert.equal(scanCall?.cwd, rootPath);
-    assert.deepEqual(scanCall?.args.slice(1), ["scan", "source", "-r", ".", "--format", "json"]);
+    assert.deepEqual(scanCall?.args.slice(1), [
+      "scan",
+      "source",
+      "--lockfile",
+      "package-lock.json",
+      "--format",
+      "json",
+    ]);
     assert.equal(scanCall?.env?.GROQ_API_KEY, undefined);
   } finally {
     await rm(rootPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -466,8 +473,16 @@ test("engines module runs all pinned local engines and reports per-engine states
     const semgrepCall = calls.find((call) => call.id === "semgrep" && call.args.includes("scan"));
     assert.ok(semgrepCall);
     assert.ok(semgrepCall?.args.includes("--metrics=off"));
+    assert.ok(semgrepCall?.args.includes("--disable-version-check"));
     assert.ok(semgrepCall?.args.some((arg) => arg.endsWith(path.join("resources", "security", "semgrep-rules.yml"))));
     assert.equal(semgrepCall?.args.includes("p/security-audit"), false);
+    const zapCall = calls.find((call) => call.id === "zap-baseline" && call.args.includes("-t"));
+    assert.ok(zapCall);
+    assert.equal(zapCall?.args[1], "-t");
+    assert.equal(zapCall?.args[2], "http://127.0.0.1:3329");
+    assert.equal(zapCall?.args[3], "-J");
+    assert.match(String(zapCall?.args[4]), /report\.json$/);
+    assert.deepEqual(zapCall?.args.slice(-2), ["-z", "-silent"]);
   } finally {
     await rm(rootPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }

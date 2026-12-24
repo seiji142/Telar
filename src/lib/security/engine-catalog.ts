@@ -4,7 +4,7 @@
  * binary, a rule bundle or a database.
  */
 export const ENGINE_CATALOG_VERSION = "2026-12-24.1";
-export const SEMGREP_RULES_VERSION = "2026-12-24.1";
+export const SEMGREP_RULES_VERSION = "2026-12-24.2";
 export const SEMGREP_RULES_RELATIVE_PATH = "resources/security/semgrep-rules.yml";
 
 export type SecurityEngineId = "osv-scanner" | "npm-audit" | "semgrep" | "gitleaks" | "zap-baseline";
@@ -110,7 +110,7 @@ export const SECURITY_ENGINE_CATALOG: readonly SecurityEngineDescriptor[] = [
     version: "2.17.1",
     versionArgs: ["--version"],
     versionPattern: "(\\d+\\.\\d+\\.\\d+)",
-    timeoutMs: 120_000,
+    timeoutMs: 300_000,
     outputLimitBytes: TWO_MIB,
     maxFindings: 200,
     network: false,

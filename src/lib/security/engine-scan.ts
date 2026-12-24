@@ -93,7 +93,7 @@ function argsForEngine(
   const rootPath = input.project.rootPath ?? host.cwd;
   switch (descriptor.id) {
     case "osv-scanner":
-      return ["scan", "source", "-r", ".", "--format", "json"];
+      return ["scan", "source", "--lockfile", "package-lock.json", "--format", "json"];
     case "npm-audit":
       return ["audit", "--json", "--package-lock-only"];
     case "semgrep":
@@ -101,6 +101,7 @@ function argsForEngine(
         "scan",
         "--json",
         "--metrics=off",
+        "--disable-version-check",
         "--config",
         path.resolve(host.cwd, SEMGREP_RULES_RELATIVE_PATH),
         rootPath,
@@ -117,7 +118,7 @@ function argsForEngine(
         "--no-banner",
       ];
     case "zap-baseline":
-      return ["-t", input.project.baseUrl, "-J", reportPath ?? ""];
+      return ["-t", input.project.baseUrl, "-J", reportPath ?? "", "-z", "-silent"];
   }
 }
 

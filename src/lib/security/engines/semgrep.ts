@@ -37,7 +37,10 @@ export function parseSemgrepOutput(
   for (const rawResult of root.results) {
     if (findings.length >= maxFindings) break;
     const result = record(rawResult);
-    const checkId = truncateRedacted(text(result.check_id), 160);
+    const rawCheckId = truncateRedacted(text(result.check_id), 160);
+    const telarMarker = ".telar.";
+    const markerIndex = rawCheckId.indexOf(telarMarker);
+    const checkId = markerIndex >= 0 ? rawCheckId.slice(markerIndex + 1) : rawCheckId;
     if (!checkId) continue;
     const filePath = normalizeEnginePath(result.path, options.rootPath);
     if (!filePath) continue;
