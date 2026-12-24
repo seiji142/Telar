@@ -186,6 +186,15 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   protection bloquea el push. Usá un valor por debajo del patrón (p. ej.
   `sk_live_FAKE1234567ef`) y, si ya está en commits locales no pusheados,
   reescribí la historia con rama de backup, sin `push --force`.
+- Un parche que arregla un control no debe cubrir en silencio otro hallazgo
+  separado (el CSP por defecto va sin `frame-ancestors`); si un parche resuelve
+  algo colateralmente, **Revertir** re-escanea y reabre todo lo medido de nuevo.
+- La lista activa de Seguridad muestra solo pendientes; aplicados/resueltos/
+  descartados van en “Ver cerrados (N)” y los contadores deben sumar:
+  `pendientes + aplicados + resueltos = total`.
+- Un fixture que sirve configuración debe leerla en cada request y usar una
+  extensión que el project-scanner indexe (`.js`, no `.mjs`); si cachea el
+  módulo, el re-escaneo ve el estado viejo.
 
 ## Ramas del Proyecto
 

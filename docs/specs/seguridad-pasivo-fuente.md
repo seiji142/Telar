@@ -209,3 +209,7 @@ motivo.
   críticos/altos y ambos rollbacks restauraron el archivo original; UI desktop y
   mobile sin overflow con Proponer habilitado en CSP y deshabilitado en CORS;
   suite 401 tests (400 pass / 1 skip), typecheck/lint/build/ci_checks verdes.
+- **L3 (publicación 2026-12-24):** tras los fixes de contadores (CSP sin
+  `frame-ancestors`: 9→8→9), lista activa con “Ver cerrados” y reapertura en
+  rollback, PR #31 mergeado en `main` (`2582055`); 402 tests (401 pass / 1 skip),
+  CI en verde (ajuste de presupuesto solo en test XSS para runner lento).
