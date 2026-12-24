@@ -80,12 +80,32 @@ Reglas:
   o `qa-test.ps1` (test).
 - `qa-test.ps1` imprime `sirviendo <ref>@<sha>`: si algo se rompe, sabés qué
   revisión estabas mirando.
-- `-Stop` baja solo los PIDs que anotó el script; nunca se mata por puerto.
-- `-Prune` borra los proyectos cuya carpeta ya no existe (los `C:\dev\wt\*`
-  efímeros, y las filas zombi del seed). Sin `-Prune` no se borra nada.
+- **Toda validación funcional o pre-PR usa targets del catálogo**
+  (`qa/projects.json` de la revisión desplegada). No se crean proyectos por
+  API a mano en `app_db_test` ni se levantan fixtures con `Start-Process` fuera
+  del entorno; si falta un target, se declara en el catálogo y se despliega.
+  Los catálogos locales (`<QA_TEST_ROOT>/projects.json`) solo pisan campos de
+  slugs ya declarados en el versionado, nunca agregan targets nuevos.
+- Puertos reservados del test, derivados del catálogo: app `3300`, base `5433`,
+  demo `3301`, fixtures `3320`-`3325`, seguridad `3326`-`3329` (vulnerable,
+  propose, healthy, passive). El bloque de desarrollo
+  (`3110/3200/3314/3316/3319/5432`) no se toca.
+- Los targets con `setup` son copias mutables en
+  `<QA_TEST_ROOT>\targets\<slug>` (por defecto `C:\dev\qa-test\targets\...`)
+  que el deploy recrea y resetea desde el fixture versionado en cada corrida
+  (fixture + `tsconfig` + TypeScript copiado + commit base git). No se editan a
+  mano ni se guardan dentro del checkout versionado; `-Stop` no las borra.
+  La regla `linkTypescript` sigue valiendo solo para targets dentro del
+  checkout; los mutables usan `setup.copyTypescript`.
+- `-Status` muestra cada target del catálogo con su puerto y dueño.
+- `-Stop` baja solo los PIDs que anotó el script y sus descendientes vivos
+  (p. ej. el `start-server.js` de `next dev` o el postgres hijo), espera que
+  los puertos queden libres y nunca mata por puerto. `-Prune` borra los
+  proyectos cuya carpeta ya no existe; sin `-Prune` no se borra nada.
 - Un target del catálogo con `ephemeral: true` ausente es un aviso; uno estable
-  ausente aborta el deploy antes de mapear.
-- Las funciones compartidas (puertos, estado, health) viven en
+  ausente aborta el deploy antes de mapear. Un puerto reservado ocupado por un
+  proceso ajeno falla con dueño/PID y comando.
+- Las funciones compartidas (puertos, estado, health, stop) viven en
   `scripts/qa-lib.ps1`; si arreglás un bug ahí, arregla los dos entornos.
 
 ## Clasificacion del cambio: ODD por defecto, SDD cuando se dispara

@@ -2,18 +2,29 @@
   "$comment": [
     "Catalog of the projects the TEST environment audits (scripts/qa-test.ps1).",
     "The development environment (scripts/qa-env.ps1) keeps its own fixtures.",
-    "Ports belong to the script (3300 app, 5433 database): the catalog only says what",
-    "to test and how to serve it.",
+    "Ports belong to the catalog: the app uses 3300, Postgres 5433, and every target",
+    "declares its fixed port in serve.port / baseUrl. Target ports must stay outside",
+    "the development block (3110/3200/3314/3316/3319/5432).",
     "root: relative to the test checkout when it is not absolute; ${VAR} is expanded and",
     "an unset variable skips the target with a warning instead of inventing a path.",
+    "${QA_TEST_ROOT} resolves to the test environment root (default C:\\dev\\qa-test).",
     "serve: program + args, never a shell string. Without `serve` the script assumes the",
     "target is already up and only checks baseUrl.",
+    "healthPath: HTTP path checked on baseUrl after `serve` starts; healthTimeoutSec",
+    "defaults to 60 seconds.",
     "ephemeral: true means the folder may disappear (C:\\dev\\wt worktrees); a missing one",
     "is a warning, and -Prune removes its project row. A missing non-ephemeral folder",
     "fails the deploy before mapping anything.",
     "linkTypescript: true links the checkout's node_modules/typescript into the target so",
     "the compile gate can run. Only for targets that live inside the checkout; a target",
-    "outside it is never touched."
+    "outside it is never touched.",
+    "setup: declarative preparation for mutable targets. The script recreates the target",
+    "root under ${QA_TEST_ROOT}/targets/<slug> from the versioned fixture (`from`), writes",
+    "the inline tsconfig.json, copies the checkout's TypeScript into node_modules/typescript",
+    "when copyTypescript is true, and creates a single git baseline commit when gitInit is",
+    "true. Mutable targets are reset on every deploy so Proponer/Aplicar/Revertir never",
+    "leave state behind. The local catalog may override declared slugs only; it cannot",
+    "invent new targets."
   ],
   "targets": [
     {
@@ -23,6 +34,7 @@
       "baseUrl": "http://127.0.0.1:3320",
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "hover-overflow", "3320"], "port": 3320 },
+      "healthPath": "/",
       "ephemeral": false
     },
     {
@@ -32,6 +44,7 @@
       "baseUrl": "http://127.0.0.1:3321",
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "interacciones", "3321"], "port": 3321 },
+      "healthPath": "/",
       "ephemeral": false
     },
     {
@@ -41,6 +54,7 @@
       "baseUrl": "http://127.0.0.1:3322",
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "huecos", "3322"], "port": 3322 },
+      "healthPath": "/",
       "ephemeral": false
     },
     {
@@ -50,6 +64,7 @@
       "baseUrl": "http://127.0.0.1:3323",
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "scroll-overflow", "3323"], "port": 3323 },
+      "healthPath": "/",
       "ephemeral": false
     },
     {
@@ -59,6 +74,7 @@
       "baseUrl": "http://127.0.0.1:3324",
       "framework": "HTML estático",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "teclado-tapado", "3324"], "port": 3324 },
+      "healthPath": "/",
       "ephemeral": false
     },
     {
@@ -68,8 +84,83 @@
       "baseUrl": "http://127.0.0.1:3325",
       "framework": "HTML estático + TypeScript",
       "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/serve.mjs", "ts-badge", "3325"], "port": 3325 },
+      "healthPath": "/",
       "ephemeral": false,
       "linkTypescript": true
+    },
+    {
+      "slug": "fixture-security-vulnerable",
+      "name": "QA · security vulnerable",
+      "root": "tests/fixtures/security-vulnerable",
+      "baseUrl": "http://127.0.0.1:3326",
+      "framework": "HTML + TypeScript",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/security-fixture-server.mjs", "vulnerable", "3326"], "port": 3326 },
+      "healthPath": "/",
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-security-propose",
+      "name": "QA · security propose",
+      "root": "${QA_TEST_ROOT}/targets/fixture-security-propose",
+      "baseUrl": "http://127.0.0.1:3327",
+      "framework": "Git + TypeScript",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/security-fixture-server.mjs", "vulnerable", "3327"], "port": 3327 },
+      "healthPath": "/",
+      "ephemeral": false,
+      "setup": {
+        "from": "tests/fixtures/security-vulnerable",
+        "gitInit": true,
+        "tsconfig": {
+          "compilerOptions": {
+            "target": "ES2022",
+            "module": "ESNext",
+            "moduleResolution": "Bundler",
+            "lib": ["ES2022", "DOM"],
+            "strict": true,
+            "noEmit": true,
+            "skipLibCheck": true
+          },
+          "include": ["**/*.ts"]
+        },
+        "copyTypescript": true
+      }
+    },
+    {
+      "slug": "fixture-security-healthy",
+      "name": "QA · security healthy",
+      "root": "tests/fixtures/security-healthy",
+      "baseUrl": "http://127.0.0.1:3328",
+      "framework": "HTML + TypeScript",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/security-fixture-server.mjs", "healthy", "3328"], "port": 3328 },
+      "healthPath": "/",
+      "ephemeral": false
+    },
+    {
+      "slug": "fixture-security-passive",
+      "name": "QA · security passive",
+      "root": "${QA_TEST_ROOT}/targets/fixture-security-passive",
+      "baseUrl": "http://127.0.0.1:3329",
+      "framework": "Git + TypeScript",
+      "serve": { "program": "node", "cwd": ".", "args": ["tests/fixtures/security-passive-server.mjs", "${QA_TEST_ROOT}/targets/fixture-security-passive", "3329"], "port": 3329 },
+      "healthPath": "/",
+      "ephemeral": false,
+      "setup": {
+        "from": "tests/fixtures/security-passive-app",
+        "gitInit": true,
+        "tsconfig": {
+          "compilerOptions": {
+            "target": "ES2022",
+            "module": "ESNext",
+            "moduleResolution": "Bundler",
+            "allowJs": true,
+            "checkJs": false,
+            "noEmit": true,
+            "skipLibCheck": true
+          },
+          "include": ["**/*.js"]
+        },
+        "copyTypescript": true
+      }
     },
     {
       "slug": "demo-shop",
@@ -83,6 +174,8 @@
         "args": ["node_modules/next/dist/bin/next", "dev", "-p", "3301"],
         "port": 3301
       },
+      "healthPath": "/",
+      "healthTimeoutSec": 120,
       "ephemeral": false
     }
   ]
