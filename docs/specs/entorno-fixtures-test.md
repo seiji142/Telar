@@ -1,6 +1,6 @@
 ---
 titulo: Entorno de test con catálogo versionado de targets y fixtures mutables
-estado: borrador  # borrador | aprobado | implementado
+estado: implementado  # borrador | aprobado | implementado
 entradas:
   - Plan `odd/tasks/entorno-fixtures-test.md` (decisión humana 2026-12-23)
   - `scripts/qa-test.ps1`, `scripts/qa-lib.ps1`, `qa/projects.json` y el catálogo local `C:\dev\qa-test\projects.json`
@@ -265,9 +265,36 @@ confirma el humano en el chat antes del PR.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL]: pendiente de implementación.
-- Qué sección de este spec cambia por el fix: pendiente.
-- Test anti-regresión que lo cubre: pendiente.
+- Fix aplicado **[LOCAL]**: el `git worktree` que usa el gate de parches solo
+  materializa archivos versionados en el repo mutable; un junction o
+  `node_modules` sin trackear no aparece en el sandbox y el gate cae en
+  `sin-typescript-instalado`. Por eso `setup.copyTypescript` copia TypeScript
+  dentro del target mutable antes del commit base git (y `linkTypescript` sigue
+  restringido a targets dentro del checkout). Qué sección de este spec cambia:
+  §5 D3. Test anti-regresión: `tests/qa-catalog.test.ts` exige
+  `setup.copyTypescript` y el flujo real de Proponer/Aplicar en `:3329` dio
+  `gate=ok`.
+- Fix aplicado **[LOCAL]**: `-Stop` matando solo PIDs raíz dejaba vivo el hijo
+  `start-server.js` de `next dev` ocupando `:3301` y el postgres hijo de
+  `dev-db.mjs`. Ahora `Stop-QaEnv` recolecta el árbol de descendientes antes de
+  matar, espera su salida y libera los puertos registrados en `.qa-env.json`.
+  Qué sección de este spec cambia: §5 D6. Test anti-regresión: `-Stop` real
+  dejó libres `3300`, `5433`, `3301` y `3320`-`3329` 13 procesos bajados; el
+  segundo deploy reinició sin puertos huérfanos.
+- Fix aplicado **[GENERAL]**: toda copia mutable que se edita con
+  Proponer/Aplicar/Revertir debe recrearse desde el fixture en cada deploy (o
+  el estado de una verificación contamina la siguiente); el reset por defecto
+  vuelve reproducible el entorno y deja el archivo byte a byte igual al
+  fixture. Qué sección de este spec cambia: §5 D2. Test anti-regresión: tercer
+  deploy tras dejar `security-config.js` con CSP aplicada lo restauró byte a
+  byte (`equalBytes=true`) y el header volvió a faltar.
+- Fix aplicado **[LOCAL]**: un `git clone` de Windows con `core.autocrlf` puede
+  dejar CRLF en el fixture mientras el rollback escribe LF; el flujo real de
+  Revertir restaura contenido semántico y el reset de deploy restaura bytes
+  exactos del fixture. Las variables se fuerzan locales al repo mutable
+  (`core.autocrlf=false`) para que el baseline sea estable. Qué sección de
+  este spec cambia: §5 D1/D2. Test anti-regresión: comparación de bytes del
+  target reseteado contra el fixture (`equalBytes=true`).
 
 ## 9. Log del cambio
 
@@ -279,3 +306,20 @@ confirma el humano en el chat antes del PR.
   `setup` declarativo en el catálogo (sin scripts por target); D2 reset de
   mutables en cada deploy (sin flag); D3 TypeScript copiado dentro del target
   mutable y versionado en su commit base (no junction fuera del checkout).
+- **L3 (implementación y medición, 2026-12-23):** catálogo con los 4 targets de
+  seguridad (`3326`-`3329`), `qa-test.ps1`/`qa-lib.ps1` con puertos derivados
+  del catálogo, merge local restrictivo, `healthPath`, setup/reset mutable y
+  `-Stop` por árbol de procesos; `tests/qa-catalog.test.ts` (5 tests nuevos,
+  suite 407 tests: 406 pass / 1 skip). Verificación real en test (`:3300`,
+  `app_db_test` en `:5433`, `verify/entorno-fixtures@db75279`): limpiados
+  proyectos `11`-`14` y servidores manuales `:3412`/`:3413`/`:3414`; deploy
+  fresco con 11 targets y proyectos `4`-`10` + `47`-`50`; `-Status` listó todos;
+  segundo deploy reutilizó los mismos IDs y reseteó mutables; ciclo pasivo
+  `:3329`: 9 hallazgos (8 resolubles), CSP aplicado → header real
+  `Content-Security-Policy: default-src 'self'`; `HttpOnly` aplicado →
+  `set-cookie: ...; HttpOnly`; rollbacks restauraron contenido y requests
+  reales sin header/flag; deploy tras dejar CSP aplicada restauró bytes del
+  fixture; colisión en `:3326` falló con `exit 1`, PID/comando ajeno intacto;
+  `-Stop` dejó libres todos los puertos del test sin tocar dev
+  (`3110`/`5432`/`3314`/`3316`/`3319`). `typecheck`, `lint`, `build` y
+  `ci_checks.py` en verde.
