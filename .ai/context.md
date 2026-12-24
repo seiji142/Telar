@@ -186,6 +186,33 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   protection bloquea el push. Usá un valor por debajo del patrón (p. ej.
   `sk_live_FAKE1234567ef`) y, si ya está en commits locales no pusheados,
   reescribí la historia con rama de backup, sin `push --force`.
+- Un parche que arregla un control no debe cubrir en silencio otro hallazgo
+  separado (el CSP por defecto va sin `frame-ancestors`); si un parche resuelve
+  algo colateralmente, **Revertir** re-escanea y reabre todo lo medido de nuevo.
+- La lista activa de Seguridad muestra solo pendientes; aplicados/resueltos/
+  descartados van en “Ver cerrados (N)” y los contadores deben sumar:
+  `pendientes + aplicados + resueltos = total`.
+- Un fixture que sirve configuración debe leerla en cada request y usar una
+  extensión que el project-scanner indexe (`.js`, no `.mjs`); si cachea el
+  módulo, el re-escaneo ve el estado viejo.
+- Los targets mutables del entorno de test son copias desechables en
+  `<QA_TEST_ROOT>\targets\<slug>` (por defecto `C:\dev\qa-test\targets\<slug>`),
+  se recrean desde el fixture versionado en cada deploy y no viven dentro del
+  checkout. `setup` es declarativo (`from`, `gitInit`, `tsconfig`,
+  `copyTypescript`): no hay scripts por target. Copiá TypeScript dentro del
+  target antes del commit base git; un junction o `node_modules` sin trackear
+  no aparece en el `git worktree` del sandbox y el gate cae en
+  `sin-typescript-instalado`.
+- El catálogo versionado `qa/projects.json` es el piso: el catálogo local
+  (`<QA_TEST_ROOT>\projects.json`) solo pisa campos de slugs ya declarados y
+  nunca inventa targets. Los puertos reservados (app `3300`, base `5433`, demo
+  `3301`, fixtures `3320`-`3325`, seguridad `3326`-`3329`) se derivan del
+  catálogo, no de una lista fija; toda validación funcional usa esos targets.
+- `-Stop` de un entorno de test debe bajar el árbol de descendientes de los
+  PIDs que registró (p. ej. `start-server.js` hijo de `next dev` y el postgres
+  hijo), esperar procesos y puertos liberados, y nunca matar por puerto. Si un
+  puerto reservado está ocupado por un proceso ajeno, el deploy falla con
+  dueño/PID y comando sin tocarlo.
 
 ## Ramas del Proyecto
 

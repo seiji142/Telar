@@ -4,22 +4,26 @@
   Uso:
     .\scripts\qa-test.ps1                 # deploy completo (clona/actualiza, compila, levanta, mapea)
     .\scripts\qa-test.ps1 -Ref main       # sirve main en vez de develop
-    .\scripts\qa-test.ps1 -Status         # qué está arriba, qué revisión, qué proyectos
-    .\scripts\qa-test.ps1 -Stop           # baja solo lo que este script levantó
+    .\scripts\qa-test.ps1 -Status         # qué está arriba, qué revisión, qué targets/proyectos
+    .\scripts\qa-test.ps1 -Stop           # baja solo lo que este script levantó (y sus hijos)
     .\scripts\qa-test.ps1 -Prune          # borra proyectos cuya carpeta ya no existe
     .\scripts\qa-test.ps1 -NoMap          # registra pero no re-mapea
     .\scripts\qa-test.ps1 -Force          # permite árbol sucio y re-crear proyectos con ruta distinta
 
   Reglas:
     - La URL es fija: http://127.0.0.1:3300 . La revisión que sirve se imprime al final.
-    - Puertos propios (3300 app, 3301 demo, 3320-3324 fixtures, 5433 Postgres): no
-      se pisan con el entorno de desarrollo (3110/3200/3314/3316/3319/5432), así que
-      los dos pueden estar arriba a la vez.
+    - Puertos propios (3300 app, 5433 Postgres, y los puertos de los targets del
+      catálogo: 3301 demo, 3320-3329 fixtures/seguridad): se derivan de
+      qa/projects.json y no se pisan con el bloque de desarrollo
+      (3110/3200/3314/3316/3319/5432).
     - Base propia en su propio cluster (`app_db_test` en :5433): -Stop del test no
       puede tumbar el Postgres de desarrollo.
-    - Nunca mata por puerto: -Stop baja solo los PIDs que guardó.
-    - El catálogo (`qa/projects.json` de la revisión desplegada) es la fuente de qué
-      se testea. Un target efímero ausente avisa; uno estable ausente aborta el deploy.
+    - Nunca mata por puerto: -Stop baja solo los PIDs que guardó (y sus
+      descendientes vivos).
+    - El catálogo (`qa/projects.json` de la revisión desplegada) es la fuente de
+      qué se testea; el catálogo local solo puede pisar slugs ya declarados.
+    - Los targets con `setup` son copias mutables en <QA_TEST_ROOT>\targets\<slug>
+      que se recrean/resetean en cada deploy desde el fixture versionado.
 #>
 param(
   [string]$Root = $env:QA_TEST_ROOT,
@@ -38,29 +42,32 @@ $ErrorActionPreference = "Continue"
 . (Join-Path $PSScriptRoot "qa-lib.ps1")
 
 if (-not $Root) { $Root = "C:\dev\qa-test" }
+$Root = [System.IO.Path]::GetFullPath($Root)
+# Expand-QaValue y los args de serve resuelven ${QA_TEST_ROOT} contra esta corrida.
+$env:QA_TEST_ROOT = $Root
 $appDir = Join-Path $Root "app"
 $logsDir = Join-Path $Root "logs"
 $statePath = Join-Path $Root ".qa-env.json"
 $localCatalogPath = Join-Path $Root "projects.json"
+$targetsRoot = Join-Path $Root "targets"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
 $appPort = 3300
 $dbPort = 5433
 $dbName = "app_db_test"
 $dbUrl = "postgresql://postgres:postgres@127.0.0.1:$dbPort/$dbName"
-# 3301 demo y 3320-3324 fixtures: fuera del bloque del entorno de desarrollo
-# (3110/3200/3314/3316/3319), que puede estar arriba al mismo tiempo.
-$targetPorts = @(3301, 3320, 3321, 3322, 3323, 3324, 3325)
-$fixedPorts = @($appPort) + $targetPorts + @($dbPort)
 
-function Write-Step([string]$Text) { Write-Host $Text -ForegroundColor Cyan }function Write-Dim([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkGray }
+function Write-Step([string]$Text) { Write-Host $Text -ForegroundColor Cyan }
+function Write-Dim([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkGray }
 function Write-Warn([string]$Text) { Write-Host "  aviso: $Text" -ForegroundColor Yellow }
 
 <#
   Enlaza el TypeScript del checkout dentro de un target que vive en el propio
   checkout. El gate compila con el compilador del proyecto auditado (nunca el de
   Telar), así que sin este link el veredicto sería "skipped ·
-  sin-typescript-instalado". Un target fuera del checkout no se toca jamás.
+  sin-typescript-instalado". Un target fuera del checkout no se toca jamás: los
+  targets mutables usan `setup.copyTypescript` (copia versionada en su propio
+  git), no este enlace.
 #>
 function Add-QaTypescriptLink([string]$Name, [string]$TargetRoot, [string]$CheckoutRoot) {
   $root = [System.IO.Path]::GetFullPath($TargetRoot)
@@ -122,8 +129,28 @@ function Resolve-TargetRoot($Target) {
   return [System.IO.Path]::GetFullPath((Join-Path $appDir $expanded))
 }
 
-function Get-Catalog {
-  $catalogPath = Join-Path $appDir "qa\projects.json"
+function Get-TargetPort($Target) {
+  if ($Target.serve -and $Target.serve.port) { return [int]$Target.serve.port }
+  $baseUrl = Expand-QaValue ([string]$Target.baseUrl)
+  if ([string]::IsNullOrWhiteSpace($baseUrl) -or $baseUrl -match '\$\{') { return $null }
+  try {
+    $uri = [System.Uri]$baseUrl
+    if ($uri.IsAbsoluteUri -and $uri.Port -gt 0) { return [int]$uri.Port }
+  } catch { }
+  return $null
+}
+
+function Get-TargetHealthUrl($Target) {
+  $baseUrl = Expand-QaValue ([string]$Target.baseUrl)
+  if ([string]::IsNullOrWhiteSpace($baseUrl)) { return $null }
+  $healthPath = [string]$Target.healthPath
+  if ([string]::IsNullOrWhiteSpace($healthPath)) { $healthPath = "/" }
+  if (-not $healthPath.StartsWith("/")) { $healthPath = "/" + $healthPath }
+  return ($baseUrl.TrimEnd("/") + $healthPath)
+}
+
+function Get-Catalog([string]$CatalogBase = $appDir) {
+  $catalogPath = Join-Path $CatalogBase "qa\projects.json"
   if (-not (Test-Path $catalogPath)) {
     Write-Host "ROJO: el checkout no trae qa/projects.json ($catalogPath)." -ForegroundColor Red
     Write-Host "La revisión servida es $(Get-AppSha): si esperabas otra, el fetch falló y el checkout quedó atrasado."
@@ -133,18 +160,62 @@ function Get-Catalog {
   # 5.1 lo leería como ANSI y convertiría "QA · x" en "QA Â· x".
   $catalog = Get-Content $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-  # Suma o pisa por slug para no commitear rutas de esta máquina.
+  # El catálogo local solo pisa targets ya declarados en el versionado: nunca
+  # inventa slugs nuevos. Se conserva el orden del catálogo versionado.
   if (Test-Path $localCatalogPath) {
     try {
       $local = Get-Content $localCatalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      $targets = @($catalog.targets)
       $bySlug = @{}
-      foreach ($target in @($catalog.targets)) { $bySlug[[string]$target.slug] = $target }
-      foreach ($target in @($local.targets)) { $bySlug[[string]$target.slug] = $target }
-      $catalog.targets = @($bySlug.Values)
+      foreach ($target in $targets) { $bySlug[[string]$target.slug] = $true }
+      foreach ($localTarget in @($local.targets)) {
+        if (-not $localTarget) { continue }
+        $slug = [string]$localTarget.slug
+        if (-not $slug -or -not $bySlug.ContainsKey($slug)) {
+          Write-Warn "el catálogo local declara '$slug', que no existe en qa/projects.json; se ignora (no puede inventar targets)"
+          continue
+        }
+        foreach ($target in $targets) {
+          if ([string]$target.slug -eq $slug) {
+            foreach ($prop in $localTarget.PSObject.Properties) {
+              $target | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
+            }
+            break
+          }
+        }
+      }
+      $catalog.targets = $targets
     } catch {
       Write-Warn "el catálogo local no es JSON válido, se ignora: $($_.Exception.Message)"
     }
   }
+
+  # Valida identidad y puertos únicos de los targets efectivos.
+  $seenSlugs = @{}
+  $seenPorts = @{}
+  $validated = @()
+  foreach ($target in @($catalog.targets)) {
+    $slug = [string]$target.slug
+    if ([string]::IsNullOrWhiteSpace($slug)) {
+      Write-Host "ROJO: hay un target del catálogo sin slug." -ForegroundColor Red
+      exit 1
+    }
+    if ($seenSlugs.ContainsKey($slug)) {
+      Write-Host "ROJO: slug duplicado en el catálogo: '$slug'." -ForegroundColor Red
+      exit 1
+    }
+    $seenSlugs[$slug] = $true
+    $port = Get-TargetPort $target
+    if ($null -ne $port) {
+      if ($seenPorts.ContainsKey([string]$port)) {
+        Write-Host "ROJO: puerto duplicado :$port en '$slug' y '$($seenPorts[[string]$port])'." -ForegroundColor Red
+        exit 1
+      }
+      $seenPorts[[string]$port] = $slug
+    }
+    $validated += $target
+  }
+  $catalog.targets = $validated
   return $catalog
 }
 
@@ -153,11 +224,108 @@ function Get-AppSha {
   return (& git -C $appDir rev-parse --short HEAD 2>$null | Select-Object -First 1)
 }
 
+# --- Preparación de targets mutables ----------------------------------------
+function Remove-QaTree([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return }
+  for ($attempt = 1; $attempt -le 5; $attempt++) {
+    try {
+      Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+      return
+    } catch {
+      if ($attempt -eq 5) { throw }
+      Start-Sleep -Milliseconds 300
+      try {
+        Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+          try { $_.Attributes = [System.IO.FileAttributes]::Normal } catch { }
+        }
+      } catch { }
+    }
+  }
+}
+
+function Initialize-QaMutableTarget($Target, [string]$EnvRoot, [string]$CheckoutDir) {
+  $setup = $Target.setup
+  $slug = [string]$Target.slug
+  $name = [string]$Target.name
+  $resolvedRoot = Resolve-TargetRoot $Target
+  if (-not $resolvedRoot) {
+    Write-Host "ROJO: el target mutable '$name' tiene root sin resolver." -ForegroundColor Red
+    exit 1
+  }
+  $targetRoot = [System.IO.Path]::GetFullPath($resolvedRoot)
+  $prefix = [System.IO.Path]::GetFullPath((Join-Path $EnvRoot "targets")).TrimEnd('\') + '\'
+  if (-not $targetRoot.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Host "ROJO: el target mutable '$slug' debe vivir dentro de $prefix (root resuelto: $targetRoot)." -ForegroundColor Red
+    exit 1
+  }
+  $from = [string]$setup.from
+  if ([string]::IsNullOrWhiteSpace($from) -or [System.IO.Path]::IsPathRooted($from)) {
+    Write-Host "ROJO: el setup de '$slug' necesita un `from` relativo al checkout." -ForegroundColor Red
+    exit 1
+  }
+  $appPrefix = [System.IO.Path]::GetFullPath($CheckoutDir).TrimEnd('\') + '\'
+  $sourcePath = [System.IO.Path]::GetFullPath((Join-Path $CheckoutDir $from))
+  if (-not $sourcePath.StartsWith($appPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Host "ROJO: el fixture '$from' de '$slug' apunta fuera del checkout." -ForegroundColor Red
+    exit 1
+  }
+  if (-not (Test-Path -LiteralPath $sourcePath -PathType Container)) {
+    Write-Host "ROJO: no existe el fixture '$from' para '$slug' ($sourcePath)." -ForegroundColor Red
+    exit 1
+  }
+
+  Remove-QaTree $targetRoot
+  New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
+  foreach ($item in @(Get-ChildItem -LiteralPath $sourcePath -Force)) {
+    Copy-Item -LiteralPath $item.FullName -Destination $targetRoot -Recurse -Force
+  }
+
+  if ($null -ne $setup.tsconfig) {
+    $json = $setup.tsconfig | ConvertTo-Json -Depth 20
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $targetRoot "tsconfig.json"), $json + "`n", $utf8NoBom)
+  }
+
+  if ($setup.copyTypescript) {
+    $typescriptSource = Join-Path $CheckoutDir "node_modules\typescript"
+    if (-not (Test-Path -LiteralPath $typescriptSource -PathType Container)) {
+      Write-Host "ROJO: no hay TypeScript en $typescriptSource para copiar al target '$slug'." -ForegroundColor Red
+      exit 1
+    }
+    $nodeModules = Join-Path $targetRoot "node_modules"
+    New-Item -ItemType Directory -Force -Path $nodeModules | Out-Null
+    Copy-Item -LiteralPath $typescriptSource -Destination (Join-Path $nodeModules "typescript") -Recurse -Force
+  }
+
+  if ($setup.gitInit) {
+    & git -C $targetRoot config core.autocrlf false 2>&1 | Out-Null
+    & git -C $targetRoot init --quiet 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "ROJO: git init falló en el target mutable '$slug' ($targetRoot)." -ForegroundColor Red
+      exit 1
+    }
+    & git -C $targetRoot add -A 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "ROJO: git add falló en el target mutable '$slug'." -ForegroundColor Red
+      exit 1
+    }
+    & git -C $targetRoot -c user.name="Telar Test" -c user.email="telar-test@localhost" commit --quiet -m "fixture baseline ($slug)" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host "ROJO: git commit base falló en el target mutable '$slug'." -ForegroundColor Red
+      exit 1
+    }
+  }
+
+  Write-Dim "target mutable '$name' recreado en $targetRoot (desde $from)"
+}
+
 # --- Estado / status / stop --------------------------------------------------
 $state = Get-QaState $statePath
 
 if ($Stop) {
-  Stop-QaEnv $state $statePath
+  $stopPorts = @()
+  if ($state -and $state.PSObject.Properties.Name -contains "ports") { $stopPorts = @($state.ports) }
+  Stop-QaEnv $state $statePath $stopPorts
   return
 }
 
@@ -165,8 +333,16 @@ if ($Status) {
   Write-Step "Entorno de test · $Root"
   Write-Host ("App        :{0}  -> {1}" -f $appPort, (Get-QaPortOwner $appPort))
   Write-Host ("Postgres   :{0}  -> {1}" -f $dbPort, (Get-QaPortOwner $dbPort))
-  foreach ($port in $targetPorts) {
-    Write-Host ("Target     :{0}  -> {1}" -f $port, (Get-QaPortOwner $port))
+  $statusBase = if (Test-Path (Join-Path $appDir "qa\projects.json")) { $appDir } else { $repoRoot }
+  $statusCatalog = Get-Catalog $statusBase
+  foreach ($target in @($statusCatalog.targets)) {
+    $port = Get-TargetPort $target
+    $url = Expand-QaValue ([string]$target.baseUrl)
+    if ($null -ne $port) {
+      Write-Host ("Target     :{0}  {1}  {2}  -> {3}" -f $port, $target.slug, $url, (Get-QaPortOwner $port))
+    } else {
+      Write-Host ("Target     :     {0}  {1}" -f $target.slug, $url)
+    }
   }
   Write-Host ("Revisión   : {0}" -f (Get-AppSha))
   Write-Host ("PIDs guardados: {0}" -f (@($state.pids) -join ", "))
@@ -185,7 +361,9 @@ if (Test-Path $statePath) {
   # El hash del lockfile sobrevive al reinicio: sin esto, cada corrida volvería
   # a instalar dependencias aunque nada cambió.
   $previousLockHash = $state.lockHash
-  Stop-QaEnv $state $statePath
+  $oldPorts = @()
+  if ($state -and $state.PSObject.Properties.Name -contains "ports") { $oldPorts = @($state.ports) }
+  Stop-QaEnv $state $statePath $oldPorts
   $state = Get-QaState $statePath
   if ($previousLockHash) {
     $state | Add-Member -NotePropertyName lockHash -NotePropertyValue $previousLockHash -Force
@@ -193,16 +371,9 @@ if (Test-Path $statePath) {
   # El puerto se libera cuando el proceso muere, no antes: sin esta espera el
   # chequeo de abajo fallaría contra nuestro propio reinicio.
   $deadline = (Get-Date).AddSeconds(15)
-  while ((Get-Date) -lt $deadline -and (Test-QaPort $appPort -or Test-QaPort $dbPort)) {
+  while ((Get-Date) -lt $deadline -and ((Test-QaPort $appPort) -or (Test-QaPort $dbPort))) {
     Start-Sleep -Milliseconds 300
   }
-}
-
-if (-not (Assert-QaPortsFree $fixedPorts)) {
-  # El reinicio ya bajó lo propio: si el puerto es de otro proceso, el entorno
-  # queda abajo y el mensaje tiene que decirlo.
-  if ($restartedOwn) { Write-Host "El entorno de test que estaba arriba quedó abajo." -ForegroundColor Yellow }
-  exit 1
 }
 
 New-Item -ItemType Directory -Force -Path $Root, $logsDir | Out-Null
@@ -285,8 +456,36 @@ if (-not (Test-Path $envPath)) {
 # El catálogo se lee acá, antes de levantar nada: si la revisión no lo trae,
 # el deploy tiene que fallar sin dejar la app y el Postgres huérfanos en sus
 # puertos (pasó el 2026-12-11 tras un fetch fallido).
-$catalog = Get-Catalog
+$catalog = Get-Catalog $appDir
 $base = "http://127.0.0.1:$appPort"
+$targetPorts = @()
+foreach ($target in @($catalog.targets)) {
+  $port = Get-TargetPort $target
+  if ($null -ne $port) { $targetPorts += [int]$port }
+}
+if ($targetPorts -contains $appPort -or $targetPorts -contains $dbPort) {
+  Write-Host "ROJO: el catálogo reserva :$appPort o :$dbPort para un target." -ForegroundColor Red
+  exit 1
+}
+$fixedPorts = @([int]$appPort, [int]$dbPort) + @($targetPorts | Select-Object -Unique)
+
+if ($restartedOwn) {
+  # En la primera corrida con un estado viejo (sin `ports`) los targets pueden
+  # tardar unos ms en liberar el puerto tras el árbol de procesos.
+  $deadline = (Get-Date).AddSeconds(15)
+  while ((Get-Date) -lt $deadline) {
+    $busy = @($fixedPorts | Where-Object { Test-QaPort ([int]$_) })
+    if ($busy.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 300
+  }
+}
+
+if (-not (Assert-QaPortsFree $fixedPorts)) {
+  # El reinicio ya bajó lo propio: si el puerto es de otro proceso, el entorno
+  # queda abajo y el mensaje tiene que decirlo.
+  if ($restartedOwn) { Write-Host "El entorno de test que estaba arriba quedó abajo." -ForegroundColor Yellow }
+  exit 1
+}
 
 # --- Dependencias y build ----------------------------------------------------
 $lockPath = Join-Path $appDir "package-lock.json"
@@ -296,7 +495,7 @@ if (-not (Test-Path $nodeModules) -or $state.lockHash -ne $lockHash) {
   Write-Step "Instalando dependencias (npm ci)..."
   Push-Location $appDir
   try {
-    & npm ci --no-audit --no-fund 2>&1 | Out-Null
+    & npm ci --include=dev --no-audit --no-fund 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
       Write-Host "ROJO: npm ci falló en el checkout de test." -ForegroundColor Red
       exit 1
@@ -316,6 +515,15 @@ try {
   }
 } finally { Pop-Location }
 
+# --- Targets mutables --------------------------------------------------------
+$mutableTargets = @($catalog.targets | Where-Object { $_.setup })
+if ($mutableTargets.Count -gt 0) {
+  Write-Step "Preparando targets mutables (reset desde fixtures)..."
+  foreach ($target in $mutableTargets) {
+    Initialize-QaMutableTarget $target $Root $appDir
+  }
+}
+
 # --- Procesos ----------------------------------------------------------------
 $pids = @()
 function Start-QaProcess([string]$Program, [string[]]$Arguments, [string]$WorkDir, [string]$Label) {
@@ -328,13 +536,17 @@ function Start-QaProcess([string]$Program, [string[]]$Arguments, [string]$WorkDi
   return $process
 }
 
+function Stop-QaPartial {
+  Stop-QaEnv ([pscustomobject]@{ pids = $pids; ports = $fixedPorts }) $statePath
+}
+
 Write-Step "Levantando Postgres de test (:$dbPort, $dbName)..."
 $env:PGD_PORT = "$dbPort"
 $env:PGD_DATABASE = $dbName
 Start-QaProcess "node" @("scripts/dev-db.mjs") $appDir "db" | Out-Null
 if (-not (Wait-QaPort $dbPort 45)) {
   Write-Host "ROJO: el Postgres de test no respondió en :$dbPort (ver $logsDir\db.err.log)." -ForegroundColor Red
-  Stop-QaEnv ([pscustomobject]@{ pids = $pids }) $statePath
+  Stop-QaPartial
   exit 1
 }
 
@@ -344,7 +556,7 @@ try {
   & npx drizzle-kit push --dialect postgresql --schema ./src/db/schema.ts --url $dbUrl --force 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) {
     Write-Host "ROJO: drizzle-kit push falló contra $dbUrl." -ForegroundColor Red
-    Stop-QaEnv ([pscustomobject]@{ pids = $pids }) $statePath
+    Stop-QaPartial
     exit 1
   }
 } finally { Pop-Location }
@@ -353,7 +565,7 @@ Write-Step "Levantando la app en :$appPort..."
 Start-QaProcess "node" @("node_modules/next/dist/bin/next", "start", "-p", "$appPort") $appDir "app" | Out-Null
 if (-not (Wait-QaHealth "http://127.0.0.1:$appPort/api/health" 60)) {
   Write-Host "ROJO: la app no respondió en /api/health (ver $logsDir\app.err.log)." -ForegroundColor Red
-  Stop-QaEnv ([pscustomobject]@{ pids = $pids }) $statePath
+  Stop-QaPartial
   exit 1
 }
 Write-Dim "app lista"
@@ -377,7 +589,7 @@ foreach ($target in @($catalog.targets)) {
     }
     Write-Host "ROJO: falta la carpeta de '$name' ($resolvedRoot) y no es efímero." -ForegroundColor Red
     Write-Host "Un target estable ausente es config rota: se aborta antes de mapear nada."
-    Stop-QaEnv ([pscustomobject]@{ pids = $pids }) $statePath
+    Stop-QaPartial
     exit 1
   }
 
@@ -399,16 +611,29 @@ foreach ($target in @($catalog.targets)) {
     } else {
       $label = "target-$(($target.slug -replace '[^a-zA-Z0-9-]', '-'))"
       Start-QaProcess ([string]$target.serve.program) $serveArgs $serveCwd $label | Out-Null
-      if ($target.serve.port -and -not (Wait-QaPort ([int]$target.serve.port) 30)) {
-        Write-Warn "el servidor de '$name' no abrió :$($target.serve.port); se registra igual"
+      $servePort = if ($target.serve.port) { [int]$target.serve.port } else { Get-TargetPort $target }
+      if ($servePort -and -not (Wait-QaPort $servePort 30)) {
+        Write-Host "ROJO: el servidor de '$name' no abrió :$servePort (ver $logsDir\$label.err.log)." -ForegroundColor Red
+        Stop-QaPartial
+        exit 1
+      }
+      $healthUrl = Get-TargetHealthUrl $target
+      if ($healthUrl) {
+        $healthTimeout = if ($target.healthTimeoutSec) { [int]$target.healthTimeoutSec } else { 60 }
+        if (-not (Wait-QaHealth $healthUrl $healthTimeout)) {
+          Write-Host "ROJO: '$name' no respondió salud en $healthUrl (ver $logsDir\$label.err.log)." -ForegroundColor Red
+          Stop-QaPartial
+          exit 1
+        }
       }
     }
   }
 
   $registered += [pscustomobject]@{
     name = $name
+    slug = [string]$target.slug
     root = $resolvedRoot
-    baseUrl = [string]$target.baseUrl
+    baseUrl = Expand-QaValue ([string]$target.baseUrl)
     framework = [string]$target.framework
     linkTypescript = [bool]$target.linkTypescript
   }
@@ -448,7 +673,7 @@ foreach ($entry in $registered) {
     $projectId = [int]$match.id
     Write-Dim "proyecto '$($entry.name)' ya existe (id $projectId)"
   }
-  $links += @{ name = $entry.name; id = $projectId }
+  $links += @{ name = $entry.name; id = $projectId; baseUrl = $entry.baseUrl }
 }
 
 if (-not $NoMap) {
@@ -486,6 +711,7 @@ $state = [pscustomobject]@{
   sha = $sha
   lockHash = $lockHash
   root = $Root
+  ports = @($fixedPorts)
 }
 Save-QaState $state $statePath
 
@@ -495,7 +721,7 @@ Write-Host "  URL fija: http://127.0.0.1:$appPort"
 Write-Host "  Base    : $dbUrl"
 Write-Host "  Revisión: $sha  ($appDir)"
 foreach ($link in $links) {
-  Write-Host ("  {0,-28} http://127.0.0.1:{1}/?project={2}" -f $link.name, $appPort, $link.id)
+  Write-Host ("  {0,-28} http://127.0.0.1:{1}/?project={2}  ·  {3}" -f $link.name, $appPort, $link.id, $link.baseUrl)
 }
 if ($skipped.Count -gt 0) {
   Write-Host ("  salteados: {0}" -f ($skipped -join ", ")) -ForegroundColor DarkYellow

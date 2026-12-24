@@ -34,11 +34,11 @@ En el slice de headers/cookies pasivos se creó el proyecto 14 y el servidor `:3
 
 | ID | Specs | Ruta | Estado |
 |----|-------|------|--------|
-| T1 | S1 | inline | pendiente — extender esquema de `qa/projects.json` y `qa-test.ps1` (puertos desde catálogo, setup/reset/health) |
-| T2 | S1, S2 | inline | pendiente — declarar targets de seguridad (vulnerable, propose-ready, healthy, passive-propose) y preparación de copias mutables |
-| T3 | S3, S4 | inline | pendiente — levantar/parar/status de targets, mapeo automático, URLs fijas, idempotencia y colisiones |
-| T4 | S5 | inline | pendiente — documentar regla de flujo y limpiar el proyecto 14 / server `:3414` ad hoc del entorno de test |
-| T5 | S5 | inline | pendiente — verificación real: `-Stop`, deploy limpio, `-Status`, segundo deploy, ciclo escanear→proponer→aplicar→revertir en target pasivo |
+| T1 | S1 | inline | hecho — `qa/projects.json` extiende esquema (`healthPath`, `healthTimeoutSec`, `setup`); `qa-test.ps1` deriva puertos del catálogo y `tests/qa-catalog.test.ts` valida invariantes |
+| T2 | S1, S2 | inline | hecho — targets de seguridad `3326`-`3329` (vulnerable, propose, healthy, passive) y preparación/reset de copias mutables en `C:\dev\qa-test\targets\<slug>` desde fixtures versionados (git + tsconfig + TypeScript copiado) |
+| T3 | S3, S4 | inline | hecho — `-Status`/`-Stop` completos (árbol de procesos y puertos libres), salud HTTP por target, mapeo automático de 11 targets, URLs fijas, idempotencia y colisión con dueño/PID |
+| T4 | S5 | inline | hecho — regla documentada en `.ai/commands.md`/`.ai/context.md`; proyecto 14, filas ad hoc `11`-`13` y servidores manuales `:3412`/`:3413`/`:3414` limpiados del entorno de test |
+| T5 | S5 | inline | hecho — verificación real `-Stop`, deploy limpio `verify/entorno-fixtures@db75279`, `-Status`, segundo deploy idempotente, ciclo pasivo completo y reset sobre `:3329` |
 
 ## Guardrails
 
@@ -57,3 +57,4 @@ En el slice de headers/cookies pasivos se creó el proyecto 14 y el servidor `:3
 ## Log
 
 - **L1 (humano, 2026-12-23):** al notar que el fixture `:3414` se levantaba a mano, pidió un entorno fijo con proyectos, URLs y recursos de despliegue establecidos, y solicitó dejarlo escrito como plan.
+- **L2 (implementación, 2026-12-23):** SDD `docs/specs/entorno-fixtures-test.md` + T1–T5 implementadas; preguntas abiertas cerradas (setup declarativo, reset en cada deploy, TypeScript copiado al commit base del mutable). Verificación real en test `:3300`/`app_db_test` con `verify/entorno-fixtures@db75279`: 11 targets, proyectos `4`-`10`+`47`-`50`, ciclo pasivo `:3329` completo (9→8→9, CSP y HttpOnly medidos con request real, rollbacks y reset byte a byte), colisión `:3326` con PID ajeno intacto y `-Stop` sin puertos huérfanos. Detalle en `docs/specs/entorno-fixtures-test.md` §9 y `docs/CHANGELOG.md`.

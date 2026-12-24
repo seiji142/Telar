@@ -10,7 +10,9 @@
 
   Reglas que no se negocian:
     - Nunca matar por puerto: matar por puerto puede bajarse el :3000 de otra
-      sesión. `Stop-QaEnv` mata solo los PIDs que el script guardó.
+      sesión. `Stop-QaEnv` mata solo los PIDs que el script guardó y sus
+      descendientes directos (para no dejar hijos huérfanos como el
+      `start-server.js` de `next dev`), nunca un proceso buscado por puerto.
     - Un puerto ocupado se reporta con PID y comando; no se elige otro en
       silencio (rompería las filas `baseUrl` de la base y los links del registro
       de issues).
@@ -64,13 +66,84 @@ function Save-QaState($State, [string]$Path) {
   $State | ConvertTo-Json -Depth 6 | Set-Content $Path -Encoding utf8
 }
 
-function Stop-QaEnv($State, [string]$Path) {
+<# Devuelve los PIDs registrados y todos sus descendientes vivos. Se consulta el
+    árbol antes de matar: si se mata primero al padre, el hijo queda huérfano y
+    con el PPID reasignado. #>
+function Get-QaProcessTreeIds([object[]]$RootIds) {
+  $seen = @{}
+  $ordered = New-Object System.Collections.ArrayList
+  $queue = New-Object System.Collections.Queue
+  foreach ($value in @($RootIds)) {
+    if (-not $value) { continue }
+    $id = 0
+    if (-not [int]::TryParse([string]$value, [ref]$id)) { continue }
+    if (-not $seen.ContainsKey($id)) {
+      $seen[$id] = $true
+      $queue.Enqueue($id)
+    }
+  }
+  while ($queue.Count -gt 0) {
+    $current = [int]$queue.Dequeue()
+    [void]$ordered.Add($current)
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$current" -ErrorAction SilentlyContinue)
+    foreach ($child in $children) {
+      $childId = [int]$child.ProcessId
+      if ($childId -gt 0 -and -not $seen.ContainsKey($childId)) {
+        $seen[$childId] = $true
+        $queue.Enqueue($childId)
+      }
+    }
+  }
+  return @($ordered.ToArray())
+}
+
+function Stop-QaEnv($State, [string]$Path, [int[]]$WaitPorts = @()) {
+  $rootIds = @()
+  if ($State -and $State.PSObject.Properties.Name -contains "pids") {
+    $rootIds = @($State.pids | Where-Object { $_ })
+  }
+  $allIds = @(Get-QaProcessTreeIds $rootIds)
   $stopped = 0
-  foreach ($pidValue in @($State.pids)) {
-    if (-not $pidValue) { continue }
-    Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue
+  # Primero los raíces para que no reaparezcan hijos; después el resto del árbol.
+  $orderedIds = @($rootIds) + @($allIds | Where-Object { $rootIds -notcontains $_ })
+  $uniqueIds = @($orderedIds | ForEach-Object { [int]$_ } | Select-Object -Unique)
+  foreach ($id in $uniqueIds) {
+    if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }
+    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
     $stopped += 1
   }
+
+  if ($uniqueIds.Count -gt 0) {
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+      $alive = @($uniqueIds | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+      if ($alive.Count -eq 0) { break }
+      Start-Sleep -Milliseconds 200
+    }
+  }
+
+  $ports = @()
+  if ($State -and $State.PSObject.Properties.Name -contains "ports") {
+    $ports += @($State.ports)
+  }
+  $ports += @($WaitPorts)
+  $ports = @($ports | Where-Object { $_ } | ForEach-Object { [int]$_ } | Select-Object -Unique)
+  if ($ports.Count -gt 0) {
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+      $busy = @($ports | Where-Object { Test-QaPort ([int]$_) })
+      if ($busy.Count -eq 0) { break }
+      Start-Sleep -Milliseconds 300
+    }
+    $stillBusy = @($ports | Where-Object { Test-QaPort ([int]$_) })
+    if ($stillBusy.Count -gt 0) {
+      Write-Host "  aviso: puertos que siguen ocupados tras -Stop:" -ForegroundColor Yellow
+      foreach ($port in $stillBusy) {
+        Write-Host ("    :{0} -> {1}" -f $port, (Get-QaPortOwner ([int]$port))) -ForegroundColor Yellow
+      }
+    }
+  }
+
   Remove-Item $Path -ErrorAction SilentlyContinue
   Write-Host "Bajados $stopped proceso(s) de este entorno." -ForegroundColor Green
 }
