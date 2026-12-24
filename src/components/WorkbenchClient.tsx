@@ -650,6 +650,11 @@ export function WorkbenchClient({
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
+                  title={
+                    tab.id === "security" && tab.badge
+                      ? `${tab.badge} hallazgo(s) pendiente(s)`
+                      : undefined
+                  }
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
                     active
                       ? "bg-[#19202E] text-slate-50"

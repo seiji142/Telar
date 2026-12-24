@@ -214,6 +214,8 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
   const pendingCount = findings.filter((finding) => finding.status === "pending").length;
   const dismissedCount = findings.filter((finding) => finding.status === "dismissed").length;
   const appliedCount = findings.filter((finding) => finding.status === "patched").length;
+  const resolvedCount = findings.filter((finding) => finding.status === "resolved").length;
+  const nonDismissedCount = findings.filter((finding) => finding.status !== "dismissed").length;
   const activeProposals = useMemo(() => {
     const map = new Map<number, SecurityPatchRunView>();
     for (const finding of findings) {
@@ -472,7 +474,9 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
               </span>
             )}
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500">{findings.filter((f) => f.status !== "dismissed").length} activos · {dismissedCount} descartados</div>
+          <div className="mt-0.5 text-[10px] text-slate-500">
+            {nonDismissedCount} totales · {dismissedCount} descartados
+          </div>
         </div>
         <div className="rounded-xl border border-[#1D2331] bg-[#10141C] px-4 py-3">
           <div className="text-[11px] text-slate-500">Último escaneo</div>
@@ -495,7 +499,9 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
           <div className="mt-1 font-mono text-sm font-semibold text-slate-100 tabular-nums">
             {pendingCount} pendientes
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500">{appliedCount} aplicados</div>
+          <div className="mt-0.5 text-[10px] text-slate-500">
+            {appliedCount} aplicados · {resolvedCount} resueltos
+          </div>
         </div>
       </div>
 
