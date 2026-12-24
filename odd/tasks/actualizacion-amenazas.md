@@ -88,12 +88,12 @@ mantenidos, con versión fijada y sin autoactualización en runtime.
 
 | ID | Specs | Ruta | Estado |
 |----|-------|------|--------|
-| T1 | S1 | inline | pendiente — catálogo de motores versionado, resolución de binario, chequeo de versión exacta y modelo de estado |
-| T2 | S2, S4 | inline | pendiente — runner común (spawn sin shell, timeout, cap, entorno mínimo) y parsers OSV/npm audit/Semgrep/gitleaks/ZAP con redacción y paths seguros |
-| T3 | S3 | inline | pendiente — módulos `deps`/`engines` en schema/guard/scan/dedupe, summary `engines`, claves estables y compatibilidad del default |
-| T4 | S5 | inline | pendiente — UI de módulos/motores, estado honesto, Proponer parche deshabilitado con motivo y textos de alcance actualizados |
-| T5 | S6 | inline | pendiente — fixtures de salida por motor y tests unitarios/integración |
-| T6 | S6 | inline | pendiente — verificación real en entorno de test `:3300` con targets del catálogo, documentación, spec §8 y replan |
+| T1 | S1 | inline | hecho — `engine-catalog.ts` con pins exactos (`osv-scanner 2.8.1`, `npm audit 11.19.1`, `semgrep 1.190.0`, `gitleaks 8.30.1`, `zap-baseline 2.17.1`), resolución env/PATH/npm-cli, chequeo de versión exacta y summary `engines` |
+| T2 | S2, S4 | inline | hecho — `engine-runner.ts` con spawn sin shell, entorno allowlist, timeout + kill de árbol POSIX/Windows + fallback duro, cap de stdio/reporte; adaptadores OSV/npm audit/Semgrep/gitleaks/ZAP con redacción, paths seguros y CVSS v3 |
+| T3 | S3 | inline | hecho — módulos `deps`/`engines` en schema/scope/scan/dedupe/service; default `sast/passive/xss` intacto; summary y estados por motor; sin resolución con módulo partial/skipped; apply/rollback re-escanea solo módulos locales |
+| T4 | S5 | inline | hecho — UI con módulos nuevos desmarcados, panel Motores (versión/estado/motivo/hallazgos), “En simple” y Proponer parche deshabilitado con motivo para deps/engines |
+| T5 | S6 | inline | hecho — fixtures JSON por motor + `tests/security-engine-adapters.test.ts` y `tests/security-engines.test.ts` (incluye tree-kill, pin npm real, cap de reporte, CVSS, excepción aislada) |
+| T6 | S6 | inline | hecho — verificación real en test `verify/amenazas@34b0e28` (`:3300`/`app_db_test`), UI desktop/mobile sin overflow, auditoría rol 3 APRUEBA tras fixes, spec §8/§9, CHANGELOG y replan |
 
 ## Guardrails
 
@@ -115,3 +115,17 @@ mantenidos, con versión fijada y sin autoactualización en runtime.
 Cerradas en `docs/specs/actualizacion-amenazas.md` §5: forma del catálogo de
 motores, política de red de `deps`, contrato de estado/versión y alcance de
 parcheo.
+
+## Log
+
+- **L1 (humano, 2026-12-24):** eligió el slice de actualización de amenazas
+  para especificar con adaptadores locales de versión fijada.
+- **L2 (spec, 2026-12-24):** `docs/specs/actualizacion-amenazas.md` en borrador
+  con preguntas cerradas; plan sin implementar. Humano aprobó con "dale".
+- **L3 (implementación y cierre, 2026-12-24):** T1–T6 hechos en commits
+  `c93da3c`, `34b0e28`, `aac0a72` (locales en `develop`). Auditoría rol 3
+  devolvió 3 bloqueantes (tree-kill, pin npm, cap de reporte), se corrigieron y
+  re-auditoría dictaminó APRUEBA (432 pass / 1 skip). Verificación real en
+  `verify/amenazas@34b0e28`: 8 hallazgos deps/engines, idempotencia, mismatch
+  versionado, Proponer parche 409, UI sin overflow y sin secretos crudos.
+  Spec actualizado a `implementado` con §8/§9; pendiente OK humano para PR.

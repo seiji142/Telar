@@ -1,6 +1,6 @@
 ---
 titulo: Actualización de detección de amenazas con adaptadores locales de versión fijada
-estado: borrador  # borrador | aprobado | implementado
+estado: implementado  # borrador | aprobado | implementado
 entradas:
   - Plan `odd/tasks/actualizacion-amenazas.md` (decisión humana 2026-12-24)
   - Estrategia acordada el 2026-12-19 (memoria `security/detection-update-strategy`): reglas/payloads propios versionados con fixtures + adaptadores locales a motores mantenidos
@@ -218,54 +218,64 @@ slice.
   (GHSA vs OSV) o descargar bases locales en runtime. `deps` requiere
   `package-lock.json` en la raíz auditada (si falta → módulo `skipped` motivo
   `sin-lockfile`, sin ejecutar). Si `osv-scanner` está instalado con su versión
-  exacta, corre:
-  `osv-scanner --format json --lockfile package-lock.json` con cwd raíz; si no,
-  intenta `npm audit --json --package-lock-only` usando el npm del Node actual
-  (o `QA_NPM_PATH`), sin `--fix` ni escritura. Ambos solo envían nombres/
-  versiones de paquetes del lockfile al registry/API configurados; nunca código
-  fuente ni variables de entorno. Red permitida solo con módulo `deps` explícito
-  + `authorized: true`; si la red falla/timeout el motor queda `failed` con
-  motivo acotado sin romper el resto del scan ni persistir el lockfile.
-  Severidades npm (`critical/high/moderate/low`) → `critico/alto/medio/bajo`;
-  OSV usa `database_specific.severity`/CVSS si existe, default `medio`.
-  Evidencia: `packageName`, `packageVersion`, `advisoryId`, `fixedVersion?`,
-  `engine`, `engineVersion`, resumen/remediación redactados (sin URLs externas
-  clicables ni código). Hallazgo: kind `deps-vulnerability`, code `SEC-05`,
-  sin `filePath`/`line` (no parcheable).
+  exacta (pin `2.8.1`), corre:
+  `osv-scanner scan source -r . --format json` con cwd raíz (el lockfile raíz
+  ya fue exigido); si no, intenta `npm audit --json --package-lock-only`
+  usando el `npm-cli.js` del Node actual (pin `11.19.1`, prioridad: nodeDir →
+  lib de Node → `npm_execpath`; override `QA_NPM_PATH`), sin `--fix` ni
+  escritura. Ambos solo envían nombres/versiones de paquetes del lockfile al
+  registry/API configurados; nunca código fuente ni variables de entorno. Red
+  permitida solo con módulo `deps` explícito + `authorized: true`; si la red
+  falla/timeout el motor queda `failed` con motivo acotado sin romper el resto
+  del scan ni persistir el lockfile. Severidades npm
+  (`critical/high/moderate/low`) → `critico/alto/medio/bajo`; OSV usa
+  `database_specific.severity`, score numérico o base score CVSS v3.x calculado
+  del vector (default `medio`). Evidencia: `packageName`, `packageVersion`,
+  `advisoryId`, `fixedVersion?`, `engine`, `engineVersion`, resumen/remediación
+  redactados con campos acotados (sin URLs externas clicables ni código).
+  Hallazgo: kind `deps-vulnerability`, code `SEC-05`, sin `filePath`/`line`
+  (no parcheable).
 - **D4 · `engines`: tres motores locales fijos, sin shell, con caps.** Se
   descarta shell (`exec`/string), ejecución de scripts de usuarios o reglas
   remotas. Orden fijo: Semgrep → gitleaks → ZAP baseline. Runner común:
   - `spawn(binary, argsArray, { cwd: rootPath, shell: false, windowsHide: true, env: minimalEnv })`;
-    `minimalEnv` conserva solo `PATH`, `PATHEXT`, `SystemRoot`, `ComSpec`,
-    `TEMP`, `TMP`, `HOME`, `USERPROFILE`, `LANG`, `LC_ALL`, `NODE_*` mínimos
-    necesarios; elimina `GROQ_API_KEY`, `DATABASE_URL`, tokens y cualquier
-    variable que matchee secreto; el motor no recibe credenciales de Telar.
+    `minimalEnv` conserva solo una allowlist OS/tooling (`PATH`, `PATHEXT`,
+    `SystemRoot`, `ComSpec`, `TEMP`, `TMP`, `HOME`, `USERPROFILE`, `APPDATA`,
+    `LOCALAPPDATA`, `LANG`, `LC_ALL`, `WINDIR`, `PROGRAMFILES*`, `PROGRAMDATA`,
+    `PYTHON*`, `NO_COLOR`); elimina `GROQ_API_KEY`, `DATABASE_URL`, tokens,
+    `npm_config_*`, `QA_*` y cualquier variable fuera de la allowlist; el motor
+    no recibe credenciales de Telar. Los overrides `.js/.mjs/.cjs` se ejecutan
+    con el `node` del proceso (nunca shell); posix crea process group y Windows
+    mata el árbol con `taskkill.exe /T /F` (spawn directo).
   - timeout por motor (Semgrep 60 s, gitleaks 30 s, ZAP 120 s, deps 30 s) con
-    kill del árbol del proceso hijo; cap de salida 2 MiB por stream y cap de
-    200 hallazgos por motor (orden determinista); exit codes 0 o 1 son válidos
-    si el JSON parsea (herramientas suelen devolver 1 al encontrar hallazgos).
+    kill del árbol del proceso hijo y fallback duro (1,2 s) que resuelve aunque
+    un nieto retenga los pipes; cap de salida 2 MiB por stream **y para
+    archivos de reporte JSON** (se valida `stat` antes de leer/parsear y el
+    tamaño del texto leído); cap de 200 hallazgos por motor; exit codes 0/1
+    (0/1/2 para ZAP) son válidos si el JSON parsea.
   - Salida cruda no se persiste ni se manda a la UI/LLM; solo se parsea y se
     guardan hallazgos normalizados y `reason` acotado (sin secretos).
-  - **Semgrep**: `--json --metrics=off --config <ruta recurso versionado>
-    --no-git-ignore` (o flags equivalentes de la versión fijada, documentados
-    en el descriptor); solo archivos del proyecto; `check_id`, `path`
-    relativo seguro dentro de `rootPath`, línea, mensaje; severidad
-    `ERROR→alto`, `WARNING→medio`, `INFO→bajo`; kind `engine-sast`, code
-    `SEC-06`; `filePath`/`line` para mostrar, sin Proponer parche.
-  - **gitleaks**: directorio local sin historial (`--no-git`/`dir`, reporte
-    JSON con `--redact`), reglas built-in de la versión fijada; nunca guarda
-    `Secret`/`Match` crudos: `maskedValue = maskSecret(secret)` y snippet
-    redactado; severidad `alto`, confianza `media`; kind `engine-secret`,
-    code `SEC-06`; `filePath`/`line` para mostrar, sin parche.
-  - **ZAP baseline**: solo si `checkLoopbackResolution(baseUrl)` ya pasó; se
-    invoca baseline (no active scan) contra `baseUrl` con reporte JSON a
-    archivo temporal dentro de la carpeta temporal del proceso (nunca dentro
-    del proyecto auditado) y timeout 120 s; el parser descarta instancias cuyo
-    host no sea loopback (`127.0.0.1`/`localhost`/`::1`), mapea
-    `riskcode` 3→alto, 2→medio, 1→bajo, 0→bajo/informativo omitido, y arma
-    kind `engine-zap`, code `SEC-06`, severity/confidence media, route/method/
-    param y `engineRule=pluginid`, sin `filePath`; no se persisten URLs
-    externas ni headers/cookies de la respuesta.
+  - **Semgrep**: `scan --json --metrics=off --config <ruta recurso versionado>
+    <rootPath>` (reglas locales `resources/security/semgrep-rules.yml`; nunca
+    `p/...` remoto); `check_id`, `path` relativo seguro dentro de `rootPath`
+    (máx. 500 chars), línea, mensaje; severidad `ERROR→alto`,
+    `WARNING→medio`, `INFO→bajo`; kind `engine-sast`, code `SEC-06`;
+    `filePath`/`line` para mostrar, sin Proponer parche.
+  - **gitleaks**: `dir <rootPath> --report-format json --report-path <temporal>
+    --redact --no-banner` (sin historial git), reglas built-in de la versión
+    fijada; nunca guarda `Secret`/`Match` crudos: `maskedValue = maskSecret` y
+    snippet redactado; severidad `alto`, confianza `media`; kind
+    `engine-secret`, code `SEC-06`; `filePath`/`line` para mostrar, sin parche.
+  - **ZAP baseline**: solo si `checkLoopbackResolution(baseUrl)` pasó (scope
+    del scan y el propio módulo lo re-verifican); se invoca baseline (no active
+    scan) contra `baseUrl` con reporte JSON a archivo temporal fuera del
+    proyecto auditado y timeout 120 s; el parser descarta instancias cuyo host
+    no sea loopback (`127.0.0.1`/`localhost`/`::1`), mapea `riskcode` 3→alto,
+    2→medio, 1→bajo, 0/informativo omitido, y arma kind `engine-zap`, code
+    `SEC-06`, confidence media, route/method/param y `engineRule=pluginid`, sin
+    `filePath`; no se persisten URLs externas ni headers/cookies de la
+    respuesta. Los errores inesperados de un módulo `deps`/`engines` se aíslan
+    como `failed` sin tumbar el resto del scan.
 - **D5 · Normalización, dedupe y estado sin migración.** Se descarta agregar
   columnas o tabla de motores. `SecurityScanSummary` suma
   `engines?: Record<string, { status, version?, reason?, durationMs?, findings? }>`
@@ -277,10 +287,13 @@ slice.
   - `engine:zap:<pluginid>:<route>:<method>:<param>`.
   `moduleOfKind`: `deps` → `deps`; `engine` → `engines`. Un re-escaneo con el
   mismo motor/versión reutiliza claves y no duplica; un módulo `ok` resuelve
-  pendientes ausentes según dedupe existente; un módulo `skipped`/`failed` no
-  resuelve. La versión del motor viaja en `evidence.engineVersion` y en summary
-  para que un cambio de versión no parezca un hallazgo nuevo si la clave es
-  estable.
+  pendientes ausentes según dedupe existente; un módulo `skipped`/`partial`/
+  `failed` no resuelve (un motor ausente o con versión distinta no borra sus
+  hallazgos previos). La versión del motor viaja en `evidence.engineVersion` y
+  en summary (`expectedVersion`/`detectedVersion`) para que un cambio de
+  versión no parezca un hallazgo nuevo si la clave es estable. Aplicar/Revertir
+  un parche re-escanea solo módulos locales: excluye `deps`/`engines` para no
+  redisparar red/binarios externos desde el rollback.
 - **D6 · Seguridad de paths, secretos y parcheo.** Se descarta aceptar paths
   absolutos o `..` de la salida del motor: se normalizan a relativos al
   `rootPath` y se descartan (con conteo en `reason`) los que escapen o sean
@@ -316,33 +329,38 @@ slice.
     externas de ZAP descartadas; claves estables/findingKey deterministas;
     límite de hallazgos y redacción de mensajes.
   - `tests/security-engines.test.ts`: catálogo de versiones exactas; resolución
-    env/PATH; binario ausente `not-installed`; versión mismatch no ejecuta;
-    runner con `spawn` sin shell (args array/entorno mínimo sin secretos),
-    timeout/cap; `deps` prefiere OSV y cae a npm audit, sin lockfile skipea;
+    env/PATH y `.js`; binario ausente `not-installed`; versión mismatch no
+    ejecuta; default npm-audit real coincide con el pin; runner con `spawn` sin
+    shell (args array/entorno mínimo sin secretos), timeout/cap y kill de árbol
+    con nieto; `deps` prefiere OSV y cae a npm audit, sin lockfile skipea;
     `engines` corre Semgrep/gitleaks/ZAP con runner inyectado y resume estados;
-    `guardSecurityScan` acepta los módulos nuevos solo explícitos y mantiene el
-    default `sast/passive/xss` (tests existentes de scope verdes); dedupe no
-    duplica y no resuelve con módulo saltado; `proposeFindingPatch` y
-    `buildLocalSecurityPatch` rechazan/devolken `null` para motores sin tocar
-    archivos.
+    reporte de gitleaks sobredimensionado se rechaza `output-limit`; excepción
+    de orquestación aísla el módulo; `guardSecurityScan` acepta los módulos
+    nuevos solo explícitos y mantiene el default `sast/passive/xss` (tests
+    existentes de scope verdes); dedupe no duplica y no resuelve con módulo
+    saltado/parcial; `buildLocalSecurityPatch` y `generateSecurityPatch` no
+    parchean ni llaman al LLM para motores.
   - Suite completa `npm run test`, `npm run typecheck`, `npm run lint`,
     `npm run build`, `python scripts/ci_checks.py`.
-- **Verificación funcional real (entorno de test, nunca dev):**
-  1. Deploy en `scripts/qa-test.ps1` con revisión local y targets del catálogo
-     (`verificación` en `:3300`, fixtures de seguridad `:3326`-`:3329`).
-  2. Proyecto de target con `package-lock.json`/código y un motor simulado con
-     versión fijada (o motores reales si están instalados en la máquina) para
-     escanear `deps`/`engines` de punta a punta; verificar hallazgos en UI,
-     `En simple`, estado por motor, contadores y Proponer parche deshabilitado
-     con motivo; sin secretos en respuestas/UI/DB.
-  3. Con motores ausentes: `deps`/`engines` quedan `skipped` con motivos
-     `not-installed`, la UI lo muestra y el scan/resto de módulos no rompe.
-  4. Re-escaneo con mismas salidas no duplica; módulo saltado no resuelve
-     pendientes; versión distinta no ejecuta y queda reportada.
-  5. Regresión de Seguridad: proyecto pasivo `:3329` ciclo 9→8→9, CSP/HttpOnly
-     con request real, aplicar/revertir y contadores siguen intactos; proyecto
-     vulnerable/sano con módulos viejos sin cambios.
-  6. UI desktop 1280×720 y mobile 375×812 sin overflow con motores/hallazgos.
+- **Verificación funcional real (entorno de test, nunca dev):** ejecutada el
+  2026-12-24 en `verify/amenazas@34b0e28` (`:3300`, `app_db_test` en `:5433`,
+  proyecto 48 `QA · security propose` con engines simulados por wrappers
+  versionados `QA_*_PATH` y package-lock temporal):
+  - `deps`/`engines` con OSV-Scanner, Semgrep, gitleaks y ZAP baseline: 8
+    hallazgos (2 deps, 2 Semgrep, 2 gitleaks, 2 ZAP) con `En simple`, claves
+    estables, `engineVersion` y summary por motor; re-escaneo `created=0,
+    updated=8, resolved=0`.
+  - Versión de gitleaks cambiada a 8.29.0: motor saltado `version-mismatch`
+    detectado, módulo `partial`, `created=0, resolved=0`, los 8 hallazgos
+    previos intactos; `Proponer parche` en hallazgos deps/engine devolvió 409
+    con motivo.
+  - Secretos crudos de fixtures ausentes de respuesta API y UI; URL externa
+    de ZAP descartada; UI desktop 1280×720 y mobile 375×812 sin overflow,
+    módulos nuevos desmarcados, panel de motores con versiones/estados/motivo,
+    8 botones Proponer parche deshabilitados con motivo visible.
+  - Regresión cubierta por suite previa (scope, pasivo, propuesta idempotente,
+    headers/cookies, apply/rollback) y deploy final en test sin wrappers
+    externos (`QA_*` ausentes) sirviendo `verify/amenazas@34b0e28`.
 - **Auditoría rol 3 (`my-review-security`):** obligatoria por ejecución de
   procesos, filesystem y red de dependencias. Revisar: resolución de binarios
   sin shell ni `npx`; que un binario/versión no fijada nunca se ejecute; args
@@ -369,9 +387,49 @@ en el chat antes del PR.
 
 ## 8. Lecciones del fix (DESPUÉS de implementar, obligatorio)
 
-- Fix aplicado [LOCAL/GENERAL]: pendiente de implementación.
-- Qué sección de este spec cambia por el fix: pendiente.
-- Test anti-regresión que lo cubre: pendiente.
+- Fix aplicado **[LOCAL]**: el timeout solo mataba al hijo directo y la promesa
+  esperaba `close`, así que un nieto (ZAP Python→Java) o un proceso que ignora
+  SIGTERM podía colgar el scan y retener el lock. Ahora POSIX usa process group
+  propio y `process.kill(-pid, SIGKILL)`, Windows usa `taskkill.exe /pid <pid>
+  /T /F` sin shell, y un fallback duro resuelve a los 1,2 s aunque no llegue
+  `close`. Qué sección de este spec cambia: §5 D4. Test anti-regresión:
+  `tests/security-engines.test.ts` (`timeout kills the whole engine process
+  tree even when a grandchild holds pipes`, con readiness files y timeout
+  holgado de 2 s para no ser flaky).
+- Fix aplicado **[LOCAL]**: fijar `npm audit` a 12.2.1 mientras el runner
+  resolvía por defecto el `npm-cli.js` del Node (11.19.1) hacía que `deps`
+  quedara saltado en toda máquina sin `QA_NPM_PATH`. Se alinea el pin al
+  `npm-cli.js` del Node actual y se prioriza nodeDir → lib → `npm_execpath`.
+  Qué sección de este spec cambia: §5 D3/D4. Test anti-regresión:
+  `security-engines.test.ts` (`default npm-audit resolution matches the pinned
+  catalog version` con `createDefaultHost` real).
+- Fix aplicado **[LOCAL]**: `outputLimitBytes` solo acotaba stdout/stderr; un
+  reporte JSON de gitleaks/ZAP de varios MiB se leía entero con `readFile` y se
+  parseaba, saltando el cap. Ahora se verifica `stat.size` antes de leer y el
+  tamaño del texto leído; si excede queda `failed`/`output-limit`. Qué sección
+  de este spec cambia: §5 D4. Test anti-regresión:
+  `security-engines.test.ts` (`oversized report files from gitleaks/ZAP are
+  rejected before parsing`).
+- Fix aplicado **[GENERAL]**: la salida de un motor externo es dato no
+  confiable: hay que verificar su versión antes de ejecutar (mismatch = no
+  corre), cap de salida y del reporte, paths relativos dentro de `rootPath`
+  con largo acotado, redactar/enmascarar secretos antes de cualquier draft y
+  correr con entorno mínimo allowlist + `spawn` sin shell. Qué sección de este
+  spec cambia: §5 D1/D4/D6. Tests anti-regresión: adapters + engines (CVSS
+  vector, paths fuera de root, secreto crudo ausente, `output-limit`, entorno
+  sin `GROQ_API_KEY`).
+- Fix aplicado **[LOCAL]**: tras Aplicar/Revertir se re-escaneaban los módulos
+  del último scan, incluidos `deps`/`engines`; eso redisparaba red/binarios
+  externos desde el rollback. `modulesForLocalRescan` excluye ambos y conserva
+  solo los módulos locales. Qué sección de este spec cambia: §5 D5. Test
+  anti-regresión: suite previa de apply/rollback verde + revisión de código en
+  auditoría rol 3.
+- Fix aplicado **[LOCAL]**: un test de tree-kill con timeout fijo de 600 ms
+  fallaba en la suite completa bajo carga porque el nieto no llegaba a escribir
+  su PID. Se hace determinista esperando los archivos de readiness y usando
+  timeout de 2 s; auditoría rol 3 corrió `npm run test` dos veces verde (432
+  pass, 1 skip). Qué sección de este spec cambia: §6/§8. Test anti-regresión:
+  el mismo caso de tree-kill ejecutado en la suite completa.
 
 ## 9. Log del cambio
 
@@ -386,3 +444,25 @@ en el chat antes del PR.
   entorno mínimo, timeout/caps y reglas Semgrep locales; ZAP solo baseline
   loopback; summary/evidencia sin migración; hallazgos de motores/dependencias
   diagnóstico sin parche automático; fixtures JSON y tests con runner inyectado.
+- **L3 (implementación, 2026-12-24):** aprobado por humano ("dale"). Commits
+  locales en `develop`: `c93da3c` implementación; `34b0e28` fixes de auditoría
+  (tree-kill + fallback duro, pin npm 11.19.1, cap de reportes, CVSS v3,
+  loopback DNS en módulo, aislamiento de excepciones, path máx. 500, rescan
+  local en apply/rollback); `aac0a72` test tree-kill determinista. Catálogo de
+  motores pin `osv-scanner 2.8.1`, `npm audit 11.19.1`, `semgrep 1.190.0`,
+  `gitleaks 8.30.1`, `zap-baseline 2.17.1`; reglas locales
+  `resources/security/semgrep-rules.yml`; knowledge keys nuevas
+  (`deps-vulnerability`, `engine-sast`, `engine-secret`, `engine-zap`).
+- **L4 (verificación y auditoría, 2026-12-24):** suite completa 432 pass /
+  1 skip (Windows symlink), `typecheck`, `lint`, `build`, `ci_checks` verdes;
+  auditoría rol 3 dictaminó primero NO APRUEBA por 3 bloqueantes (tree-kill
+  incompleto, pin npm no coincidente, cap de reporte faltante) y luego
+  **APRUEBA** tras fixes y re-auditoría (2 corridas completas verdes). Prueba
+  real en test `verify/amenazas@34b0e28` (`:3300`/`app_db_test` proyecto 48):
+  wrappers locales simulados con versión fijada → 8 hallazgos (2 deps, 2
+  semgrep, 2 gitleaks, 2 zap) con `En simple`, re-escaneo idempotente; mismatch
+  gitleaks 8.29.0 → `skipped/version-mismatch`, módulo `partial`, sin resolver
+  ni duplicar; Proponer parche 409 en deps/engine; UI desktop 1280×720 y
+  mobile 375×812 sin overflow, motores/versiones/estados visibles, botones
+  deshabilitados con motivo; secretos crudos y URL externa ZAP ausentes de
+  API/UI. No publicado a `main` todavía (pendiente OK humano para PR).
