@@ -521,3 +521,7 @@ en el chat antes del PR.
   detectada igual al pin y sin procesos Java/ZAP huérfanos. Aviso de Firewall
   de Windows al primer arranque de Java: se indicó Cancelar y no quedaron
   reglas de firewall para `qa-tools/java17` (verificado).
+- **L7 (publicación, 2026-12-24):** PR #34 mergeado en `main` (`1c2dd69`) vía
+  `scripts/gh-publish.ps1 -Merge` tras CI en verde; `origin/develop` en
+  `0c1841a`. Entorno de test redeployado desde `main` (`1c2dd69`) con motores
+  reales y targets reseteados.

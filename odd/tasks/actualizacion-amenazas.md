@@ -138,4 +138,6 @@ parcheo.
   v2, probe 15 s, ZAP wrapper `.cjs` con `-z -silent` y timeout 300 s).
   Verificación real en `:3300`/target 48: `completed`, `deps:ok`,
   `engines:ok`, OSV 4 / Semgrep 1 / gitleaks 1 / ZAP 30 hallazgos reales,
-  sin procesos Java/ZAP huérfanos. Pendiente push/publicación del commit.
+  sin procesos Java/ZAP huérfanos. Publicado en PR #34 mergeado en `main`
+  (`1c2dd69`) vía `scripts/gh-publish.ps1 -Merge` tras CI verde; entorno de
+  test redeployado desde `main` (`1c2dd69`) con motores reales.
