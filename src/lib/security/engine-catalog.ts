@@ -20,6 +20,12 @@ export interface SecurityEngineDescriptor {
   envPath: string;
   /** Exact tested version accepted before a scan runs. */
   version: string;
+  /**
+   * "exact" (default) requires detected === version. "major" pins the major
+   * line (used by npm audit, which travels with the Node installation) while
+   * still recording the exact detected version.
+   */
+  versionPolicy?: "exact" | "major";
   versionArgs: string[];
   /** First capture group must be the numeric version. */
   versionPattern: string;
@@ -56,6 +62,7 @@ export const SECURITY_ENGINE_CATALOG: readonly SecurityEngineDescriptor[] = [
     binary: "npm",
     envPath: "QA_NPM_PATH",
     version: "11.19.1",
+    versionPolicy: "major",
     versionArgs: ["--version"],
     versionPattern: "(\\d+\\.\\d+\\.\\d+)",
     timeoutMs: 30_000,
@@ -118,6 +125,13 @@ export function engineById(id: SecurityEngineId): SecurityEngineDescriptor {
   const found = SECURITY_ENGINE_CATALOG.find((entry) => entry.id === id);
   if (!found) throw new Error(`Motor de seguridad desconocido: ${id}`);
   return found;
+}
+
+export function expectedVersionLabel(descriptor: SecurityEngineDescriptor): string {
+  if (descriptor.versionPolicy === "major") {
+    return `${descriptor.version.split(".")[0]}.x`;
+  }
+  return descriptor.version;
 }
 
 export function enginesForModule(module: SecurityEngineModuleId): SecurityEngineDescriptor[] {

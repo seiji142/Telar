@@ -124,7 +124,9 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - Un pin de motor debe coincidir con el binario que el resolver realmente
   elige: `npm audit` usa el `npm-cli.js` del Node actual (nodeDir → lib →
   `npm_execpath`), no el `npm` de PATH. Fijá el test contra
-  `createDefaultHost()` para detectar el drift.
+  `createDefaultHost()` para detectar el drift. Para `npm audit` (viaja con
+  Node) fijá la línea mayor `11.x` y registrá la versión exacta detectada: un
+  parche de Node cambia el npm empaquetado y un pin exacto rompe CI/local.
 - La salida de un motor externo (stdout/stderr y archivo de reporte) es dato no
   confiable: verificá versión exacta antes de ejecutar, acotá tamaño de stream y
   de reporte antes de parsear, normalizá paths dentro de `rootPath` con largo

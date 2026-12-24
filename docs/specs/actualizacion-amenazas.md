@@ -221,9 +221,12 @@ slice.
   exacta (pin `2.8.1`), corre:
   `osv-scanner scan source -r . --format json` con cwd raíz (el lockfile raíz
   ya fue exigido); si no, intenta `npm audit --json --package-lock-only`
-  usando el `npm-cli.js` del Node actual (pin `11.19.1`, prioridad: nodeDir →
-  lib de Node → `npm_execpath`; override `QA_NPM_PATH`), sin `--fix` ni
-  escritura. Ambos solo envían nombres/versiones de paquetes del lockfile al
+  usando el `npm-cli.js` del Node actual (pin de línea mayor `11.x`, probado
+  local en `11.19.1`; prioridad: nodeDir → lib de Node → `npm_execpath`;
+  override `QA_NPM_PATH`), registrando la versión exacta detectada; sin
+  `--fix` ni escritura. La política `major` evita romper el runner cuando el
+  patch de Node cambia el npm empaquetado sin cambiar la línea soportada.
+  Ambos solo envían nombres/versiones de paquetes del lockfile al
   registry/API configurados; nunca código fuente ni variables de entorno. Red
   permitida solo con módulo `deps` explícito + `authorized: true`; si la red
   falla/timeout el motor queda `failed` con motivo acotado sin romper el resto
@@ -402,7 +405,13 @@ en el chat antes del PR.
   `npm-cli.js` del Node actual y se prioriza nodeDir → lib → `npm_execpath`.
   Qué sección de este spec cambia: §5 D3/D4. Test anti-regresión:
   `security-engines.test.ts` (`default npm-audit resolution matches the pinned
-  catalog version` con `createDefaultHost` real).
+  catalog version` con `createDefaultHost` real). **[GENERAL]**: un pin exacto
+  de `npm audit` no es portable entre parches de Node (CI con Node 24 trae otra
+  versión 11.x que local); se fija la línea mayor `11.x` y se registra la
+  versión detectada, manteniendo exactos los binarios externos (OSV, Semgrep,
+  gitleaks, ZAP). CI falló en `default npm-audit...` con `version-mismatch` y
+  se corrigió con `versionPolicy: "major"`; el test valida la línea y la
+  versión detectada.
 - Fix aplicado **[LOCAL]**: `outputLimitBytes` solo acotaba stdout/stderr; un
   reporte JSON de gitleaks/ZAP de varios MiB se leía entero con `readFile` y se
   parseaba, saltando el cap. Ahora se verifica `stat.size` antes de leer y el

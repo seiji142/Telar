@@ -225,12 +225,16 @@ test("default npm-audit resolution matches the pinned catalog version", async ()
   const probe = await probeEngine(engineById("npm-audit"), {
     host: createDefaultHost(process.env, process.cwd()),
   });
+  const expectedMajor = engineById("npm-audit").version.split(".")[0];
   assert.equal(
     probe.ok,
     true,
-    `expected npm-cli.js ${engineById("npm-audit").version}, got ${probe.ok ? probe.detectedVersion : probe.reasonCode}`
+    `expected npm-cli.js ${expectedMajor}.x, got ${probe.ok ? probe.detectedVersion : probe.reasonCode}`
   );
-  if (probe.ok) assert.equal(probe.detectedVersion, engineById("npm-audit").version);
+  if (probe.ok) {
+    assert.equal(probe.detectedVersion.split(".")[0], expectedMajor);
+    assert.equal(probe.expectedVersion, `${expectedMajor}.x`);
+  }
 });
 
 test("default engine runner spawns without shell, hides secrets and enforces caps/timeout", async () => {

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
-import type { SecurityEngineDescriptor } from "./engine-catalog.ts";
+import { expectedVersionLabel, type SecurityEngineDescriptor } from "./engine-catalog.ts";
 
 export type EngineEnv = Record<string, string | undefined>;
 
@@ -391,18 +391,23 @@ export async function probeEngine(
       reason: `La salida de versión de ${descriptor.label} no se pudo interpretar.`,
     };
   }
-  if (detectedVersion !== descriptor.version) {
+  const compatible =
+    descriptor.versionPolicy === "major"
+      ? detectedVersion.split(".")[0] === descriptor.version.split(".")[0]
+      : detectedVersion === descriptor.version;
+  if (!compatible) {
+    const expected = expectedVersionLabel(descriptor);
     return {
       ok: false,
       status: "skipped",
       reasonCode: "version-mismatch",
-      reason: `${descriptor.label} ${detectedVersion} no coincide con la versión fijada ${descriptor.version}; no se ejecuta.`,
+      reason: `${descriptor.label} ${detectedVersion} no coincide con la versión fijada ${expected}; no se ejecuta.`,
       detectedVersion,
     };
   }
   return {
     ...resolved,
-    expectedVersion: descriptor.version,
+    expectedVersion: expectedVersionLabel(descriptor),
     detectedVersion,
   };
 }
