@@ -2,7 +2,7 @@
 
 Objetivo: agregar a Telar una pestaña **Seguridad** para proyectos locales (`mode = "folder"`) que audite la app en loopback, muestre hallazgos con evidencia y recomendación, y permita **proponer y aplicar un parche** verificado en worktree. Es la evolución del modo URL pasivo hacia pruebas activas **solo sobre proyectos locales propios**; nunca sobre URLs externas.
 
-Rama: `develop`. Estado: **plan escrito, sin implementar** (decisión del humano 2026-12-19). Entrega: **SDD** (toca datos/esquema, contratos de API, seguridad y `scripts`/pipeline de reparación; requiere spec + FICHA antes de codear). Runner: `npm run test`.
+Rama: `develop`. Estado: **implementado y mergeado en `main` por PR #30 (`dcf8bd4`)** (decisión del humano 2026-12-20). Entrega: **SDD** (toca datos/esquema, contratos de API, seguridad y `scripts`/pipeline de reparación; requiere spec + FICHA antes de codear). Runner: `npm run test`.
 
 Mockup de referencia: `storage/qa-screens/security-mockup.png` (HTML en `storage/qa-screens/security-mockup.html`, ignorado por git). El mockup muestra la pestaña **Seguridad**, alcance por módulos, guardrails activos, hallazgos con severidad/confianza/evidencia y acción **Proponer parche**.
 
@@ -116,4 +116,5 @@ Mockup de referencia: `storage/qa-screens/security-mockup.png` (HTML en `storage
 - **L1** (humano, 2026-12-19): "lo que si se puede hacer localmente (proyectos locales) es algo de esto" (refiriéndose a pruebas activas que no se harían contra sitios públicos).
 - **L2** (humano, 2026-12-19): mockup pedido y revisado (`storage/qa-screens/security-mockup.png`); luego confirmó: "Proponer parche entra en el primer slice / también con el primer probe DAST de XSS reflejado / aun no implementes. lo vamos a dejar escrito el plan y en una sesion limpia lo implementamos."
 - **L3** (decisión de flujo): este archivo es sólo el plan; la próxima sesión limpia escribe `docs/specs/seguridad-local.md` + FICHA (SDD) y recién después implementa T1–T6.
-- **L4** (implementación 2026-12-19): spec `docs/specs/seguridad-local.md` + FICHA cerradas; T1–T6 implementadas en `develop`; 390 tests (389 pass / 1 skip), typecheck/lint/build en verde; verificación real en `:3110` con fixtures vulnerable/sano, API y UI desktop/mobile; auditoría rol 3 APRUEBA sin bloqueantes; pendiente OK humano y changelog/replan al mergear (sin PR ni push).
+- **L4** (implementación 2026-12-19): spec `docs/specs/seguridad-local.md` + FICHA cerradas; T1–T6 implementadas en `develop`; verificación real con fixtures vulnerable/sano, API y UI desktop/mobile; auditoría rol 3 APRUEBA sin bloqueantes.
+- **L5** (publicación 2026-12-20): PR #30 mergeado en `main` (`dcf8bd4`); verificación repetida en el entorno de test `:3300` (`app_db_test` en `:5433`, revisión `verify/seguridad-local@ef99ed4`) con 395 tests (394 pass / 1 skip); `docs/CHANGELOG.md` y replan registrados, lecciones generales promovidas a `.ai/context.md`. Próximos slices: resolver headers/cookies a `archivo:línea`; actualización OSV/Semgrep/ZAP.

@@ -149,7 +149,7 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
   });
   const [scanning, setScanning] = useState(false);
   const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
-  const [showDismissed, setShowDismissed] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
   const [expandedEvidenceId, setExpandedEvidenceId] = useState<number | null>(null);
   const [busyFindingId, setBusyFindingId] = useState<number | null>(null);
   const [proposingFindingId, setProposingFindingId] = useState<number | null>(null);
@@ -190,8 +190,14 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
   }, [overview.findings, onPendingChange]);
 
   const findings = overview.findings;
-  const visibleFindings = findings
-    .filter((finding) => showDismissed || finding.status !== "dismissed")
+  const pendingFindings = findings.filter((finding) => finding.status === "pending");
+  const closedCount = findings.filter((finding) => finding.status !== "pending").length;
+  // Main list shows actionable findings; applied/resolved/dismissed are kept
+  // available behind "Ver cerrados" so apply/revert/re-apply stays visible.
+  const filterBase = findings.filter(
+    (finding) => showClosed || finding.status === "pending"
+  );
+  const visibleFindings = filterBase
     .filter((finding) => severityFilter === "all" || finding.severity === severityFilter)
     .slice()
     .sort((a, b) => {
@@ -202,18 +208,14 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
       return statusRank(a.status) - statusRank(b.status) || b.id - a.id;
     });
 
-  const counts = useMemo(() => {
-    const initial: Record<Severity, number> = { critico: 0, alto: 0, medio: 0, bajo: 0 };
-    for (const finding of findings) {
-      if (finding.status === "dismissed") continue;
-      initial[severityOf(finding)] += 1;
-    }
-    return initial;
-  }, [findings]);
+  const counts: Record<Severity, number> = { critico: 0, alto: 0, medio: 0, bajo: 0 };
+  for (const finding of pendingFindings) counts[severityOf(finding)] += 1;
+  const filterCounts: Record<Severity, number> = { critico: 0, alto: 0, medio: 0, bajo: 0 };
+  for (const finding of filterBase) filterCounts[severityOf(finding)] += 1;
 
-  const pendingCount = findings.filter((finding) => finding.status === "pending").length;
-  const dismissedCount = findings.filter((finding) => finding.status === "dismissed").length;
+  const pendingCount = pendingFindings.length;
   const appliedCount = findings.filter((finding) => finding.status === "patched").length;
+  const resolvedCount = findings.filter((finding) => finding.status === "resolved").length;
   const activeProposals = useMemo(() => {
     const map = new Map<number, SecurityPatchRunView>();
     for (const finding of findings) {
@@ -467,12 +469,18 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
             {counts.critico > 0 && <span className="text-red-300">{counts.critico} crítico</span>}
             {counts.alto > 0 && <span className="text-amber-300">{counts.alto} altos</span>}
             {counts.critico === 0 && counts.alto === 0 && (
-              <span className={findings.length === 0 ? "text-emerald-400" : "text-sky-300"}>
-                {findings.length === 0 ? "Sin hallazgos" : "Sin críticos"}
+              <span className={pendingCount === 0 ? "text-emerald-400" : "text-sky-300"}>
+                {pendingCount === 0
+                  ? findings.length === 0
+                    ? "Sin hallazgos"
+                    : "Sin pendientes"
+                  : "Sin críticos"}
               </span>
             )}
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500">{findings.filter((f) => f.status !== "dismissed").length} activos · {dismissedCount} descartados</div>
+          <div className="mt-0.5 text-[10px] text-slate-500">
+            {pendingCount} pendientes de {findings.length} totales
+          </div>
         </div>
         <div className="rounded-xl border border-[#1D2331] bg-[#10141C] px-4 py-3">
           <div className="text-[11px] text-slate-500">Último escaneo</div>
@@ -495,7 +503,9 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
           <div className="mt-1 font-mono text-sm font-semibold text-slate-100 tabular-nums">
             {pendingCount} pendientes
           </div>
-          <div className="mt-0.5 text-[10px] text-slate-500">{appliedCount} aplicados</div>
+          <div className="mt-0.5 text-[10px] text-slate-500">
+            {appliedCount} aplicados · {resolvedCount} resueltos
+          </div>
         </div>
       </div>
 
@@ -515,8 +525,8 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                   const active = severityFilter === severity;
                   const label =
                     severity === "all"
-                      ? `Todos ${findings.filter((f) => showDismissed || f.status !== "dismissed").length}`
-                      : `${SEVERITY_STYLES[severity].label} ${counts[severity]}`;
+                      ? `Todos ${filterBase.length}`
+                      : `${SEVERITY_STYLES[severity].label} ${filterCounts[severity]}`;
                   return (
                     <button
                       key={severity}
@@ -541,15 +551,18 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                       .join(" · ") || "—"}`
                   : "Sin escaneo ejecutado"}
               </span>
-              {dismissedCount > 0 && (
-                <label className="inline-flex items-center gap-1.5">
+              {closedCount > 0 && (
+                <label
+                  className="inline-flex items-center gap-1.5"
+                  title="Incluye hallazgos aplicados, resueltos y descartados"
+                >
                   <input
                     type="checkbox"
-                    checked={showDismissed}
-                    onChange={(event) => setShowDismissed(event.target.checked)}
+                    checked={showClosed}
+                    onChange={(event) => setShowClosed(event.target.checked)}
                     className="h-3.5 w-3.5 accent-slate-400"
                   />
-                  Ver descartados ({dismissedCount})
+                  Ver cerrados ({closedCount})
                 </label>
               )}
             </div>
@@ -572,9 +585,11 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
               ) : visibleFindings.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-[#263044] px-4 py-8 text-center space-y-2">
                   <p className="text-xs text-slate-300">
-                    {severityFilter === "all"
-                      ? `El último escaneo (${latest.status}) no encontró hallazgos en los módulos ejecutados.`
-                      : `No hay hallazgos visibles con severidad ${SEVERITY_STYLES[severityFilter].label}.`}
+                    {!showClosed && closedCount > 0 && severityFilter === "all"
+                      ? `No hay hallazgos pendientes. Hay ${closedCount} cerrado(s) o descartado(s): marcá "Ver cerrados" para revisarlos.`
+                      : severityFilter === "all"
+                        ? `El último escaneo (${latest.status}) no encontró hallazgos en los módulos ejecutados.`
+                        : `No hay hallazgos visibles con severidad ${SEVERITY_STYLES[severityFilter].label}.`}
                   </p>
                   {(latest.summary.skippedModules && Object.keys(latest.summary.skippedModules).length > 0) && (
                     <div className="mx-auto max-w-xl space-y-1 text-[11px] text-amber-200/90">

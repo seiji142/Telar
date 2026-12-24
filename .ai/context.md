@@ -162,6 +162,30 @@ Ver `.env.example`. Nunca commitear `.env.local`.
 - Una recomendación del modelo no es identidad: deduplicá por clave estable del
   hallazgo medido. Si no hay columna nueva, guardala en las existentes
   (`route`/`sourceSignal`) y normalizá las filas legadas al leerlas.
+- Toda verificación funcional o pre-PR va por `qa-test.ps1` (`:3300`,
+  `app_db_test` en `:5433`, revisión fija). Nunca uses `:3110`/dev para
+  proyectos de prueba; si el commit es local, servilo en test con un ref local
+  del checkout de test sin tocar `main`.
+- La identidad de un hallazgo SAST no incluye el número de línea: hasheá la
+  línea normalizada con secretos enmascarados, o insertar líneas con un parche
+  crea falsos "críticos/altos nuevos". Compará siempre contra el archivo real en
+  disco y revertí ante cualquier falla posterior a la promoción.
+- Validá el host **resuelto** (DNS) y no solo el literal en loopback, redirects,
+  subrecursos de Playwright, WebSocket y candidatos XSS; las mutaciones de
+  seguridad rechazan requests cross-site por `Origin`/`Sec-Fetch-Site`.
+- Un PEM privado se redacta por bloques con estado `BEGIN→END` antes de recortar
+  diff/prompt; un parche de secreto reemplaza el literal completo y nunca se
+  envía al proveedor. Los secretos nunca salen completos en UI/evidencia/prompt.
+- **Proponer parche** es idempotente por hallazgo: el backend reutiliza el run
+  `proposed` activo (mismo id) y la UI deshabilita el botón mientras exista.
+- Para mantener detección al día: reglas/payloads propios versionados con
+  fixtures vulnerable/sano y catálogo humano en `security_knowledge` (la tabla
+  explica, no detecta); luego adaptadores locales a OSV/npm audit, Semgrep,
+  gitleaks y ZAP con versión fijada, sin autoactualización en runtime.
+- Un fixture no debe llevar una clave fake con formato real: GitHub push
+  protection bloquea el push. Usá un valor por debajo del patrón (p. ej.
+  `sk_live_FAKE1234567ef`) y, si ya está en commits locales no pusheados,
+  reescribí la historia con rama de backup, sin `push --force`.
 
 ## Ramas del Proyecto
 

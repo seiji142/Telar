@@ -4,6 +4,7 @@ import type {
   SecurityPatchTokens,
 } from "../../db/schema.ts";
 import { computeSimpleDiff } from "../diff.ts";
+import { buildPassiveSourceEdit } from "./passive-source.ts";
 import { maskSecret, SAST_RULES, type SastRule } from "./sast-rules.ts";
 
 export interface SecurityPatchCandidate extends SecurityPatch {
@@ -259,6 +260,20 @@ export function buildLocalSecurityPatch(
     return buildCandidate(filePath, normalized, afterContent, explanation, true);
   }
 
+  if (kind === "passive") {
+    const edit = buildPassiveSourceEdit(
+      {
+        kind: finding.kind,
+        title: finding.title,
+        evidence: (finding.evidence ?? {}) as SecurityFindingRecord["evidence"],
+      },
+      filePath,
+      normalized
+    );
+    if (!edit) return null;
+    return buildCandidate(filePath, normalized, edit.afterContent, edit.explanation, false);
+  }
+
   if (kind === "sast-pattern") {
     if (patternId === "inner-html-assignment" || /\.innerHTML\s*=/.test(targetLine)) {
       const replaced = targetLine.replace(/\.innerHTML(\s*)=/, ".textContent$1=");
@@ -468,8 +483,9 @@ export async function generateSecurityPatch(input: {
     };
   }
   const isSecret = input.finding.kind === "sast-secret";
+  const isPassive = input.finding.kind === "passive";
   const apiKey = (input.groqApiKey ?? process.env.GROQ_API_KEY ?? "").trim();
-  if (isSecret || !apiKey) {
+  if (isSecret || isPassive || !apiKey) {
     return {
       candidate: null,
       provider: "security-local",
@@ -477,7 +493,9 @@ export async function generateSecurityPatch(input: {
       tokens: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
       failureReason: isSecret
         ? "Un secreto no se envía al proveedor; no hay transformación local segura para este hallazgo."
-        : "No hay transformación local determinista para este hallazgo y GROQ_API_KEY no está configurada.",
+        : isPassive
+          ? "No hay transformación local segura para este hallazgo pasivo; CORS/mixed content o patrones no soportados no se envían al proveedor."
+          : "No hay transformación local determinista para este hallazgo y GROQ_API_KEY no está configurada.",
     };
   }
   return requestGroqSecurityPatch({

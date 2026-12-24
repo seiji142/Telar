@@ -1,4 +1,5 @@
 import type { SecurityConfidence, SecurityFindingDraft, SecuritySeverity } from "../../db/schema.ts";
+import { PASSIVE_SECURITY_HEADERS } from "./passive-source.ts";
 import { SecurityBudget, checkLoopbackResolution, resolveLoopbackRedirect, validateLoopbackUrl } from "./scope.ts";
 
 export interface PassiveScanInput {
@@ -24,11 +25,15 @@ interface PassiveFindingSpec {
   remediation: string;
   rule: string;
   summary: string;
+  headerName?: string;
+  cookieName?: string;
+  attribute?: string;
   headers?: Record<string, string>;
   observed?: string[];
 }
 
 function passiveFinding(spec: PassiveFindingSpec, status: number, contentType: string): SecurityFindingDraft {
+  const headerName = spec.headerName ?? PASSIVE_SECURITY_HEADERS[spec.rule]?.headerName;
   return {
     code: "SEC-04",
     kind: "passive",
@@ -45,6 +50,9 @@ function passiveFinding(spec: PassiveFindingSpec, status: number, contentType: s
       summary: spec.summary,
       route: "/",
       rule: spec.rule,
+      ...(headerName ? { headerName } : {}),
+      ...(spec.cookieName ? { cookieName: spec.cookieName } : {}),
+      ...(spec.attribute ? { attribute: spec.attribute } : {}),
       response: {
         status,
         contentType,
@@ -163,6 +171,8 @@ function pushCookieFindings(
           rationale: "Una cookie sin HttpOnly puede ser leída por JavaScript del navegador y exfiltrarse ante un XSS.",
           remediation: `Agregar HttpOnly a la cookie ${cookie.name} al emitirla desde el servidor.`,
           rule: "cookie:httponly",
+          cookieName: cookie.name,
+          attribute: "httponly",
           summary: `La cookie "${cookie.name}" se emitió sin el atributo HttpOnly.`,
           headers: baseEvidence,
           observed: cookie.rawAttributes,
@@ -183,6 +193,8 @@ function pushCookieFindings(
           rationale: "Sin SameSite el navegador puede enviar la cookie en peticiones cross-site y habilitar CSRF.",
           remediation: `Agregar SameSite=Lax (o Strict si la cookie es solo de sesión) a ${cookie.name}.`,
           rule: "cookie:samesite",
+          cookieName: cookie.name,
+          attribute: "samesite",
           summary: `La cookie "${cookie.name}" se emitió sin el atributo SameSite.`,
           headers: baseEvidence,
           observed: cookie.rawAttributes,
@@ -202,6 +214,8 @@ function pushCookieFindings(
           rationale: "SameSite=None exige Secure; sin ese atributo los navegadores rechazan la cookie o la envían de forma insegura.",
           remediation: `Emitir ${cookie.name} con SameSite=None; Secure sobre HTTPS, o usar SameSite=Lax si no cruza sitios.`,
           rule: "cookie:samesite-none",
+          cookieName: cookie.name,
+          attribute: "samesite-none",
           summary: `La cookie "${cookie.name}" combina SameSite=None con ausencia de Secure.`,
           headers: baseEvidence,
           observed: cookie.rawAttributes,
@@ -222,6 +236,8 @@ function pushCookieFindings(
           rationale: "Una cookie sin Secure puede viajar por HTTP en claro y ser interceptada.",
           remediation: `Agregar Secure a ${cookie.name} y servir la app solo por HTTPS en producción.`,
           rule: "cookie:secure",
+          cookieName: cookie.name,
+          attribute: "secure",
           summary: `La cookie "${cookie.name}" se emitió sin el atributo Secure.`,
           headers: baseEvidence,
           observed: cookie.rawAttributes,
