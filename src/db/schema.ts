@@ -413,13 +413,27 @@ export interface RepairPatch {
   model?: string;
 }
 
-export const SECURITY_MODULES = ["sast", "passive", "xss"] as const;
+export const SECURITY_MODULES = ["sast", "passive", "xss", "deps", "engines"] as const;
 export type SecurityModule = (typeof SECURITY_MODULES)[number];
 export type SecuritySeverity = "critico" | "alto" | "medio" | "bajo";
 export type SecurityConfidence = "alta" | "media" | "baja";
 export type SecurityFindingStatus = "pending" | "dismissed" | "resolved" | "patched";
 export type SecurityPatchRunStatus = "proposed" | "applied" | "failed" | "reverted";
 export type SecurityScanStatus = "completed" | "partial" | "failed" | "rejected";
+export type SecurityEngineStatus = "ok" | "skipped" | "failed";
+
+export interface SecurityEngineSummary {
+  id: string;
+  label?: string;
+  module: "deps" | "engines";
+  status: SecurityEngineStatus;
+  expectedVersion: string;
+  detectedVersion?: string;
+  reason?: string;
+  reasonCode?: string;
+  durationMs?: number;
+  findings?: number;
+}
 
 export interface SecurityEvidence {
   summary?: string;
@@ -454,6 +468,18 @@ export interface SecurityEvidence {
   durationMs?: number;
   knowledgeKey?: string;
   plainDescription?: string;
+  engine?: string;
+  engineVersion?: string;
+  packageName?: string;
+  packageVersion?: string;
+  ecosystem?: string;
+  advisoryId?: string;
+  fixedVersion?: string;
+  pluginId?: string;
+  engineRule?: string;
+  engineRulesVersion?: string;
+  engineCatalogVersion?: string;
+  aliases?: string[];
   [key: string]: unknown;
 }
 
@@ -487,6 +513,9 @@ export interface SecurityScanSummary {
   reason?: string;
   counts?: Record<SecuritySeverity, number>;
   totalFindings?: number;
+  engines?: Record<string, SecurityEngineSummary>;
+  engineCatalogVersion?: string;
+  engineRulesVersion?: string;
 }
 
 export interface SecurityPatchGate {

@@ -1,0 +1,28 @@
+[
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Generic API Key",
+    "StartLine": 3,
+    "EndLine": 3,
+    "File": "app/config.ts",
+    "Secret": "qa-test-secret-not-real-7f3a",
+    "Match": "token = \"qa-test-secret-not-real-7f3a\""
+  },
+  {
+    "RuleID": "custom-token",
+    "Description": "Custom token found",
+    "StartLine": 10,
+    "EndLine": 10,
+    "File": "app/tokens.ts",
+    "Secret": "qa-test-token-alpha-9c2f",
+    "Match": "const token = \"qa-test-token-alpha-9c2f\";"
+  },
+  {
+    "RuleID": "outside-file",
+    "Description": "Outside project",
+    "StartLine": 1,
+    "File": "../escape.txt",
+    "Secret": "qa-test-secret-not-real-7f3a",
+    "Match": "qa-test-secret-not-real-7f3a"
+  }
+]

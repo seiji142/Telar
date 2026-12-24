@@ -326,6 +326,14 @@ export async function proposeFindingPatch(input: {
   const [project] = await db.select().from(projects).where(eq(projects.id, finding.projectId));
   const guard = guardFolderProject(project);
   if (!guard.ok) return { ok: false, status: guard.status, error: guard.error };
+  if (finding.kind.startsWith("deps") || finding.kind.startsWith("engine")) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "Los hallazgos de dependencias y motores locales externos son solo diagnóstico en este slice; Proponer parche está deshabilitado.",
+    };
+  }
   if (!finding.filePath || !finding.line) {
     return {
       ok: false,

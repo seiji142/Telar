@@ -184,6 +184,34 @@ export const DEFAULT_SECURITY_KNOWLEDGE: SecurityKnowledgeEntry[] = [
     plainDescription:
       "Lo que la persona escribe en la URL o en un formulario vuelve a la página sin escapar, y el navegador lo interpreta como código. Si alguien arma un enlace con código malicioso, podría ejecutarlo en el navegador de la víctima y actuar como ella; hay que escapar la salida según el contexto.",
   },
+  {
+    key: "deps-vulnerability",
+    kind: "deps-vulnerability",
+    label: "Dependencia con vulnerabilidad conocida",
+    plainDescription:
+      "Una librería de terceros que usa el proyecto tiene una vulnerabilidad conocida en la versión instalada del lockfile. Alguien podría aprovecharla para afectar la app o sus datos; conviene actualizar el paquete a una versión corregida, regenerar el lockfile y volver a escanear.",
+  },
+  {
+    key: "engine-sast",
+    kind: "engine-sast",
+    label: "Hallazgo de motor SAST local (Semgrep)",
+    plainDescription:
+      "Un motor local de análisis de código encontró un patrón riesgoso en un archivo del proyecto. Conviene revisar la regla y el fragmento señalado, corregir la causa en el código y volver a escanear; el motor no modifica archivos por su cuenta.",
+  },
+  {
+    key: "engine-secret",
+    kind: "engine-secret",
+    label: "Posible secreto detectado por gitleaks",
+    plainDescription:
+      "Un motor local detectó un posible secreto o credencial escrito en el proyecto. El valor quedó enmascarado y no se guarda completo; hay que rotar esa credencial, moverla a una variable de entorno o gestor de secretos y revisar si quedó en el historial de git.",
+  },
+  {
+    key: "engine-zap",
+    kind: "engine-zap",
+    label: "Alerta pasiva de ZAP baseline",
+    plainDescription:
+      "Un motor local de análisis pasivo encontró una configuración o respuesta mejorable en la app que corre en loopback. No se hicieron ataques activos; conviene aplicar la recomendación en el servidor o la configuración y volver a escanear.",
+  },
 ];
 
 const ENTRY_BY_KEY = new Map(DEFAULT_SECURITY_KNOWLEDGE.map((entry) => [entry.key, entry]));

@@ -1,4 +1,5 @@
 import type {
+  SecurityEngineSummary,
   SecurityFindingDraft,
   SecurityModule,
   SecurityScanStatus,
@@ -10,6 +11,8 @@ import { attachPassiveSources } from "./passive-source.ts";
 import { scanPassive } from "./scan-passive.ts";
 import { scanXss, type XssRouteInput } from "./scan-xss.ts";
 import { SECURITY_PAYLOAD_VERSION } from "./payloads.ts";
+import { engineVersionsSummary, runDepsModule, runEnginesModule } from "./engine-scan.ts";
+import type { EngineHost, EngineRunner } from "./engine-runner.ts";
 import {
   SECURITY_DEFAULT_LIMITS,
   SecurityBudget,
@@ -19,7 +22,13 @@ import {
 } from "./scope.ts";
 
 export interface SecurityScanInput {
-  project: { id: number; mode?: string | null; baseUrl: string; slug?: string };
+  project: {
+    id: number;
+    mode?: string | null;
+    baseUrl: string;
+    slug?: string;
+    rootPath?: string | null;
+  };
   files: SastFileInput[] &
     Array<{ filePath: string; content: string; route: string }>;
   routes: XssRouteInput[];
@@ -29,6 +38,8 @@ export interface SecurityScanInput {
   now?: () => number;
   fetchImpl?: typeof fetch;
   captureDir?: string;
+  engineRunner?: EngineRunner;
+  engineHost?: EngineHost;
 }
 
 export interface SecurityScanResult {
@@ -169,6 +180,25 @@ export async function runSecurityScan(input: SecurityScanInput): Promise<Securit
     }
   }
 
+  const engineSummaries: Record<string, SecurityEngineSummary> = {};
+  let engineModulesSelected = false;
+  for (const moduleId of ["deps", "engines"] as const) {
+    if (!selected.includes(moduleId)) continue;
+    engineModulesSelected = true;
+    const moduleInput = {
+      project: { baseUrl: input.project.baseUrl, rootPath: input.project.rootPath },
+      runner: input.engineRunner,
+      host: input.engineHost,
+    };
+    const result =
+      moduleId === "deps" ? await runDepsModule(moduleInput) : await runEnginesModule(moduleInput);
+    findings.push(...result.findings);
+    moduleStatus[moduleId] = result.status;
+    Object.assign(engineSummaries, result.engines);
+    if (result.reason && result.status !== "ok") skippedModules[moduleId] = result.reason;
+    if (result.status === "failed") failedModules += 1;
+  }
+
   const requestsUsed = budget.requestsUsed;
   const durationMs = Math.max(0, Date.now() - startedAt);
   const statuses = Object.values(moduleStatus);
@@ -195,6 +225,8 @@ export async function runSecurityScan(input: SecurityScanInput): Promise<Securit
     durationMs,
     counts: countBySeverity(findings),
     totalFindings: findings.length,
+    ...(Object.keys(engineSummaries).length > 0 ? { engines: engineSummaries } : {}),
+    ...(engineModulesSelected ? engineVersionsSummary() : {}),
   };
   return {
     ok: true,

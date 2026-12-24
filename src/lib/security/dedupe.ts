@@ -22,6 +22,8 @@ export function moduleOfKind(kind: string): SecurityModule | null {
   if (kind.startsWith("sast")) return "sast";
   if (kind.startsWith("passive")) return "passive";
   if (kind.startsWith("xss")) return "xss";
+  if (kind.startsWith("deps")) return "deps";
+  if (kind.startsWith("engine")) return "engines";
   return null;
 }
 
