@@ -474,4 +474,13 @@ en el chat antes del PR.
   ni duplicar; Proponer parche 409 en deps/engine; UI desktop 1280×720 y
   mobile 375×812 sin overflow, motores/versiones/estados visibles, botones
   deshabilitados con motivo; secretos crudos y URL externa ZAP ausentes de
-  API/UI. No publicado a `main` todavía (pendiente OK humano para PR).
+  API/UI.
+- **L5 (CI y publicación, 2026-12-24):** CI del PR #33 falló en
+  `default npm-audit resolution matches the pinned catalog version` porque el
+  npm empaquetado de Node 24 en CI tenía otra versión 11.x distinta del
+  11.19.1 local. Se agregó `versionPolicy: "major"` al descriptor y el pin de
+  `npm audit` pasa a línea mayor `11.x`, registrando la versión exacta
+  detectada (`1817a3a`); los binarios externos siguen exactos. CI del PR en
+  verde y PR #33 mergeado en `main` (`a352741`) con
+  `scripts/gh-publish.ps1 -Merge`; `develop` al día con `origin/develop`
+  (`1817a3a`).

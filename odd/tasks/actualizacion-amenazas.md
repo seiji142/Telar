@@ -128,4 +128,6 @@ parcheo.
   re-auditoría dictaminó APRUEBA (432 pass / 1 skip). Verificación real en
   `verify/amenazas@34b0e28`: 8 hallazgos deps/engines, idempotencia, mismatch
   versionado, Proponer parche 409, UI sin overflow y sin secretos crudos.
-  Spec actualizado a `implementado` con §8/§9; pendiente OK humano para PR.
+  Spec actualizado a `implementado` con §8/§9. PR #33 mergeado en `main`
+  (`a352741`) vía `scripts/gh-publish.ps1 -Merge` tras CI en verde; `develop`
+  al día con `origin/develop` (`1817a3a`).
