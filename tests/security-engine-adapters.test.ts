@@ -130,6 +130,20 @@ test("Semgrep adapter keeps only in-project files, maps severities and redacts m
   assert.equal(redacted.length, 1);
   assert.equal(JSON.stringify(redacted).includes("sk_live_FAKE1234567ef"), false);
   assert.ok(redacted[0]?.evidence.snippet);
+  const prefixed = parseSemgrepOutput(
+    JSON.stringify({
+      results: [
+        {
+          check_id: "C.Users.dev.resources.security.telar.eval-usage",
+          path: "src/auth.ts",
+          start: { line: 1 },
+          extra: { message: "eval", severity: "ERROR", lines: "eval(x)" },
+        },
+      ],
+    }),
+    { rootPath: process.cwd(), engineVersion: "1.190.0" }
+  );
+  assert.equal(prefixed[0]?.evidence.rule, "telar.eval-usage", "local rule prefix is normalized");
 });
 
 test("gitleaks adapter never persists raw secrets and drops paths outside the project", () => {

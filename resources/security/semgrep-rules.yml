@@ -1,23 +1,23 @@
-# Versioned local Semgrep rules. SEMGREP_RULES_VERSION = 2026-12-24.1
+# Versioned local Semgrep rules. SEMGREP_RULES_VERSION = 2026-12-24.2
 # No remote registry/config is used at runtime (`--metrics=off`, local --config).
 rules:
   - id: telar.eval-usage
     languages: [javascript, typescript]
     message: "Uso de eval() sobre datos dinámicos: reemplazar por lógica explícita."
     severity: ERROR
-    pattern: eval(...)
+    pattern: 'eval(...)'
   - id: telar.new-function
     languages: [javascript, typescript]
     message: "Uso de new Function(): reemplazar por funciones tipadas o un dispatcher."
     severity: ERROR
-    pattern: new Function(...)
+    pattern: 'new Function(...)'
   - id: telar.inner-html-assignment
     languages: [javascript, typescript]
     message: "Asignación directa a innerHTML: usar textContent o sanitizar."
     severity: ERROR
-    pattern: $EL.innerHTML = $VALUE
+    pattern: '$EL.innerHTML = $VALUE'
   - id: telar.dangerously-set-inner-html
     languages: [javascript, typescript]
     message: "Uso de dangerouslySetInnerHTML: sanitizar con allowlist o renderizar texto."
     severity: WARNING
-    pattern: dangerouslySetInnerHTML={{ __html: $VALUE }}
+    pattern-regex: 'dangerouslySetInnerHTML\s*='
