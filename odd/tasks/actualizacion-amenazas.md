@@ -131,3 +131,11 @@ parcheo.
   Spec actualizado a `implementado` con §8/§9. PR #33 mergeado en `main`
   (`a352741`) vía `scripts/gh-publish.ps1 -Merge` tras CI en verde; `develop`
   al día con `origin/develop` (`1817a3a`).
+- **L4 (motores reales, 2026-12-24):** instalados OSV-Scanner 2.8.1, Semgrep
+  1.190.0, gitleaks 8.30.1 y ZAP 2.17.1 + JRE 17 + zaproxy 0.6.0 en
+  `C:\dev\qa-tools\`; variables de usuario `QA_*_PATH` configuradas. Fixes de
+  compatibilidad real en `66ac7cb` (reglas Semgrep YAML/check_id, args OSV
+  v2, probe 15 s, ZAP wrapper `.cjs` con `-z -silent` y timeout 300 s).
+  Verificación real en `:3300`/target 48: `completed`, `deps:ok`,
+  `engines:ok`, OSV 4 / Semgrep 1 / gitleaks 1 / ZAP 30 hallazgos reales,
+  sin procesos Java/ZAP huérfanos. Pendiente push/publicación del commit.

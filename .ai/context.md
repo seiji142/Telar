@@ -132,6 +132,13 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   de reporte antes de parsear, normalizá paths dentro de `rootPath` con largo
   máximo y redactá/enmascará secretos antes de crear hallazgos. `spawn` directo
   sin shell y entorno allowlist sin credenciales.
+- Los motores reales tienen contratos que un stub no muestra: Semgrep antepone
+  el path de la config al `check_id` (normalizá el prefijo local), sus reglas
+  YAML necesitan comillas y `pattern-regex` para JSX, y en Windows `--version`
+  tarda ~4,5 s (probe ≥15 s y `--disable-version-check`). OSV v2 usa
+  `scan source --lockfile package-lock.json --format json` y devuelve
+  `packages[].vulnerabilities[]`; ZAP local necesita JRE 17 + wrapper `.cjs`
+  con `-z -silent` y ~145 s (timeout 300 s).
 - Al re-escanear tras Aplicar/Revertir, excluí `deps`/`engines` del último scan:
   un rollback no debe redisparar red ni binarios externos; mantené solo los
   módulos locales que verifican el parche.

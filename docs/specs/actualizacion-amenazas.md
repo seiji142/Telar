@@ -219,8 +219,10 @@ slice.
   `package-lock.json` en la raíz auditada (si falta → módulo `skipped` motivo
   `sin-lockfile`, sin ejecutar). Si `osv-scanner` está instalado con su versión
   exacta (pin `2.8.1`), corre:
-  `osv-scanner scan source -r . --format json` con cwd raíz (el lockfile raíz
-  ya fue exigido); si no, intenta `npm audit --json --package-lock-only`
+  `osv-scanner scan source --lockfile package-lock.json --format json` con
+  cwd raíz (solo el lockfile raíz declarado; formato JSON v2 con
+  `results[].packages[].vulnerabilities[]`); si no, intenta
+  `npm audit --json --package-lock-only`
   usando el `npm-cli.js` del Node actual (pin de línea mayor `11.x`, probado
   local en `11.19.1`; prioridad: nodeDir → lib de Node → `npm_execpath`;
   override `QA_NPM_PATH`), registrando la versión exacta detectada; sin
@@ -258,12 +260,15 @@ slice.
     (0/1/2 para ZAP) son válidos si el JSON parsea.
   - Salida cruda no se persiste ni se manda a la UI/LLM; solo se parsea y se
     guardan hallazgos normalizados y `reason` acotado (sin secretos).
-  - **Semgrep**: `scan --json --metrics=off --config <ruta recurso versionado>
-    <rootPath>` (reglas locales `resources/security/semgrep-rules.yml`; nunca
-    `p/...` remoto); `check_id`, `path` relativo seguro dentro de `rootPath`
-    (máx. 500 chars), línea, mensaje; severidad `ERROR→alto`,
-    `WARNING→medio`, `INFO→bajo`; kind `engine-sast`, code `SEC-06`;
-    `filePath`/`line` para mostrar, sin Proponer parche.
+  - **Semgrep**: `scan --json --metrics=off --disable-version-check --config
+    <ruta recurso versionado> <rootPath>` (reglas locales
+    `resources/security/semgrep-rules.yml`, versión `2026-12-24.2`; nunca
+    `p/...` remoto ni chequeo de versión online); `check_id` normalizado al
+    prefijo local `telar.*` (Semgrep antepone el path de la config al id),
+    `path` relativo seguro dentro de `rootPath` (máx. 500 chars), línea,
+    mensaje; severidad `ERROR→alto`, `WARNING→medio`, `INFO→bajo`; kind
+    `engine-sast`, code `SEC-06`; `filePath`/`line` para mostrar, sin Proponer
+    parche.
   - **gitleaks**: `dir <rootPath> --report-format json --report-path <temporal>
     --redact --no-banner` (sin historial git), reglas built-in de la versión
     fijada; nunca guarda `Secret`/`Match` crudos: `maskedValue = maskSecret` y
@@ -273,7 +278,11 @@ slice.
     del scan y el propio módulo lo re-verifican); se invoca baseline (no active
     scan) contra `baseUrl` con reporte JSON a archivo temporal fuera del
     proyecto auditado y timeout 300 s, con `-z -silent` para que ZAP no
-    actualice add-ons en runtime; el parser descarta instancias cuyo host
+    actualice add-ons en runtime. En Windows se instala el JRE 17 portable +
+    ZAP 2.17.1 + cliente Python fijado en `C:\dev\qa-tools\` y un wrapper
+    `.cjs` (`QA_ZAP_PATH=...\zap\zap-baseline.cjs`) que responde `--version` y
+    lanza el baseline con `ZAP_JAVA`; el script local no hace el chequeo de
+    versión a PyPI. El parser descarta instancias cuyo host
     no sea loopback (`127.0.0.1`/`localhost`/`::1`), mapea `riskcode` 3→alto,
     2→medio, 1→bajo, 0/informativo omitido, y arma kind `engine-zap`, code
     `SEC-06`, confidence media, route/method/param y `engineRule=pluginid`, sin
@@ -440,6 +449,20 @@ en el chat antes del PR.
   timeout de 2 s; auditoría rol 3 corrió `npm run test` dos veces verde (432
   pass, 1 skip). Qué sección de este spec cambia: §6/§8. Test anti-regresión:
   el mismo caso de tree-kill ejecutado en la suite completa.
+- Fix aplicado **[LOCAL]**: al instalar los motores reales en
+  `C:\dev\qa-tools\` (OSV-Scanner 2.8.1, Semgrep 1.190.0, gitleaks 8.30.1, ZAP
+  2.17.1 + JRE 17 + zaproxy 0.6.0) aparecieron diferencias que los stubs no
+  mostraban: el YAML de reglas Semgrep necesitaba patrones entrecomillados y
+  `pattern-regex` para JSX; Semgrep antepone el path de la config al
+  `check_id` (se normaliza a `telar.*`); `npm audit`/OSV v2 usan
+  `--lockfile package-lock.json` y `groups`/`vulnerabilities`; Semgrep tarda
+  ~4,5 s en `--version` en Windows (probe subido a 15 s y se agrega
+  `--disable-version-check`); ZAP baseline local necesita JRE 17, wrapper
+  `.cjs`, `-z -silent` (sin `-addonupdate`) y ~145 s para 30 alertas (timeout
+  subido a 300 s). Qué sección cambia: §5 D3/D4 y §6. Test/verificación real:
+  escaneo en `:3300` sobre proyecto 48 con los 4 motores reales → 35 hallazgos
+  nuevos, `moduleStatus {deps:ok, engines:ok}`, versiones detectadas
+  coincidentes y sin procesos Java/ZAP huérfanos.
 
 ## 9. Log del cambio
 
@@ -485,3 +508,16 @@ en el chat antes del PR.
   verde y PR #33 mergeado en `main` (`a352741`) con
   `scripts/gh-publish.ps1 -Merge`; `develop` al día con `origin/develop`
   (`1817a3a`).
+- **L6 (instalación real de motores y verificación, 2026-12-24):** instalados
+  en `C:\dev\qa-tools\`: OSV-Scanner 2.8.1, Semgrep 1.190.0 (venv), gitleaks
+  8.30.1, ZAP 2.17.1 + JRE 17 + zaproxy 0.6.0 + wrapper `zap-baseline.cjs`;
+  variables de usuario `QA_*_PATH` apuntando a los binarios fijados. Fixes de
+  integración real en commit local `66ac7cb` (args OSV `--lockfile`, Semgrep
+  reglas YAML/pattern-regex/check_id normalizado/`--disable-version-check`,
+  probe 15 s, ZAP `-z -silent`/timeout 300 s). Verificación real en `:3300`
+  (`verify/amenazas@66ac7cb`, target 48 temporal con `package-lock.json` de
+  lodash 4.17.20): `status=completed`, `deps:ok`, `engines:ok`, OSV 4
+  hallazgos, Semgrep 1, gitleaks 1, ZAP 30; los 4 motores con versión
+  detectada igual al pin y sin procesos Java/ZAP huérfanos. Aviso de Firewall
+  de Windows al primer arranque de Java: se indicó Cancelar y no quedaron
+  reglas de firewall para `qa-tools/java17` (verificado).
