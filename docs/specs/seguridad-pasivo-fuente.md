@@ -185,6 +185,15 @@ motivo.
   `pending` los hallazgos medidos de nuevo que estaban `resolved`/`patched`.
   Qué sección cambia: §5 D4/§6. Test anti-regresión:
   `tests/security-dedupe.test.ts` (`reopenedFindingKeys`) + flujo real en `:3300`.
+- Fix aplicado **[LOCAL]**: el CSP por defecto del parche incluía
+  `frame-ancestors 'none'`, lo que además resolvía en silencio el hallazgo
+  separado `X-Frame-Options` (9 → 7 pendientes al aplicar un solo parche). El
+  parche CSP ahora emite `default-src 'self'`; el escáner sigue aceptando
+  `frame-ancestors` si el proyecto lo trae en su propio CSP, pero aplicar CSP no
+  oculta el hallazgo de X-Frame-Options: 9 → 8 pendientes → 9 al revertir.
+  Qué sección cambia: §5 D3/D4. Test anti-regresión:
+  `tests/security-passive-source.test.ts` (CSP sin `frame-ancestors` y XFO
+  sigue parcheable) + flujo real `:3300`.
 
 ## 9. Log del cambio
 

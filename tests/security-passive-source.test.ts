@@ -63,7 +63,21 @@ test("passive header finding resolves to securityHeaders object and patches with
   assert.ok(first);
   assert.equal(first?.pattern, "headers-object");
   assert.equal(first?.line, 1);
-  assert.match(first?.afterContent ?? "", /"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",/);
+  assert.match(first?.afterContent ?? "", /"Content-Security-Policy": "default-src 'self'",/);
+  assert.equal(
+    first?.afterContent.includes("frame-ancestors"),
+    false,
+    "the CSP patch must not silently cover the separate X-Frame-Options finding"
+  );
+  assert.equal(
+    buildPassiveSourceEdit(
+      passiveFinding("header:x-frame-options", { title: "Falta protección contra clickjacking" }),
+      "security-config.js",
+      first!.afterContent
+    )?.pattern,
+    "headers-object",
+    "X-Frame-Options stays independently patchable after applying CSP"
+  );
   assert.match(first?.afterContent ?? "", /"X-Powered-By": "telar-fixture"/);
   const second = buildPassiveSourceEdit(headerXcto, "security-config.js", first!.afterContent);
   assert.ok(second);
@@ -98,7 +112,7 @@ test("setHeader and writeHead patterns are patched at their anchor line", () => 
   assert.ok(setHeader);
   assert.equal(setHeader?.pattern, "set-header");
   assert.equal(setHeader?.line, 2);
-  assert.match(setHeader?.afterContent ?? "", /res\.setHeader\("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"\);/);
+  assert.match(setHeader?.afterContent ?? "", /res\.setHeader\("Content-Security-Policy", "default-src 'self'"\);/);
 
   const writeHeadContent = `function handle(req, res) {\n  res.writeHead(200, { "content-type": "text/html" });\n}\n`;
   const writeHead = buildPassiveSourceEdit(headerXcto, "src/server.js", writeHeadContent);

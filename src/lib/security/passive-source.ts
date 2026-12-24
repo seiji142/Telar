@@ -6,7 +6,7 @@ export const PASSIVE_SECURITY_HEADERS: Record<
 > = {
   "header:content-security-policy": {
     headerName: "Content-Security-Policy",
-    value: "default-src 'self'; frame-ancestors 'none'",
+    value: "default-src 'self'",
   },
   "header:x-content-type-options": {
     headerName: "X-Content-Type-Options",
