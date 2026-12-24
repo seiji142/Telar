@@ -285,15 +285,25 @@ test("timeout kills the whole engine process tree even when a grandchild holds p
       `const { spawn } = require("node:child_process"); const fs = require("node:fs"); const [,, grand, grandPid, childPid] = process.argv; fs.writeFileSync(childPid, String(process.pid)); spawn(process.execPath, [grand, grandPid], { stdio: "ignore" }); setInterval(() => {}, 1000);`,
       "utf8"
     );
-    const result = await runEngineProcess({
+    const pending = runEngineProcess({
       executable: process.execPath,
       args: [childScript, grandScript, grandPidFile, childPidFile],
       cwd: tmpDir,
-      timeoutMs: 600,
+      timeoutMs: 2_000,
       outputLimitBytes: 1024,
       env: minimalEngineEnv(process.env),
     });
+    const readyDeadline = Date.now() + 1_500;
+    while (
+      Date.now() < readyDeadline &&
+      (!existsSync(childPidFile) || !existsSync(grandPidFile))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const result = await pending;
     assert.equal(result.timedOut, true);
+    assert.equal(existsSync(childPidFile), true, "child wrote its pid before timeout");
+    assert.equal(existsSync(grandPidFile), true, "grandchild wrote its pid before timeout");
     const childPid = Number(readFileSync(childPidFile, "utf8"));
     const grandPid = Number(readFileSync(grandPidFile, "utf8"));
     assert.ok(childPid > 0 && grandPid > 0);
