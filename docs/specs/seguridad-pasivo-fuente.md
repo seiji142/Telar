@@ -177,6 +177,14 @@ motivo.
   en cada request; si el servidor cachea el módulo, el re-escaneo ve la versión
   vieja y revierte un parche correcto. Qué sección cambia: §6. Test
   anti-regresión: flujo real `PASSIVE_FLOW_OK` en `:3300`.
+- Fix aplicado **[LOCAL]**: **Revertir** restauraba bytes y target finding pero
+  no re-escaneaba: un hallazgo colateral resuelto por el parche (p. ej.
+  `X-Frame-Options` cubierto por `frame-ancestors` de CSP) quedaba `resolved`
+  para siempre y el badge bajaba a 8 en vez de 9. Rollback ahora re-escanea con
+  los módulos del último scan, persiste el estado restaurado y reabre a
+  `pending` los hallazgos medidos de nuevo que estaban `resolved`/`patched`.
+  Qué sección cambia: §5 D4/§6. Test anti-regresión:
+  `tests/security-dedupe.test.ts` (`reopenedFindingKeys`) + flujo real en `:3300`.
 
 ## 9. Log del cambio
 

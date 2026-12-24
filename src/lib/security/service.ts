@@ -20,7 +20,14 @@ import {
 } from "@/db/schema";
 import { estimateTokens, extractStableSelectors } from "@/lib/mapper-engine";
 import { flowGotoUrl } from "@/lib/route-url";
-import { newCriticalOrHigh, planFindingMerge, moduleOfKind, targetFindingResolved, findActiveProposedRun } from "@/lib/security/dedupe";
+import {
+  findActiveProposedRun,
+  moduleOfKind,
+  newCriticalOrHigh,
+  planFindingMerge,
+  reopenedFindingKeys,
+  targetFindingResolved,
+} from "@/lib/security/dedupe";
 import { withKnowledge } from "@/lib/security/knowledge";
 import { ensureSecurityKnowledgeSeeded } from "@/db/seed";
 import { applySecurityPatchToDisk, proposeSecurityPatch } from "@/lib/security/patch-pipeline";
@@ -718,9 +725,57 @@ export async function rollbackPatchRun(input: {
     })
     .where(eq(securityPatchRuns.id, run.id))
     .returning();
+
+  // Re-scan after restoring the bytes: a header patch may have resolved other
+  // findings (e.g. CSP frame-ancestors covers X-Frame-Options); rollback must
+  // reopen everything that is measured again, not only the target finding.
+  const [freshFiles, flows, latestScanRows] = await Promise.all([
+    db.select().from(projectFiles).where(eq(projectFiles.projectId, project.id)),
+    db.select().from(qaFlows).where(eq(qaFlows.projectId, project.id)),
+    db
+      .select()
+      .from(securityScans)
+      .where(eq(securityScans.projectId, project.id))
+      .orderBy(desc(securityScans.id))
+      .limit(1),
+  ]);
+  const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
+  const rawScan = await runSecurityScan({
+    project,
+    files: freshFiles,
+    routes: xssRoutesFromFlows(flows),
+    modules,
+    authorized: true,
+    captureDir: path.join(findingsDirectory(project.id), "security"),
+  });
+  const knowledge = await loadSecurityKnowledgeMap();
+  const scanResult: SecurityScanResult = {
+    ...rawScan,
+    findings: withKnowledge(rawScan.findings, knowledge),
+  };
+  const persisted = await persistSecurityScanResult({ projectId: project.id, result: scanResult });
+  const draftByKey = new Map(scanResult.findings.map((draft) => [draft.findingKey, draft]));
+  const reopen = new Set(reopenedFindingKeys(scanResult.findings, persisted.findings));
+  for (const row of persisted.findings) {
+    if (!reopen.has(row.findingKey)) continue;
+    const draft = draftByKey.get(row.findingKey);
+    if (!draft) continue;
+    await db
+      .update(securityFindings)
+      .set({
+        status: "pending",
+        scanId: persisted.scan.id,
+        evidence: draft.evidence,
+        filePath: draft.filePath ?? null,
+        line: draft.line ?? null,
+        route: draft.route ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(securityFindings.id, row.id));
+  }
   const [updatedFinding] = await db
     .update(securityFindings)
-    .set({ status: "pending", updatedAt: new Date() })
+    .set({ status: "pending", scanId: persisted.scan.id, updatedAt: new Date() })
     .where(eq(securityFindings.id, finding.id))
     .returning();
   return { ok: true, patchRun: toPublicPatchRun(revertedRun), finding: updatedFinding };

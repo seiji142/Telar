@@ -6,6 +6,7 @@ import {
   moduleOfKind,
   newCriticalOrHigh,
   planFindingMerge,
+  reopenedFindingKeys,
   targetFindingResolved,
 } from "../src/lib/security/dedupe.ts";
 import type { SecurityFindingDraft } from "../src/db/schema.ts";
@@ -74,6 +75,20 @@ test("new critical/high comparison ignores existing keys and lower severities", 
 test("target resolution checks presence by stable key", () => {
   assert.equal(targetFindingResolved("x", [{ findingKey: "x" }]), false);
   assert.equal(targetFindingResolved("x", [{ findingKey: "y" }]), true);
+});
+
+test("rollback reopens only findings measured again that were resolved or patched", () => {
+  const reopened = reopenedFindingKeys(
+    [{ findingKey: "csp" }, { findingKey: "xfo" }, { findingKey: "new" }],
+    [
+      { findingKey: "csp", status: "patched" },
+      { findingKey: "xfo", status: "resolved" },
+      { findingKey: "new", status: "pending" },
+      { findingKey: "dismissed", status: "dismissed" },
+      { findingKey: "other", status: "resolved" },
+    ]
+  );
+  assert.deepEqual(reopened.sort(), ["csp", "xfo"]);
 });
 
 test("one active proposed run is reused per finding; newer proposed wins", () => {

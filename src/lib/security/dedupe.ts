@@ -96,6 +96,21 @@ export interface ProposedRunLike {
   status: string;
 }
 
+/** Keys measured again that were hidden as resolved/patched (e.g. after a rollback). */
+export function reopenedFindingKeys(
+  drafts: Array<{ findingKey: string }>,
+  existing: Array<{ findingKey: string; status: string }>
+): string[] {
+  const draftKeys = new Set(drafts.map((draft) => draft.findingKey));
+  return existing
+    .filter(
+      (row) =>
+        draftKeys.has(row.findingKey) &&
+        (row.status === "resolved" || row.status === "patched")
+    )
+    .map((row) => row.findingKey);
+}
+
 /** One active proposal per finding: returns the newest proposed run, if any. */
 export function findActiveProposedRun<T extends ProposedRunLike>(
   runs: T[],
