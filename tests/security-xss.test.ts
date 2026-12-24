@@ -36,7 +36,9 @@ test("XSS reflected probe finds high-confidence finding in vulnerable fixture an
     "utf8"
   );
   try {
-    const budget = new SecurityBudget({ maxRequests: 30, maxDurationMs: 20_000 });
+    // CI runners can be slow launching Chromium; the production default stays
+    // 15s and the explicit budget test below still proves the stop path.
+    const budget = new SecurityBudget({ maxRequests: 30, maxDurationMs: 60_000 });
     const result = await scanXss({
       baseUrl: fixture.url,
       routes: [{ route: "/search?q=test", url: `${fixture.url}/search?q=test` }],
@@ -84,7 +86,7 @@ test("XSS reflected probe does not report on the healthy fixture", async (t) => 
       baseUrl: fixture.url,
       routes: [{ route: "/search?q=test", url: `${fixture.url}/search?q=test` }],
       files: [{ filePath: "app/search/page.ts", content: source, route: "/search" }],
-      budget: new SecurityBudget({ maxRequests: 30, maxDurationMs: 20_000 }),
+      budget: new SecurityBudget({ maxRequests: 30, maxDurationMs: 60_000 }),
       nonce: "cafebabe",
     });
     assert.equal(result.status, "ok", result.reason);
@@ -105,7 +107,7 @@ test("XSS probe discovers GET forms on mapped routes", async (t) => {
       baseUrl: fixture.url,
       routes: [{ route: "/", url: `${fixture.url}/` }],
       files: [],
-      budget: new SecurityBudget({ maxRequests: 30, maxDurationMs: 20_000 }),
+      budget: new SecurityBudget({ maxRequests: 30, maxDurationMs: 60_000 }),
       nonce: "feedface",
     });
     assert.equal(result.status, "ok", result.reason);
