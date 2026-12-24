@@ -1,0 +1,13 @@
+{
+  "results": [
+    {
+      "source": { "path": "package-lock.json", "type": "lockfile" },
+      "packages": [
+        {
+          "package": { "name": "lodash", "version": "4.17.21", "ecosystem": "npm" },
+          "vulnerabilities": []
+        }
+      ]
+    }
+  ]
+}

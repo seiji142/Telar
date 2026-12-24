@@ -1,0 +1,54 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "lodash": {
+      "name": "lodash",
+      "severity": "high",
+      "range": "<=4.17.20",
+      "via": [
+        {
+          "source": 1096467,
+          "name": "lodash",
+          "dependency": "lodash",
+          "title": "Prototype Pollution in lodash",
+          "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+          "severity": "high",
+          "range": "<4.17.21"
+        }
+      ],
+      "fixAvailable": { "name": "lodash", "version": "4.17.21", "isSemVerMajor": false }
+    },
+    "minimist": {
+      "name": "minimist",
+      "severity": "moderate",
+      "range": "<1.2.6",
+      "via": ["minimist"],
+      "fixAvailable": true
+    },
+    "y18n": {
+      "name": "y18n",
+      "severity": "low",
+      "range": "<5.0.5",
+      "via": [
+        {
+          "title": "Prototype Pollution in y18n",
+          "url": "https://github.com/advisories/GHSA-c4w7-xm78-47vh",
+          "severity": "low"
+        }
+      ],
+      "fixAvailable": { "version": "5.0.5" }
+    },
+    "critical-pkg": {
+      "name": "critical-pkg",
+      "severity": "critical",
+      "range": "<2.0.0",
+      "via": [
+        {
+          "title": "Remote code execution in critical-pkg",
+          "url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+          "severity": "critical"
+        }
+      ]
+    }
+  }
+}

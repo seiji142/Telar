@@ -1,0 +1,38 @@
+{
+  "results": [
+    {
+      "check_id": "telar.eval-usage",
+      "path": "app/search/page.ts",
+      "start": { "line": 4, "col": 3 },
+      "end": { "line": 4, "col": 20 },
+      "extra": {
+        "message": "Uso de eval() sobre datos dinámicos",
+        "severity": "ERROR",
+        "lines": "return eval(query);"
+      }
+    },
+    {
+      "check_id": "telar.inner-html-assignment",
+      "path": "app/search/page.ts",
+      "start": { "line": 9, "col": 3 },
+      "end": { "line": 9, "col": 24 },
+      "extra": {
+        "message": "Asignación directa a innerHTML",
+        "severity": "WARNING",
+        "lines": "element.innerHTML = value;"
+      }
+    },
+    {
+      "check_id": "telar.outside-root",
+      "path": "../outside.ts",
+      "start": { "line": 1 },
+      "extra": { "message": "Fuera del root", "severity": "ERROR", "lines": "x" }
+    },
+    {
+      "check_id": "telar.node-modules",
+      "path": "node_modules/pkg/index.js",
+      "start": { "line": 1 },
+      "extra": { "message": "Dependencia", "severity": "ERROR", "lines": "x" }
+    }
+  ]
+}

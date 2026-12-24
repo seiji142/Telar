@@ -17,7 +17,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const VALID_MODULES: readonly SecurityModule[] = ["sast", "passive", "xss"];
+const VALID_MODULES: readonly SecurityModule[] = ["sast", "passive", "xss", "deps", "engines"];
 
 export async function POST(
   request: Request,
@@ -60,7 +60,7 @@ export async function POST(
           (item) => typeof item !== "string" || !VALID_MODULES.includes(item as SecurityModule)
         )
       ) {
-        const reason = "Módulo de seguridad inválido. Permitidos: sast, passive, xss.";
+        const reason = "Módulo de seguridad inválido. Permitidos: sast, passive, xss, deps, engines.";
         await recordRejectedScan({ projectId, modules: [], reason }).catch(() => undefined);
         return NextResponse.json({ error: reason, code: "invalid-modules" }, { status: 400 });
       }

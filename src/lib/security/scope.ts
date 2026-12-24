@@ -209,7 +209,8 @@ export type ScanGuardResult =
       error: string;
     };
 
-const ALLOWED_MODULES: readonly SecurityModule[] = ["sast", "passive", "xss"];
+const DEFAULT_MODULES: readonly SecurityModule[] = ["sast", "passive", "xss"];
+const ALLOWED_MODULES: readonly SecurityModule[] = ["sast", "passive", "xss", "deps", "engines"];
 
 export function guardSecurityScan(input: ScanGuardInput): ScanGuardResult {
   if (input.projectMode !== "folder") {
@@ -228,13 +229,13 @@ export function guardSecurityScan(input: ScanGuardInput): ScanGuardResult {
     };
   }
   const modules =
-    input.modules === undefined ? [...ALLOWED_MODULES] : [...new Set(input.modules)];
+    input.modules === undefined ? [...DEFAULT_MODULES] : [...new Set(input.modules)];
   if (modules.length === 0 || modules.some((module) => !ALLOWED_MODULES.includes(module))) {
     return {
       ok: false,
       status: 400,
       code: "invalid-modules",
-      error: "Módulo de seguridad inválido. Permitidos: sast, passive, xss.",
+      error: "Módulo de seguridad inválido. Permitidos: sast, passive, xss, deps, engines.",
     };
   }
   return { ok: true, baseUrl: target.url, modules };

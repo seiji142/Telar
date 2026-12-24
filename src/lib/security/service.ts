@@ -232,6 +232,13 @@ export async function persistSecurityScanResult(input: {
   };
 }
 
+function modulesForLocalRescan(rows: Array<{ modules: SecurityModule[] } | undefined>): SecurityModule[] {
+  const saved: SecurityModule[] =
+    rows[0]?.modules?.length ? rows[0].modules : ["sast", "passive", "xss"];
+  const local = saved.filter((module) => module !== "deps" && module !== "engines");
+  return local.length > 0 ? local : ["sast", "passive", "xss"];
+}
+
 export function xssRoutesFromFlows(flows: Pick<QaFlowRecord, "route" | "steps">[]) {
   const seen = new Set<string>();
   const routes: Array<{ route: string; url?: string | null }> = [];
@@ -326,6 +333,14 @@ export async function proposeFindingPatch(input: {
   const [project] = await db.select().from(projects).where(eq(projects.id, finding.projectId));
   const guard = guardFolderProject(project);
   if (!guard.ok) return { ok: false, status: guard.status, error: guard.error };
+  if (finding.kind.startsWith("deps") || finding.kind.startsWith("engine")) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "Los hallazgos de dependencias y motores locales externos son solo diagnóstico en este slice; Proponer parche está deshabilitado.",
+    };
+  }
   if (!finding.filePath || !finding.line) {
     return {
       ok: false,
@@ -528,7 +543,7 @@ export async function applyPatchRun(input: {
         .orderBy(desc(securityScans.id))
         .limit(1),
     ]);
-    const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
+    const modules = modulesForLocalRescan(latestScanRows);
     const rawScanResult = await runSecurityScan({
       project,
       files: freshFiles,
@@ -739,7 +754,7 @@ export async function rollbackPatchRun(input: {
       .orderBy(desc(securityScans.id))
       .limit(1),
   ]);
-  const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
+  const modules = modulesForLocalRescan(latestScanRows);
   const rawScan = await runSecurityScan({
     project,
     files: freshFiles,

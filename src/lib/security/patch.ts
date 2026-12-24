@@ -184,6 +184,7 @@ export function buildLocalSecurityPatch(
   filePath: string,
   content: string
 ): SecurityPatchCandidate | null {
+  if (finding.kind.startsWith("deps") || finding.kind.startsWith("engine")) return null;
   if (!finding.line) return null;
   const normalized = content.replace(/\r\n/g, "\n");
   const targetLine = lineOf(normalized, finding.line);
@@ -484,18 +485,22 @@ export async function generateSecurityPatch(input: {
   }
   const isSecret = input.finding.kind === "sast-secret";
   const isPassive = input.finding.kind === "passive";
+  const isEngine =
+    input.finding.kind.startsWith("deps") || input.finding.kind.startsWith("engine");
   const apiKey = (input.groqApiKey ?? process.env.GROQ_API_KEY ?? "").trim();
-  if (isSecret || isPassive || !apiKey) {
+  if (isSecret || isPassive || isEngine || !apiKey) {
     return {
       candidate: null,
       provider: "security-local",
       model: "deterministic",
       tokens: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-      failureReason: isSecret
-        ? "Un secreto no se envía al proveedor; no hay transformación local segura para este hallazgo."
-        : isPassive
-          ? "No hay transformación local segura para este hallazgo pasivo; CORS/mixed content o patrones no soportados no se envían al proveedor."
-          : "No hay transformación local determinista para este hallazgo y GROQ_API_KEY no está configurada.",
+      failureReason: isEngine
+        ? "Los hallazgos de dependencias y motores locales externos son diagnóstico en este slice; Proponer parche está deshabilitado y no se envían al proveedor."
+        : isSecret
+          ? "Un secreto no se envía al proveedor; no hay transformación local segura para este hallazgo."
+          : isPassive
+            ? "No hay transformación local segura para este hallazgo pasivo; CORS/mixed content o patrones no soportados no se envían al proveedor."
+            : "No hay transformación local determinista para este hallazgo y GROQ_API_KEY no está configurada.",
     };
   }
   return requestGroqSecurityPatch({

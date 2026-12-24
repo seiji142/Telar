@@ -23,7 +23,7 @@ import type {
 } from "@/components/types";
 
 type Severity = "critico" | "alto" | "medio" | "bajo";
-type SecurityModuleId = "sast" | "passive" | "xss";
+type SecurityModuleId = "sast" | "passive" | "xss" | "deps" | "engines";
 
 const MODULES: Array<{ id: SecurityModuleId; label: string; detail: string }> = [
   { id: "sast", label: "Secretos y patrones inseguros", detail: "SAST · archivo:línea · valores enmascarados" },
@@ -33,13 +33,23 @@ const MODULES: Array<{ id: SecurityModuleId; label: string; detail: string }> = 
     label: "DAST local acotado",
     detail: "XSS reflejado · GET y formularios GET · marcador benigno",
   },
+  {
+    id: "deps",
+    label: "Dependencias (OSV / npm audit)",
+    detail: "lockfile · OSV-Scanner preferido o npm audit · solo metadatos del lockfile",
+  },
+  {
+    id: "engines",
+    label: "Motores locales (Semgrep, gitleaks, ZAP)",
+    detail: "binarios de versión fijada · sin autoactualización · diagnóstico sin parche",
+  },
 ];
 
 const EXCLUDED_MODULES = [
   { label: "Fuerza bruta / diccionarios", detail: "no incluido: ruido y riesgo de bloqueo" },
   { label: "Escaneo de puertos / red", detail: "fuera de alcance de este módulo" },
   { label: "SQLi, POST y XSS almacenado", detail: "para fases siguientes" },
-  { label: "Dependencias (npm audit/OSV) y TLS/HSTS", detail: "requieren red/HTTPS externos" },
+  { label: "TLS/HSTS y análisis de red externa", detail: "requieren HTTPS/red externa" },
 ];
 
 const SEVERITY_ORDER: Severity[] = ["critico", "alto", "medio", "bajo"];
@@ -97,6 +107,12 @@ function kindLabel(kind: string): string {
   if (kind === "sast-pattern") return "SAST · patrones inseguros";
   if (kind === "xss-reflected") return "DAST · XSS reflejado";
   if (kind === "passive") return "PASIVO · headers y cookies";
+  if (kind === "deps-vulnerability") return "DEPENDENCIAS · OSV / npm audit";
+  if (kind === "engine-sast") return "MOTOR · Semgrep";
+  if (kind === "engine-secret") return "MOTOR · gitleaks";
+  if (kind === "engine-zap") return "MOTOR · ZAP baseline";
+  if (kind.startsWith("engine")) return "MOTOR · diagnóstico";
+  if (kind.startsWith("deps")) return "DEPENDENCIAS · diagnóstico";
   return kind;
 }
 
@@ -146,6 +162,8 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
     sast: true,
     passive: true,
     xss: true,
+    deps: false,
+    engines: false,
   });
   const [scanning, setScanning] = useState(false);
   const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
@@ -225,6 +243,7 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
     return map;
   }, [findings, overview.patchRuns]);
   const latest = overview.latestScan;
+  const engineSummaries = Object.values(latest?.summary?.engines ?? {});
   const maxRequests = latest?.summary?.limits?.maxRequests ?? 120;
   const selectedModules = MODULES.map((module) => module.id).filter((id) => moduleSelection[id]);
 
@@ -377,8 +396,9 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
             <p className="max-w-3xl text-xs leading-relaxed text-slate-300">
               Escanea tu proyecto <span className="font-medium text-slate-100">{project.name}</span> local en{" "}
               <span className="font-mono text-emerald-300">{project.baseUrl}</span>: secretos y patrones inseguros en el
-              código, headers/cookies y DAST acotado con payloads benignos. No exfiltra datos, no ejecuta acciones
-              destructivas y no toca hosts fuera de loopback.
+              código, headers/cookies, DAST acotado con payloads benignos, dependencias y motores locales de versión
+              fijada. No exfiltra código ni toca hosts fuera de loopback: las dependencias consultan solo metadatos del
+              lockfile y los motores no se autoactualizan.
             </p>
             <div className="flex flex-wrap items-center gap-1.5 pt-1 font-mono text-[10px]">
               <span className="rounded-full border border-emerald-500/25 bg-black/20 px-2 py-0.5 text-emerald-300">
@@ -612,18 +632,23 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                   const style = SEVERITY_STYLES[severity];
                   const evidenceOpen = expandedEvidenceId === finding.id;
                   const activeProposal = activeProposals.get(finding.id) ?? null;
+                  const engineOnly =
+                    finding.kind.startsWith("deps") || finding.kind.startsWith("engine");
                   const canPropose =
+                    !engineOnly &&
                     finding.status === "pending" &&
                     Boolean(finding.filePath) &&
                     Boolean(finding.line) &&
                     !activeProposal;
-                  const proposeReason = activeProposal
-                    ? `Ya hay un parche propuesto para este hallazgo (run #${activeProposal.id}).`
-                    : !finding.filePath || !finding.line
-                      ? "Sin archivo:línea resoluble: no se puede proponer parche."
-                      : finding.status !== "pending"
-                        ? `El hallazgo está en estado ${FINDING_STATUS_LABEL[finding.status] ?? finding.status}.`
-                        : undefined;
+                  const proposeReason = engineOnly
+                    ? "Hallazgo de dependencia o motor local externo: solo diagnóstico en este slice; Proponer parche está deshabilitado."
+                    : activeProposal
+                      ? `Ya hay un parche propuesto para este hallazgo (run #${activeProposal.id}).`
+                      : !finding.filePath || !finding.line
+                        ? "Sin archivo:línea resoluble: no se puede proponer parche."
+                        : finding.status !== "pending"
+                          ? `El hallazgo está en estado ${FINDING_STATUS_LABEL[finding.status] ?? finding.status}.`
+                          : undefined;
                   return (
                     <article key={finding.id} className={`rounded-xl border ${style.border} bg-[#0D1118] p-4`}>
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -793,8 +818,8 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                           </button>
                         </span>
                       </div>
-                      {!canPropose && finding.status === "pending" && proposeReason && (
-                        <p className="mt-1 text-right text-[10px] text-slate-500">{proposeReason}</p>
+                      {(engineOnly || (!canPropose && finding.status === "pending")) && proposeReason && (
+                        <p className="mt-1 break-words text-right text-[10px] text-slate-500">{proposeReason}</p>
                       )}
                     </article>
                   );
@@ -961,6 +986,63 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
           </section>
 
           <section className="rounded-xl border border-[#1F2533] bg-[#11151D] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-100">Motores locales</h3>
+              <span className="font-mono text-[10px] text-slate-500">
+                {latest?.summary?.engineCatalogVersion
+                  ? `catálogo ${latest.summary.engineCatalogVersion}`
+                  : "sin catálogo ejecutado"}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              Versión exacta fijada; si falta el binario o no coincide, el motor no se ejecuta y se informa el motivo.
+            </p>
+            {engineSummaries.length === 0 ? (
+              <p className="mt-3 rounded-lg border border-dashed border-[#263044] px-3 py-4 text-center text-[11px] text-slate-500">
+                Sin motores ejecutados en el último escaneo. Marcá Dependencias o Motores locales y escaneá para ver su
+                estado.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {engineSummaries.map((engine) => {
+                  const statusLabel =
+                    engine.status === "ok" ? "ok" : engine.status === "skipped" ? "saltado" : "falló";
+                  const badgeClass =
+                    engine.status === "ok"
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                      : engine.status === "failed"
+                        ? "border-red-500/35 bg-red-500/10 text-red-200"
+                        : "border-amber-500/35 bg-amber-500/10 text-amber-200";
+                  return (
+                    <li
+                      key={engine.id}
+                      className="rounded-lg border border-[#1B2433] bg-black/20 p-2.5 text-[11px]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-medium text-slate-200">{engine.label ?? engine.id}</span>
+                        <span className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] ${badgeClass}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <div className="mt-1 break-words font-mono text-[10px] text-slate-500">
+                        {engine.id} · esperada {engine.expectedVersion}
+                        {engine.detectedVersion ? ` · detectada ${engine.detectedVersion}` : ""}
+                        {typeof engine.findings === "number" ? ` · ${engine.findings} hallazgo(s)` : ""}
+                      </div>
+                      {engine.reason && (
+                        <p className="mt-1 break-words leading-relaxed text-slate-400">
+                          {engine.reason}
+                          {engine.reasonCode ? ` [${engine.reasonCode}]` : ""}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-[#1F2533] bg-[#11151D] p-4">
             <h3 className="text-sm font-semibold text-slate-100">Guardrails activos</h3>
             <p className="mt-0.5 text-[11px] text-slate-500">No son opcionales.</p>
             <ul className="mt-3 space-y-2 text-[11px] leading-relaxed text-slate-300">
@@ -982,7 +1064,7 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
               </li>
               <li className="flex gap-2">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                Sin DROP/DELETE, exfiltración, callbacks externos ni shells.
+                Motores locales sin shell ni autoactualización; dependencias solo con metadatos del lockfile.
               </li>
               <li className="flex gap-2">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />

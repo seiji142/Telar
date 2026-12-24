@@ -118,6 +118,23 @@ Ver `.env.example`. Nunca commitear `.env.local`.
   lint, o el build propio compila código ajeno con tus rutas.
 - Un `git worktree` se queda en el commit con el que nació: al reusarlo, movedlo
   al `HEAD` del proyecto. Si ese `checkout` falla, no compiles: juzgarías ayer.
+- Un timeout de motor externo debe matar el árbol de procesos (process group
+  POSIX / `taskkill /T /F` Windows) y tener un fallback duro que resuelva si un
+  nieto retiene los pipes; `child.kill()` al hijo directo no alcanza.
+- Un pin de motor debe coincidir con el binario que el resolver realmente
+  elige: `npm audit` usa el `npm-cli.js` del Node actual (nodeDir → lib →
+  `npm_execpath`), no el `npm` de PATH. Fijá el test contra
+  `createDefaultHost()` para detectar el drift. Para `npm audit` (viaja con
+  Node) fijá la línea mayor `11.x` y registrá la versión exacta detectada: un
+  parche de Node cambia el npm empaquetado y un pin exacto rompe CI/local.
+- La salida de un motor externo (stdout/stderr y archivo de reporte) es dato no
+  confiable: verificá versión exacta antes de ejecutar, acotá tamaño de stream y
+  de reporte antes de parsear, normalizá paths dentro de `rootPath` con largo
+  máximo y redactá/enmascará secretos antes de crear hallazgos. `spawn` directo
+  sin shell y entorno allowlist sin credenciales.
+- Al re-escanear tras Aplicar/Revertir, excluí `deps`/`engines` del último scan:
+  un rollback no debe redisparar red ni binarios externos; mantené solo los
+  módulos locales que verifican el parche.
 - Un sandbox no prueba el árbol real (sale de `HEAD`, no de tu árbol de trabajo):
   después de copiar el parche, compilá el proyecto y revertí si agregó un error.
 - Dos corridas que comparten sandbox se pisan: la segunda resetea y la primera
