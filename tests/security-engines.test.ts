@@ -121,7 +121,7 @@ test("versioned engine catalog pins exact versions and ships local Semgrep rules
     ids.add(descriptor.id);
     envs.add(descriptor.envPath);
   }
-  assert.equal(engineById("npm-audit").version, "12.2.1");
+  assert.equal(engineById("npm-audit").version, "11.19.1");
   assert.equal(engineById("zap-baseline").network, false);
 });
 
@@ -221,6 +221,18 @@ test("probeEngine runs the version command before approving and blocks missing/m
   }
 });
 
+test("default npm-audit resolution matches the pinned catalog version", async () => {
+  const probe = await probeEngine(engineById("npm-audit"), {
+    host: createDefaultHost(process.env, process.cwd()),
+  });
+  assert.equal(
+    probe.ok,
+    true,
+    `expected npm-cli.js ${engineById("npm-audit").version}, got ${probe.ok ? probe.detectedVersion : probe.reasonCode}`
+  );
+  if (probe.ok) assert.equal(probe.detectedVersion, engineById("npm-audit").version);
+});
+
 test("default engine runner spawns without shell, hides secrets and enforces caps/timeout", async () => {
   const env = minimalEngineEnv({ ...process.env, GROQ_API_KEY: "should-not-leak" });
   const clean = await runEngineProcess({
@@ -254,6 +266,54 @@ test("default engine runner spawns without shell, hides secrets and enforces cap
     env,
   });
   assert.equal(timed.timedOut, true);
+});
+
+test("timeout kills the whole engine process tree even when a grandchild holds pipes", async () => {
+  const tmpDir = await mkdtemp(path.join(tmpdir(), "telar-engine-tree-"));
+  try {
+    const grandScript = path.join(tmpDir, "grandchild.js");
+    const childScript = path.join(tmpDir, "child.js");
+    const childPidFile = path.join(tmpDir, "child.pid");
+    const grandPidFile = path.join(tmpDir, "grand.pid");
+    await writeFile(
+      grandScript,
+      `require("node:fs").writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);`,
+      "utf8"
+    );
+    await writeFile(
+      childScript,
+      `const { spawn } = require("node:child_process"); const fs = require("node:fs"); const [,, grand, grandPid, childPid] = process.argv; fs.writeFileSync(childPid, String(process.pid)); spawn(process.execPath, [grand, grandPid], { stdio: "ignore" }); setInterval(() => {}, 1000);`,
+      "utf8"
+    );
+    const result = await runEngineProcess({
+      executable: process.execPath,
+      args: [childScript, grandScript, grandPidFile, childPidFile],
+      cwd: tmpDir,
+      timeoutMs: 600,
+      outputLimitBytes: 1024,
+      env: minimalEngineEnv(process.env),
+    });
+    assert.equal(result.timedOut, true);
+    const childPid = Number(readFileSync(childPidFile, "utf8"));
+    const grandPid = Number(readFileSync(grandPidFile, "utf8"));
+    assert.ok(childPid > 0 && grandPid > 0);
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline && (alive(childPid) || alive(grandPid))) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(alive(childPid), false, "child process killed");
+    assert.equal(alive(grandPid), false, "grandchild process killed");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
 });
 
 test("deps module prefers installed OSV-Scanner and normalizes its findings into the scan summary", async () => {
@@ -397,6 +457,72 @@ test("engines module runs all pinned local engines and reports per-engine states
   } finally {
     await rm(rootPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
+});
+
+test("oversized report files from gitleaks/ZAP are rejected before parsing", async () => {
+  const rootPath = await mkdtemp(path.join(tmpdir(), "telar-engine-report-"));
+  try {
+    const host = makeHost({
+      env: {
+        QA_SEMGREP_PATH: fakePaths.semgrep,
+        QA_GITLEAKS_PATH: fakePaths.gitleaks,
+        QA_ZAP_PATH: fakePaths["zap-baseline"],
+      },
+      files: [fakePaths.semgrep, fakePaths.gitleaks, fakePaths["zap-baseline"]],
+    });
+    const base = createStubRunner();
+    const runner: EngineRunner = async (input) => {
+      const id = idFromCall(input);
+      const isVersionCall = input.args.includes("--version") || input.args.includes("version");
+      if (id === "gitleaks" && !isVersionCall) {
+        const flag = input.args.indexOf("--report-path");
+        const reportPath = input.args[flag + 1];
+        await writeFile(reportPath, "x".repeat(2 * 1024 * 1024 + 128), "utf8");
+        return { code: 1, stdout: "", stderr: "", timedOut: false, truncated: false };
+      }
+      return base(input);
+    };
+    const result = await runSecurityScan({
+      project: { id: 8, mode: "folder", baseUrl: "http://127.0.0.1:3329", rootPath },
+      files: [],
+      routes: [],
+      modules: ["engines"],
+      authorized: true,
+      engineRunner: runner,
+      engineHost: host,
+    });
+    assert.equal(result.summary.engines?.gitleaks?.status, "failed");
+    assert.equal(result.summary.engines?.gitleaks?.reasonCode, "output-limit");
+    assert.equal(result.summary.engines?.semgrep?.status, "ok");
+    assert.equal(result.summary.engines?.["zap-baseline"]?.status, "ok");
+    assert.equal(result.summary.moduleStatus.engines, "partial");
+    assert.equal(result.findings.length, 4);
+  } finally {
+    await rm(rootPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+});
+
+test("unexpected engine orchestration exceptions fail only that module", async () => {
+  const host: EngineHost = {
+    cwd,
+    nodeExecutable: process.execPath,
+    env: {},
+    fileExists(): boolean {
+      throw new Error("boom");
+    },
+  };
+  const result = await runSecurityScan({
+    project: { id: 9, mode: "folder", baseUrl: "http://127.0.0.1:3329", rootPath: cwd },
+    files: [],
+    routes: [],
+    modules: ["deps"],
+    authorized: true,
+    engineRunner: createStubRunner(),
+    engineHost: host,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.summary.moduleStatus.deps, "failed");
+  assert.match(result.summary.skippedModules.deps ?? "", /falló|boom/);
 });
 
 test("engines module reports partial status when some pinned binaries are missing", async () => {

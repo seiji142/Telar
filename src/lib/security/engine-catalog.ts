@@ -55,7 +55,7 @@ export const SECURITY_ENGINE_CATALOG: readonly SecurityEngineDescriptor[] = [
     module: "deps",
     binary: "npm",
     envPath: "QA_NPM_PATH",
-    version: "12.2.1",
+    version: "11.19.1",
     versionArgs: ["--version"],
     versionPattern: "(\\d+\\.\\d+\\.\\d+)",
     timeoutMs: 30_000,

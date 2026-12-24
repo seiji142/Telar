@@ -232,6 +232,13 @@ export async function persistSecurityScanResult(input: {
   };
 }
 
+function modulesForLocalRescan(rows: Array<{ modules: SecurityModule[] } | undefined>): SecurityModule[] {
+  const saved: SecurityModule[] =
+    rows[0]?.modules?.length ? rows[0].modules : ["sast", "passive", "xss"];
+  const local = saved.filter((module) => module !== "deps" && module !== "engines");
+  return local.length > 0 ? local : ["sast", "passive", "xss"];
+}
+
 export function xssRoutesFromFlows(flows: Pick<QaFlowRecord, "route" | "steps">[]) {
   const seen = new Set<string>();
   const routes: Array<{ route: string; url?: string | null }> = [];
@@ -536,7 +543,7 @@ export async function applyPatchRun(input: {
         .orderBy(desc(securityScans.id))
         .limit(1),
     ]);
-    const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
+    const modules = modulesForLocalRescan(latestScanRows);
     const rawScanResult = await runSecurityScan({
       project,
       files: freshFiles,
@@ -747,7 +754,7 @@ export async function rollbackPatchRun(input: {
       .orderBy(desc(securityScans.id))
       .limit(1),
   ]);
-  const modules = (latestScanRows[0]?.modules?.length ? latestScanRows[0].modules : ["sast", "passive", "xss"]) as SecurityModule[];
+  const modules = modulesForLocalRescan(latestScanRows);
   const rawScan = await runSecurityScan({
     project,
     files: freshFiles,

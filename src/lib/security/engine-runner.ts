@@ -129,11 +129,11 @@ export function resolveEngineCommand(
 
   if (descriptor.id === "npm-audit") {
     const candidates: string[] = [];
-    const npmExec = (host.env.npm_execpath ?? "").trim();
-    if (npmExec && /(?:^|[\\/])npm-cli\.js$/i.test(npmExec)) candidates.push(npmExec);
     const nodeDir = path.dirname(host.nodeExecutable);
     candidates.push(path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"));
     candidates.push(path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"));
+    const npmExec = (host.env.npm_execpath ?? "").trim();
+    if (npmExec && /(?:^|[\\/])npm-cli\.js$/i.test(npmExec)) candidates.push(npmExec);
     for (const candidate of candidates) {
       const absolute = path.resolve(candidate);
       if (host.fileExists(absolute)) {
@@ -203,9 +203,40 @@ function appendBounded(
   };
 }
 
+function killEngineTree(child: ReturnType<typeof spawn>): void {
+  const pid = child.pid;
+  if (!pid) return;
+  if (process.platform === "win32") {
+    const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+    try {
+      const killer: ReturnType<typeof spawn> = spawn(taskkill, ["/pid", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+        shell: false,
+        env: minimalEngineEnv(process.env) as NodeJS.ProcessEnv,
+      });
+      killer.on("error", () => undefined);
+    } catch {
+      // Fall back to killing the direct child below.
+    }
+  } else {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // process group may already be gone; direct kill follows.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // already exited
+  }
+}
+
 /**
  * Direct spawn without a shell. Arguments always travel as an array; output is
- * bounded and the child is killed on timeout or output overflow.
+ * bounded, timeouts kill the whole process tree and a hard fallback settles
+ * the promise even if a grandchild keeps the pipes open.
  */
 export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult> {
   return new Promise((resolve) => {
@@ -215,11 +246,13 @@ export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult
     let timedOut = false;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (result: EngineRunResult) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
       resolve(result);
     };
 
@@ -230,6 +263,7 @@ export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult
         env: (input.env ?? minimalEngineEnv(process.env)) as NodeJS.ProcessEnv,
         shell: false,
         windowsHide: true,
+        detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
@@ -244,13 +278,25 @@ export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult
       return;
     }
 
+    const terminate = () => {
+      killEngineTree(child);
+      if (!hardTimer) {
+        hardTimer = setTimeout(() => {
+          finish({
+            code: null,
+            stdout: stdout.toString("utf8"),
+            stderr: stderr.toString("utf8"),
+            timedOut,
+            truncated,
+            ...(timedOut ? { error: "timeout" } : truncated ? { error: "output-limit" } : {}),
+          });
+        }, 1_200);
+      }
+    };
+
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill();
-      } catch {
-        // The close/error event still settles the promise.
-      }
+      terminate();
     }, Math.max(1, input.timeoutMs));
 
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -258,11 +304,7 @@ export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult
       stdout = next.buffer;
       if (next.overflow && !truncated) {
         truncated = true;
-        try {
-          child.kill();
-        } catch {
-          // handled on close
-        }
+        terminate();
       }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
@@ -270,11 +312,7 @@ export function runEngineProcess(input: EngineRunInput): Promise<EngineRunResult
       stderr = next.buffer;
       if (next.overflow && !truncated) {
         truncated = true;
-        try {
-          child.kill();
-        } catch {
-          // handled on close
-        }
+        terminate();
       }
     });
     child.on("error", (error: Error) => {

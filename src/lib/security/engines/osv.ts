@@ -33,19 +33,73 @@ function firstString(...values: unknown[]): string {
   return "";
 }
 
+function severityFromScore(score: number): SecuritySeverity {
+  if (score >= 9) return "critico";
+  if (score >= 7) return "alto";
+  if (score >= 4) return "medio";
+  if (score > 0) return "bajo";
+  return "medio";
+}
+
+/** CVSS v3.x base score from the official metric weights (no external libs). */
+function cvssV3BaseScore(vector: string): number | null {
+  if (!/^CVSS:3\.[01]\//i.test(vector.trim())) return null;
+  const metrics = new Map<string, string>();
+  for (const part of vector.trim().split("/").slice(1)) {
+    const [key, value] = part.split(":");
+    if (key && value) metrics.set(key.toUpperCase(), value.toUpperCase());
+  }
+  const av = ({ N: 0.85, A: 0.62, L: 0.55, P: 0.2 } as Record<string, number>)[metrics.get("AV") ?? ""];
+  const ac = ({ L: 0.77, H: 0.44 } as Record<string, number>)[metrics.get("AC") ?? ""];
+  const scopeChanged = metrics.get("S") === "C";
+  const prTable = scopeChanged
+    ? ({ N: 0.85, L: 0.68, H: 0.5 } as Record<string, number>)
+    : ({ N: 0.85, L: 0.62, H: 0.27 } as Record<string, number>);
+  const pr = prTable[metrics.get("PR") ?? ""];
+  const ui = ({ N: 0.85, R: 0.62 } as Record<string, number>)[metrics.get("UI") ?? ""];
+  const cia = ({ H: 0.56, L: 0.22, N: 0 } as Record<string, number>);
+  const c = cia[metrics.get("C") ?? ""];
+  const i = cia[metrics.get("I") ?? ""];
+  const a = cia[metrics.get("A") ?? ""];
+  if (
+    av === undefined ||
+    ac === undefined ||
+    pr === undefined ||
+    ui === undefined ||
+    c === undefined ||
+    i === undefined ||
+    a === undefined
+  ) {
+    return null;
+  }
+  const iss = 1 - (1 - c) * (1 - i) * (1 - a);
+  if (iss <= 0) return 0;
+  const impact = scopeChanged
+    ? 7.52 * (iss - 0.029) - 3.25 * Math.pow(iss - 0.02, 15)
+    : 6.42 * iss;
+  const exploitability = 8.22 * av * ac * pr * ui;
+  const raw = scopeChanged
+    ? Math.min(1.08 * (impact + exploitability), 10)
+    : Math.min(impact + exploitability, 10);
+  if (raw <= 0) return 0;
+  return Math.ceil(raw * 10) / 10;
+}
+
 function severityOf(vulnerability: Record<string, unknown>): SecuritySeverity {
   const dbSpecific = record(vulnerability.database_specific);
   const direct = text(dbSpecific.severity) || text(vulnerability.severity);
   if (direct) return severityFromOsv(direct);
   for (const entry of array(vulnerability.severity)) {
     const severity = record(entry);
-    const score = Number(text(severity.score));
-    if (Number.isFinite(score) && score > 0 && score <= 10) {
-      if (score >= 9) return "critico";
-      if (score >= 7) return "alto";
-      if (score >= 4) return "medio";
-      return "bajo";
+    const rawScore = severity.score;
+    if (typeof rawScore === "number" && rawScore > 0 && rawScore <= 10) {
+      return severityFromScore(rawScore);
     }
+    const scoreText = text(rawScore);
+    if (!scoreText) continue;
+    const numeric = Number(scoreText);
+    const score = Number.isFinite(numeric) && numeric > 0 && numeric <= 10 ? numeric : cvssV3BaseScore(scoreText);
+    if (score !== null && score > 0 && score <= 10) return severityFromScore(score);
   }
   for (const affected of array(vulnerability.affected)) {
     const ecosystemSpecific = record(record(affected).ecosystem_specific);

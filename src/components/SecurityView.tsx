@@ -818,8 +818,8 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                           </button>
                         </span>
                       </div>
-                      {!canPropose && finding.status === "pending" && proposeReason && (
-                        <p className="mt-1 text-right text-[10px] text-slate-500">{proposeReason}</p>
+                      {(engineOnly || (!canPropose && finding.status === "pending")) && proposeReason && (
+                        <p className="mt-1 break-words text-right text-[10px] text-slate-500">{proposeReason}</p>
                       )}
                     </article>
                   );

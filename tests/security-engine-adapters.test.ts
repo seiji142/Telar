@@ -35,6 +35,33 @@ test("OSV adapter normalizes vulnerabilities, severities and stable dependency k
   assert.equal(lodash?.evidence.engineVersion, "2.8.1");
   assert.deepEqual(lodash?.evidence.aliases, ["CVE-2021-23337"]);
   assert.equal(findings.find((finding) => finding.evidence.advisoryId === "GHSA-critical-lodash")?.severity, "critico");
+  const cvss = parseOsvOutput(
+    JSON.stringify({
+      results: [
+        {
+          packages: [
+            {
+              package: { name: "pkg-cvss", version: "1.0.0", ecosystem: "npm" },
+              vulnerabilities: [
+                {
+                  id: "GHSA-cvss-vector",
+                  summary: "CVSS vector only",
+                  severity: [
+                    {
+                      type: "CVSS_V3",
+                      score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+    { engineVersion: "2.8.1" }
+  );
+  assert.equal(cvss[0]?.severity, "critico", "CVSS 3.1 9.8 is critical");
   assert.deepEqual(parseOsvOutput(fixture("osv-healthy.json")), []);
   assert.throws(() => parseOsvOutput("not json"), /OSV-Scanner/);
   assert.throws(() => parseOsvOutput("{}"), /results/);

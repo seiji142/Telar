@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type {
@@ -29,7 +29,7 @@ import { parseNpmAuditOutput } from "./engines/npm-audit.ts";
 import { parseSemgrepOutput } from "./engines/semgrep.ts";
 import { parseGitleaksOutput } from "./engines/gitleaks.ts";
 import { parseZapBaselineOutput } from "./engines/zap.ts";
-import { validateLoopbackUrl } from "./scope.ts";
+import { checkLoopbackResolution } from "./scope.ts";
 import { truncateRedacted } from "./engines/shared.ts";
 
 export interface EngineModuleOptions {
@@ -241,8 +241,35 @@ async function executeEngine(
 
     let output = run.stdout;
     if (reportPath) {
-      const file = await readFile(reportPath, "utf8").catch(() => null);
-      if (file && file.trim()) output = file;
+      const info = await stat(reportPath).catch(() => null);
+      if (info && info.isFile()) {
+        if (info.size > descriptor.outputLimitBytes) {
+          return {
+            summary: failedSummary(
+              descriptor,
+              "output-limit",
+              `${descriptor.label} generó un reporte de ${info.size} bytes (límite ${descriptor.outputLimitBytes}); se descartó.`,
+              durationMs
+            ),
+            findings: [],
+            failed: true,
+          };
+        }
+        const file = await readFile(reportPath, "utf8").catch(() => null);
+        if (file && file.trim()) output = file;
+      }
+    }
+    if (Buffer.byteLength(output, "utf8") > descriptor.outputLimitBytes) {
+      return {
+        summary: failedSummary(
+          descriptor,
+          "output-limit",
+          `${descriptor.label} excedió el límite de salida de ${descriptor.outputLimitBytes} bytes; se descartó.`,
+          durationMs
+        ),
+        findings: [],
+        failed: true,
+      };
     }
     try {
       const findings = parseEngineFindings(descriptor.id, output, input, descriptor, probe.detectedVersion);
@@ -344,7 +371,7 @@ export async function runEnginesModule(input: EngineModuleOptions): Promise<Engi
   const findings: SecurityFindingDraft[] = [];
   let okCount = 0;
   let failedEngines = 0;
-  const loopback = validateLoopbackUrl(input.project.baseUrl);
+  const loopback = await checkLoopbackResolution(input.project.baseUrl);
 
   for (const id of ENGINES_ENGINE_CHAIN) {
     const descriptor = engineById(id);

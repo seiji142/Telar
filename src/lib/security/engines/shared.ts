@@ -64,6 +64,7 @@ export function normalizeEnginePath(rawPath: unknown, rootPath: string | undefin
   const relative = path.relative(root, absolute);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return null;
   const posix = relative.replace(/\\/g, "/");
+  if (posix.length > 500) return null;
   if (isExcludedSastPath(posix)) return null;
   return posix;
 }

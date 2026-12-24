@@ -190,13 +190,22 @@ export async function runSecurityScan(input: SecurityScanInput): Promise<Securit
       runner: input.engineRunner,
       host: input.engineHost,
     };
-    const result =
-      moduleId === "deps" ? await runDepsModule(moduleInput) : await runEnginesModule(moduleInput);
-    findings.push(...result.findings);
-    moduleStatus[moduleId] = result.status;
-    Object.assign(engineSummaries, result.engines);
-    if (result.reason && result.status !== "ok") skippedModules[moduleId] = result.reason;
-    if (result.status === "failed") failedModules += 1;
+    try {
+      const result =
+        moduleId === "deps" ? await runDepsModule(moduleInput) : await runEnginesModule(moduleInput);
+      findings.push(...result.findings);
+      moduleStatus[moduleId] = result.status;
+      Object.assign(engineSummaries, result.engines);
+      if (result.reason && result.status !== "ok") skippedModules[moduleId] = result.reason;
+      if (result.status === "failed") failedModules += 1;
+    } catch (error) {
+      moduleStatus[moduleId] = "failed";
+      skippedModules[moduleId] =
+        error instanceof Error
+          ? `El módulo ${moduleId} falló: ${error.message.slice(0, 160)}`
+          : `El módulo ${moduleId} falló.`;
+      failedModules += 1;
+    }
   }
 
   const requestsUsed = budget.requestsUsed;
