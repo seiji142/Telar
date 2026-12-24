@@ -323,3 +323,7 @@ confirma el humano en el chat antes del PR.
   `-Stop` dejó libres todos los puertos del test sin tocar dev
   (`3110`/`5432`/`3314`/`3316`/`3319`). `typecheck`, `lint`, `build` y
   `ci_checks.py` en verde.
+- **L4 (publicación, 2026-12-24):** PR #32 creado y mergeado en `main`
+  (`86bbc7e`) via `scripts/gh-publish.ps1 -Merge` tras CI del PR en verde
+  (`artefactos`, `build`, GitGuardian); `develop` quedó en `b3a9296`
+  (`origin/develop`) y este replan se registra localmente.
