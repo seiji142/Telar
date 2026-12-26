@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Code2,
   FileCode2,
@@ -14,6 +16,11 @@ import {
   X,
 } from "lucide-react";
 import { findActiveProposedRun } from "@/lib/security/dedupe";
+import {
+  FINDINGS_PAGE_SIZE,
+  buildPageIndex,
+  paginateItems,
+} from "@/lib/security/finding-pagination";
 import type {
   ProjectRecord,
   SecurityFindingView,
@@ -143,6 +150,79 @@ function severityOf(finding: SecurityFindingView): Severity {
   return (SEVERITY_ORDER as string[]).includes(finding.severity) ? (finding.severity as Severity) : "bajo";
 }
 
+function FindingsPagination({
+  page,
+  totalPages,
+  startIndex,
+  endIndex,
+  total,
+  onPageChange,
+}: {
+  page: number;
+  totalPages: number;
+  startIndex: number;
+  endIndex: number;
+  total: number;
+  onPageChange: (page: number) => void;
+}) {
+  const pages = buildPageIndex(totalPages, page);
+  return (
+    <nav
+      aria-label="Paginación de hallazgos"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1F2A3B] bg-black/20 px-3 py-2 text-[11px] text-slate-400"
+    >
+      <span>
+        Mostrando <span className="font-mono text-slate-200">{startIndex}–{endIndex}</span> de{" "}
+        <span className="font-mono text-slate-200">{total}</span>
+      </span>
+      {totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          <button
+            type="button"
+            aria-label="Página anterior"
+            onClick={() => onPageChange(page - 1)}
+            disabled={page <= 1}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#2A3447] text-slate-300 transition hover:border-slate-500 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          {pages.map((value, index) =>
+            value === "ellipsis" ? (
+              <span key={`ellipsis-${index}`} className="px-1 font-mono text-slate-600">
+                …
+              </span>
+            ) : (
+              <button
+                key={value}
+                type="button"
+                aria-label={`Página ${value}`}
+                aria-current={value === page ? "page" : undefined}
+                onClick={() => onPageChange(value)}
+                className={`inline-flex h-7 min-w-7 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] transition ${
+                  value === page
+                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200"
+                    : "border-[#2A3447] text-slate-400 hover:border-slate-500 hover:text-slate-100"
+                }`}
+              >
+                {value}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            aria-label="Página siguiente"
+            onClick={() => onPageChange(page + 1)}
+            disabled={page >= totalPages}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#2A3447] text-slate-300 transition hover:border-slate-500 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </nav>
+  );
+}
+
 function emptyOverview(): SecurityOverviewPayload {
   return { latestScan: null, scans: [], findings: [], patchRuns: [] };
 }
@@ -168,6 +248,7 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
   const [scanning, setScanning] = useState(false);
   const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
   const [showClosed, setShowClosed] = useState(false);
+  const [findingPage, setFindingPage] = useState(1);
   const [expandedEvidenceId, setExpandedEvidenceId] = useState<number | null>(null);
   const [busyFindingId, setBusyFindingId] = useState<number | null>(null);
   const [proposingFindingId, setProposingFindingId] = useState<number | null>(null);
@@ -227,6 +308,7 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
     });
 
   const counts: Record<Severity, number> = { critico: 0, alto: 0, medio: 0, bajo: 0 };
+  const findingsPage = paginateItems(visibleFindings, findingPage, FINDINGS_PAGE_SIZE);
   for (const finding of pendingFindings) counts[severityOf(finding)] += 1;
   const filterCounts: Record<Severity, number> = { critico: 0, alto: 0, medio: 0, bajo: 0 };
   for (const finding of filterBase) filterCounts[severityOf(finding)] += 1;
@@ -551,7 +633,10 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                     <button
                       key={severity}
                       type="button"
-                      onClick={() => setSeverityFilter(severity)}
+                      onClick={() => {
+                        setSeverityFilter(severity);
+                        setFindingPage(1);
+                      }}
                       className={`rounded-md px-2 py-1 transition ${
                         active ? "bg-[#1C2434] text-slate-50" : "text-slate-400 hover:text-slate-200"
                       }`}
@@ -579,7 +664,10 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                   <input
                     type="checkbox"
                     checked={showClosed}
-                    onChange={(event) => setShowClosed(event.target.checked)}
+                    onChange={(event) => {
+                      setShowClosed(event.target.checked);
+                      setFindingPage(1);
+                    }}
                     className="h-3.5 w-3.5 accent-slate-400"
                   />
                   Ver cerrados ({closedCount})
@@ -627,7 +715,16 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                   )}
                 </div>
               ) : (
-                visibleFindings.map((finding) => {
+                <>
+                  <FindingsPagination
+                    page={findingsPage.page}
+                    totalPages={findingsPage.totalPages}
+                    startIndex={findingsPage.startIndex}
+                    endIndex={findingsPage.endIndex}
+                    total={visibleFindings.length}
+                    onPageChange={setFindingPage}
+                  />
+                  {findingsPage.items.map((finding) => {
                   const severity = severityOf(finding);
                   const style = SEVERITY_STYLES[severity];
                   const evidenceOpen = expandedEvidenceId === finding.id;
@@ -823,7 +920,16 @@ export function SecurityView({ project, notify, onPendingChange }: SecurityViewP
                       )}
                     </article>
                   );
-                })
+                })}
+                  <FindingsPagination
+                    page={findingsPage.page}
+                    totalPages={findingsPage.totalPages}
+                    startIndex={findingsPage.startIndex}
+                    endIndex={findingsPage.endIndex}
+                    total={visibleFindings.length}
+                    onPageChange={setFindingPage}
+                  />
+                </>
               )}
             </div>
           </div>
